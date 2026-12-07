@@ -34,7 +34,7 @@ Read these before changing anything, and do not relitigate them.
 
 ## Ask before building
 
-1. **Owner's call.** When is the mini quiet? Each run records its load either way, and row 19 ran on a shared machine by your answer "start now, record the load".
+1. Answered 2026-12-07: the mini can run the tests with one or two other sessions active. The question was: when is the mini quiet? Each run records its load either way, and row 19 ran on a shared machine by your answer "start now, record the load".
 
 ## Not in scope, whoever asks
 
