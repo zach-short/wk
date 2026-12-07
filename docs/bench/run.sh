@@ -1,7 +1,7 @@
 #!/bin/sh
 # The row 19 benchmark. See docs/bench/METHOD.md for what each scenario measures and why.
 #
-#   sh docs/bench/run.sh --scenario A|B|C|D|E|F [--fresh]
+#   sh docs/bench/run.sh --scenario A|A-cache|B|C|D|E|F [--fresh]
 #
 # BENCH_DATA where the CSVs go (default: docs/bench/data)
 # RUNS       run every scenario this many times instead (a smoke test)
@@ -33,10 +33,10 @@ while [ $# -gt 0 ]; do
 		echo "$js $(perl -MTime::HiRes=time -e 'printf "%.3f", time') $e" > "$4"
 		exit 0
 		;;
-	*) echo "usage: sh run.sh --scenario A|B|C|D|E|F [--fresh]" >&2; exit 2 ;;
+	*) echo "usage: sh run.sh --scenario A|A-cache|B|C|D|E|F [--fresh]" >&2; exit 2 ;;
 	esac
 done
-[ -n "$SCENARIO" ] || { echo "usage: sh run.sh --scenario A|B|C|D|E|F [--fresh]" >&2; exit 2; }
+[ -n "$SCENARIO" ] || { echo "usage: sh run.sh --scenario A|A-cache|B|C|D|E|F [--fresh]" >&2; exit 2; }
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 DATA=${BENCH_DATA:-$HERE/data}
@@ -45,6 +45,9 @@ SRC=${SRC:-/Users/zachshort/Developer/dan-short/ezhomesteading}
 WK=${WK:-/opt/homebrew/opt/wk/bin/wk}
 B="$BENCH_DIR/ezh-bench"
 H="$BENCH_DIR/wkhome"
+# Row 34: one scratch WK_HOME per cache arm, each with its own template and template.json.
+HC="$BENCH_DIR/wkhome-cache"
+HS="$BENCH_DIR/wkhome-stale"
 LOGS="$BENCH_DIR/logs"
 export WK_HOME="$H"
 export NEXT_TELEMETRY_DISABLED=1
@@ -82,7 +85,7 @@ setup() {
 		for w in $(git -C "$B" worktree list --porcelain 2>/dev/null | awk '/^worktree / {print $2}' | grep -v "^$B\$"); do
 			git -C "$B" worktree remove --force "$w" >/dev/null 2>&1
 		done
-		rm -rf "$B" "$H" "$LOGS"
+		rm -rf "$B" "$H" "$HC" "$HS" "$LOGS"
 	fi
 	mkdir -p "$BENCH_DIR" "$LOGS"
 	if [ ! -d "$B/.git" ]; then
@@ -129,7 +132,7 @@ drain_pool() {
 
 clean() {
 	wait_fill
-	for w in $(worktrees | grep -v '/wk-template$' | grep -v '/wk-pool-'); do
+	for w in $(worktrees | grep -v '/wk-template' | grep -v '/wk-pool-'); do
 		git -C "$B" worktree remove --force "$w" >/dev/null 2>&1 || rm -rf "$w"
 	done
 	git -C "$B" worktree prune
@@ -184,7 +187,10 @@ make_ws() {
 }
 
 prepare_way() {
+	export WK_HOME="$H"
 	case "$1" in
+	wk_cache) drain_pool; cfg 0 2 60; export WK_HOME="$HC" ;;
+	wk_cache_stale) drain_pool; cfg 0 2 60; export WK_HOME="$HS" ;;
 	baseline | wk_template | wk_sparse | wk_full) drain_pool; cfg 0 2 60 ;;
 	wk_mp10) drain_pool; cfg 0 10 60 ;;
 	wk_pool | wk_pool_mp2)
@@ -201,8 +207,63 @@ prepare_way() {
 
 ensure_template() {
 	if ! worktrees | grep -q '/wk-template$'; then
-		"$WK" --repo "$B" template refresh >"$LOGS/template.log" 2>&1
+		WK_HOME="$H" "$WK" --repo "$B" template refresh >"$LOGS/template.log" 2>&1
 	fi
+}
+
+# cache_cfg <home> <template dir name> <follow_base 0|1>: the bench config with
+# web/.next/cache added to clone_dirs and a template build step, pool empty, so every
+# workspace clones the template. Every other value is the mini's, as in $H.
+cache_cfg() {
+	mkdir -p "$1"
+	cp "$H/machine.toml" "$1/machine.toml"
+	cp "$H/ezh-bench.slots.toml" "$1/ezh-bench.slots.toml"
+	sed -e "s|^path = .*|path = \".claude/worktrees/$2\"|" \
+		-e '/^clone_dirs = /s|\]$|, "web/.next/cache"]|' \
+		-e 's/^sparse_size = .*/sparse_size = 0/' \
+		-e '1s|.*|# Bench config for row 34: the mini config plus a cloned web/.next/cache.|' \
+		"$H/ezh-bench.base.toml" | awk -v f="$3" '{print} /^path = / && f == 1 {print "follow_base = true"}' > "$1/ezh-bench.toml"
+	printf '\n[new]\nmax_parallel = 2\n\n[[template.build]]\ndir = "web"\nrun = ["bun", "run", "build"]\n' >> "$1/ezh-bench.toml"
+	grep -q '"web/.next/cache"\]$' "$1/ezh-bench.toml" || { echo "run.sh: clone_dirs edit failed in $1" >&2; exit 1; }
+	WK_HOME="$1" "$WK" --repo "$B" config show 2>&1 | head -1 | grep -q '(found)' || { echo "run.sh: wk config not found under $1" >&2; exit 1; }
+}
+
+# stale_commit: the newest first-parent commit at least 24 hours older than HEAD whose
+# bun.lock is HEAD's, else the commit that last changed bun.lock. A template with
+# follow_base keeps the cache of its last full refresh, which ran at such a commit.
+stale_commit() {
+	ht=$(git -C "$B" log -1 --format=%ct HEAD)
+	c=$(git -C "$B" rev-list -1 --first-parent --before=$((ht - 86400)) HEAD)
+	if [ -z "$c" ] || [ "$(git -C "$B" rev-parse "$c:bun.lock")" != "$(git -C "$B" rev-parse HEAD:bun.lock)" ]; then
+		c=$(git -C "$B" log -1 --format=%H HEAD -- bun.lock)
+	fi
+	echo "$c"
+}
+
+# ensure_cache_templates: wk-template-cache is built at HEAD. wk-template-stale is built at
+# stale_commit, then moved to HEAD by the light refresh of a first wk new, which keeps its
+# cache, as on a live template between two bun.lock changes.
+ensure_cache_templates() {
+	cache_cfg "$HC" wk-template-cache 0
+	cache_cfg "$HS" wk-template-stale 1
+	if ! worktrees | grep -q '/wk-template-cache$'; then
+		WK_HOME="$HC" "$WK" --repo "$B" template refresh >"$LOGS/template-cache.log" 2>&1 || { echo "run.sh: cache template failed, see $LOGS/template-cache.log" >&2; exit 1; }
+	fi
+	if ! worktrees | grep -q '/wk-template-stale$'; then
+		head=$(git -C "$B" rev-parse HEAD)
+		old=$(stale_commit)
+		git -C "$B" reset -q --hard "$old"
+		WK_HOME="$HS" "$WK" --repo "$B" template refresh >"$LOGS/template-stale.log" 2>&1
+		e=$?
+		git -C "$B" reset -q --hard "$head"
+		[ $e = 0 ] || { echo "run.sh: stale template failed, see $LOGS/template-stale.log" >&2; exit 1; }
+		WK_HOME="$HS" "$WK" --repo "$B" new 9000 >"$LOGS/template-stale-light.log" 2>&1 || { echo "run.sh: light refresh failed" >&2; exit 1; }
+		grep -q 'without a build' "$LOGS/template-stale-light.log" || { echo "run.sh: the stale template did not take a light refresh" >&2; exit 1; }
+		age=$(( ($(git -C "$B" log -1 --format=%ct "$head") - $(git -C "$B" log -1 --format=%ct "$old")) / 3600 ))
+		echo "cache_from=$(git -C "$B" rev-parse --short=12 "$old");behind=$(git -C "$B" rev-list --count "$old..$head");age_h=$age" > "$HS/stale-from"
+		clean
+	fi
+	STALE_FROM=$(cat "$HS/stale-from")
 }
 
 # timed <way> <run> <step> <dir> <cmd...>
@@ -242,6 +303,64 @@ scenario_A() {
 		timed wk_cold "$r" build "$W/web" bun run build
 		clean
 	done
+}
+
+# Row 34. Scenario A's three arms interleaved with two arms that clone web/.next/cache from a
+# template that builds, then one set of 10 for the disk cost, with and without the clone.
+scenario_A_cache() {
+	ensure_template
+	ensure_cache_templates
+	export WK_HOME="$H"
+	RUN_AT=$(iso)
+	for t in wk-template wk-template-cache wk-template-stale; do
+		kb=$(du -sk "$B/.claude/worktrees/$t/web/.next/cache" 2>/dev/null | awk '{print $1}')
+		row template "" "cache_kb_$t" "" "" "" 0 "$RUN_AT" "du_kb=${kb:-0}"
+	done
+	for r in $(runs 5); do
+		for way in baseline wk_template wk_pool wk_cache wk_cache_stale; do
+			prepare_way "$way"; start_run; next_n
+			dfb=$(dfree); s=$(now)
+			make_ws "$way" "$N"
+			t=$(now); dfa=$(dfree)
+			fl=$RUN_FLAG; [ "$r" = 1 ] && fl="${fl:+$fl;}first_run"
+			[ "$way" = wk_cache_stale ] && fl="${fl:+$fl;}$STALE_FROM"
+			row "$way" "$r" ready "$(sub "$t" "$s")" "$dfb" "$dfa" "$MK_EXIT" "$RUN_AT" "$fl"
+			[ "$way" = wk_pool ] && wait_fill
+			RUN_FLAG=$fl
+			timed "$way" "$r" tsc "$W/web" bunx tsc --noEmit
+			timed "$way" "$r" build "$W/web" bun run build
+			clean
+		done
+	done
+	for way in wk_cache wk_template; do disk_set "$way"; done
+	export WK_HOME="$H"
+}
+
+# disk_set <way>: scenario B's df method for one set of 10 workspaces, then one build in each,
+# then the cache removed as trim_after would remove it after a slotted build.
+disk_set() {
+	way=$1
+	prepare_way "$way"; clean; start_run
+	d0=$(dfree); sleep 60; d1=$(dfree)
+	ws=""; fails=0; s=$(now)
+	for k in 1 2 3 4 5 6 7 8 9 10; do
+		next_n; make_ws "$way" "$N"; [ "$MK_EXIT" = 0 ] || fails=$((fails + 1))
+		ws="$ws $W"
+	done
+	t=$(now); wait_disk; d2=$(dfree)
+	bf=0; k=0; s2=$(now)
+	for w in $ws; do
+		k=$((k + 1))
+		(cd "$w/web" && bun run build) >"$LOGS/disk-$way-$k.log" 2>&1 || bf=$((bf + 1))
+	done
+	t2=$(now); wait_disk; d3=$(dfree)
+	for w in $ws; do rm -rf "$w/web/.next/cache"; done
+	wait_disk; d4=$(dfree)
+	row "$way" 1 disk_drift 60 "$d0" "$d1" 0 "$RUN_AT" "$RUN_FLAG"
+	row "$way" 1 disk_make10 "$(sub "$t" "$s")" "$d1" "$d2" "$fails" "$RUN_AT" "$RUN_FLAG"
+	row "$way" 1 disk_build10 "$(sub "$t2" "$s2")" "$d2" "$d3" "$bf" "$RUN_AT" "$RUN_FLAG"
+	row "$way" 1 disk_trim10 "" "$d3" "$d4" 0 "$RUN_AT" "$RUN_FLAG"
+	clean
 }
 
 scenario_B() {
@@ -477,4 +596,4 @@ PY
 }
 
 setup
-"scenario_$SCENARIO"
+"scenario_$(echo "$SCENARIO" | tr - _)"

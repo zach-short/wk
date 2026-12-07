@@ -34,6 +34,8 @@ COLORS = {
     "wk_mp10": "#cf222e",
     "plain": "#bc4c00",
     "slotted": "#0969da",
+    "wk_cache": "#bf3989",
+    "wk_cache_stale": "#9a6700",
 }
 LABELS = {
     "baseline": "git worktree add + manual setup",
@@ -47,6 +49,8 @@ LABELS = {
     "wk_mp10": "wk new, max_parallel 10",
     "plain": "6 plain builds",
     "slotted": "6 builds through wk run --slot heavy (2 places)",
+    "wk_cache": "wk new, template cache built at this commit",
+    "wk_cache_stale": "wk new, template cache built a day earlier",
 }
 
 
@@ -124,16 +128,70 @@ def spread(vals):
 
 
 def chart_a(summary):
-    rows = read("A.csv")
+    return chart_a_file(
+        summary,
+        "A.csv",
+        ("baseline", "wk_template", "wk_pool", "wk_cold"),
+        "A-time-to-first-gate.svg",
+        "Scenario A: time to a workspace, then its first two gates",
+        "## Scenario A, time to a workspace that passes its first gate\n",
+    )
+
+
+def chart_a_cache(summary):
+    r = chart_a_file(
+        summary,
+        "A-cache.csv",
+        ("baseline", "wk_template", "wk_pool", "wk_cache", "wk_cache_stale"),
+        "A-cache-first-build.svg",
+        "Scenario A with a cloned web build cache (row 34)",
+        "## Scenario A with a cloned web/.next/cache (row 34)\n",
+    )
+    disk_a_cache(summary)
+    return r
+
+
+def disk_a_cache(summary):
+    rows = read("A-cache.csv")
     if not rows:
         return
-    ways = [w for w in ("baseline", "wk_template", "wk_pool", "wk_cold") if any(r["way"] == w for r in rows)]
+    tpl = [r for r in rows if r["way"] == "template"]
+    if tpl:
+        summary.append("| Template | web/.next/cache, MiB by du |")
+        summary.append("|---|---|")
+        for r in tpl:
+            kb = int(r["flag"].split("du_kb=")[1])
+            summary.append(f"| {r['step'].replace('cache_kb_', '')} | {fmt(kb / 1024)} |")
+        summary.append("")
+    stale = sorted({f for r in rows if r["way"] == "wk_cache_stale" for f in r["flag"].split(";") if f.startswith(("cache_from=", "behind=", "age_h="))})
+    if stale:
+        summary.append(f"The stale arm's cache: {', '.join(stale)}.\n")
+    disk = [r for r in rows if r["step"].startswith("disk_")]
+    if not disk:
+        return
+    summary.append("### Disk for one set of 10, by df\n")
+    summary.append("| Way | Step | MiB per workspace | Seconds for 10 | Failures | load1 at start |")
+    summary.append("|---|---|---|---|---|---|")
+    for r in disk:
+        mib = (int(r["df_free_kb_before"]) - int(r["df_free_kb_after"])) / 1024
+        per = mib if r["step"] == "disk_drift" else mib / 10
+        label = "drift in 60 s, MiB in all" if r["step"] == "disk_drift" else r["step"].replace("disk_", "")
+        summary.append(f"| {r['way']} | {label} | {fmt(per)} | {r['seconds']} | {r['exit']} | {r['load1']} |")
+    summary.append("\nA negative figure means df showed more free space after the step than before it. trim10 removes web/.next/cache in each workspace, as trim_after does after a slotted build.\n")
+
+
+def chart_a_file(summary, csv_name, way_order, out_name, heading, summary_heading):
+    rows = read(csv_name)
+    if not rows:
+        return
+    ways = [w for w in way_order if any(r["way"] == w for r in rows)]
     steps = [("ready", "Ready (s)"), ("tsc", "First web tsc (s)"), ("build", "First web build (s)")]
     pw, ph, left, top = 250, 260, 50, 70
-    svg = Svg(left + pw * 3 + 30, top + ph + 120)
-    svg.text(20, 28, "Scenario A: time to a workspace, then its first two gates", 16, weight="bold")
+    legend_rows = (len(ways) + 1) // 2
+    svg = Svg(left + pw * 3 + 30, top + ph + 84 + legend_rows * 18)
+    svg.text(20, 28, heading, 16, weight="bold")
     svg.text(20, 48, "Bar: median of runs 2 to 5 (runs 1 to 3 for the cold template). Whisker: lowest to highest of those runs. Ring: run 1.", 11, MUTED)
-    summary.append("## Scenario A, time to a workspace that passes its first gate\n")
+    summary.append(summary_heading)
     summary.append("| Way | Step | Runs | Median s | Min s | Max s | Run 1 s | Non-zero exits |")
     summary.append("|---|---|---|---|---|---|---|---|")
     for i, (step, title) in enumerate(steps):
@@ -181,7 +239,7 @@ def chart_a(summary):
         svg.text(lx + 18, yy, LABELS[w], 12)
     svg.text(20, svg.h - 14, caption(rows), 10, MUTED)
     summary.append("")
-    return svg.write("A-time-to-first-gate.svg", "Scenario A: time to a workspace and its first gates")
+    return svg.write(out_name, heading if csv_name != "A.csv" else "Scenario A: time to a workspace and its first gates")
 
 
 def chart_b(summary):
@@ -420,7 +478,7 @@ def summary_conditions(summary):
     summary.append("## Run conditions\n")
     summary.append("| Scenario | Rows | Start stamps | load1 at start, lowest | highest | Memory free %, lowest | Rows marked load_high | Rows marked stopped |")
     summary.append("|---|---|---|---|---|---|---|---|")
-    for sc in "ABCDE":
+    for sc in ("A", "A-cache", "B", "C", "D", "E"):
         rows = read(f"{sc}.csv")
         if not rows:
             continue
@@ -436,7 +494,7 @@ def summary_conditions(summary):
 def main():
     summary = ["# Benchmark summary", "", "Generated by `docs/bench/chart.py` from `docs/bench/data/*.csv`. Do not edit by hand.", ""]
     made = []
-    for fn in (chart_a, chart_b, chart_c, chart_d, chart_e):
+    for fn in (chart_a, chart_a_cache, chart_b, chart_c, chart_d, chart_e):
         r = fn(summary)
         if r:
             made.append(r)
