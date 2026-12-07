@@ -3,7 +3,6 @@ package wk
 import (
 	"bytes"
 	"compress/zlib"
-	"encoding/xml"
 	"errors"
 	"io"
 	"os"
@@ -807,20 +806,24 @@ func TestScheduleInstallWritesAndLoadsTheAgent(t *testing.T) {
 	e := open(t, f, io.Discard)
 	r := &recorder{}
 	l := Launchd{AgentsDir: filepath.Join(f.Root, "LaunchAgents"), Domain: "gui/501", Control: r.control}
+	// The per-repository agent of an older wk, which install replaces.
+	legacy := filepath.Join(l.AgentsDir, "com.github.zach-short.wk.gc.demo.plist")
+	write(t, legacy, "old")
 	var out bytes.Buffer
 	if err := e.ScheduleInstall("/opt/wk/bin/wk", l, &out); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(l.AgentsDir, "com.github.zach-short.wk.gc.demo.plist")
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatal("install left the per-repository agent")
+	}
+	path := filepath.Join(l.AgentsDir, "com.github.zach-short.wk.gc.plist")
 	body := read(t, path)
 	for _, want := range []string{
-		"<array>\n\t\t<string>/bin/sh</string>\n\t\t<string>-c</string>\n\t\t<string>exec &#34;$0&#34; &#34;$@&#34;</string>\n\t\t<string>/opt/wk/bin/wk</string>",
-		"<string>" + f.Repo + "</string>",
+		"<array>\n\t\t<string>/opt/wk/bin/wk</string>\n\t\t<string>gc</string>\n\t\t<string>scheduled</string>\n\t</array>",
 		"<key>RunAtLoad</key>\n\t<false/>",
 		"<key>ProcessType</key>\n\t<string>Background</string>",
-		"<string>gc</string>\n\t\t<string>--apply</string>",
 		"<key>StartInterval</key>\n\t<integer>3600</integer>",
-		"<string>" + filepath.Join(f.Home, "demo/gc.log") + "</string>",
+		"<string>" + filepath.Join(f.Home, "gc.log") + "</string>",
 		"<key>WK_HOME</key>\n\t\t<string>" + f.Home + "</string>",
 		"<key>WorkingDirectory</key>\n\t<string>/</string>",
 	} {
@@ -833,20 +836,83 @@ func TestScheduleInstallWritesAndLoadsTheAgent(t *testing.T) {
 			t.Fatalf("plutil -lint: %v\n%s", err, out)
 		}
 	}
-	wantCalls := []string{"bootout gui/501/com.github.zach-short.wk.gc.demo", "bootstrap gui/501 " + path}
+	wantCalls := []string{
+		"bootout gui/501/com.github.zach-short.wk.gc.demo",
+		"bootout gui/501/com.github.zach-short.wk.gc",
+		"bootstrap gui/501 " + path,
+	}
 	if strings.Join(r.calls, "\n") != strings.Join(wantCalls, "\n") {
 		t.Fatalf("launchctl calls = %q, want %q", r.calls, wantCalls)
 	}
 
+	// A healthy agent with the same plist is not reloaded: that would kill a run in progress.
 	r.calls = nil
+	l.Print = func(string) (string, error) { return "\tlast exit code = 0\n", nil }
+	if err := e.ScheduleInstall("/opt/wk/bin/wk", l, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.calls) != 0 {
+		t.Fatalf("a second install called launchctl %q", r.calls)
+	}
+	// A refused one is reloaded, which is the fix ScheduleCheck names.
+	l.Print = func(string) (string, error) { return "\tlast exit code = 78: EX_CONFIG\n", nil }
+	if err := e.ScheduleInstall("/opt/wk/bin/wk", l, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.calls) != 2 {
+		t.Fatalf("reinstalling a refused agent called %q", r.calls)
+	}
+
+	// Another repository keeps the agent alive; the last one to leave deletes it.
+	write(t, filepath.Join(f.Home, "other", "scheduled"), filepath.Join(f.Root, "other")+"\n")
+	r.calls = nil
+	if err := e.ScheduleUninstall(l, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil || len(r.calls) != 0 {
+		t.Fatalf("uninstall removed a shared agent: %v, calls %q", err, r.calls)
+	}
+	if err := os.Remove(filepath.Join(f.Home, "other", "scheduled")); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.ScheduleUninstall(l, &out); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("uninstall left the plist")
 	}
-	if len(r.calls) != 1 || r.calls[0] != wantCalls[0] {
+	if len(r.calls) != 1 || r.calls[0] != wantCalls[1] {
 		t.Fatalf("uninstall launchctl calls = %q", r.calls)
+	}
+}
+
+func TestScheduleIntervalIsTheShortest(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, "fast.toml"), "[gc]\napply_interval_minutes = 15\n")
+	got := scheduleInterval(home, []scheduledRepo{{name: "slow"}, {name: "fast"}})
+	if got != 15 {
+		t.Fatalf("interval = %d, want 15", got)
+	}
+}
+
+func TestGCScheduledRunsEachRepository(t *testing.T) {
+	f := testrepo.New(t)
+	write(t, filepath.Join(f.Home, "demo", "scheduled"), f.Repo+"\n")
+	write(t, filepath.Join(f.Home, "gone", "scheduled"), filepath.Join(f.Root, "gone")+"\n")
+	// Not a git repository, so gc fails there. It sorts first, and demo must still run.
+	broken := filepath.Join(f.Root, "broken")
+	write(t, filepath.Join(broken, "x"), "")
+	write(t, filepath.Join(f.Home, "broken", "scheduled"), broken+"\n")
+	var out bytes.Buffer
+	err := GCScheduled(f.Home, &out)
+	if err == nil || !strings.Contains(err.Error(), "1 of 3") {
+		t.Fatalf("err = %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "gone: skipped") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+	if log := read(t, filepath.Join(f.Home, "demo", "gc.log")); !strings.Contains(log, "removed") {
+		t.Fatalf("demo gc.log:\n%s", log)
 	}
 }
 
@@ -867,93 +933,10 @@ func TestScheduleInstallRefusesATransientBinary(t *testing.T) {
 	}
 }
 
-// programArguments reads the ProgramArguments array of a plist the way launchd does: as XML,
-// one string per element, with the entities decoded.
-func programArguments(t *testing.T, body string) []string {
-	t.Helper()
-	d := xml.NewDecoder(strings.NewReader(body))
-	var args []string
-	var key, elem string
-	inArgs := false
-	for {
-		tok, err := d.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		switch tk := tok.(type) {
-		case xml.StartElement:
-			elem = tk.Name.Local
-			if elem == "array" && key == "ProgramArguments" {
-				inArgs = true
-			}
-			if elem == "string" && inArgs {
-				args = append(args, "")
-			}
-		case xml.EndElement:
-			if tk.Name.Local == "array" {
-				inArgs = false
-			}
-			elem = ""
-		case xml.CharData:
-			switch {
-			case elem == "key":
-				key = string(tk)
-			case elem == "string" && inArgs:
-				args[len(args)-1] += string(tk)
-			}
-		}
-	}
-	return args
-}
-
-// The agent starts wk through /bin/sh so that a brew upgrade, which changes wk's ad-hoc
-// signature, does not break launchd's inferred code requirement. The wk path goes in as its own
-// string, so a space or a quote in it reaches exec whole. The test runs the parsed arguments
-// through the real /bin/sh with a stand-in wk that prints its argv; it loads no agent.
-func TestScheduleAgentStartsWkThroughShell(t *testing.T) {
-	f := testrepo.New(t)
-	e := open(t, f, io.Discard)
-	dir := filepath.Join(f.Root, `my "wk" bin`)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	exe := filepath.Join(dir, "wk")
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\nprintf '%s\\n' \"$0\" \"$@\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	l := Launchd{AgentsDir: filepath.Join(f.Root, "LaunchAgents"), Domain: "gui/501", Control: (&recorder{}).control}
-	if err := e.ScheduleInstall(exe, l, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(l.AgentsDir, "com.github.zach-short.wk.gc.demo.plist")
-	args := programArguments(t, read(t, path))
-	want := []string{"/bin/sh", "-c", `exec "$0" "$@"`, exe, "--repo", f.Repo, "gc", "--apply"}
-	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
-		t.Fatalf("ProgramArguments = %q, want %q", args, want)
-	}
-	if lint, err := exec.LookPath("plutil"); err == nil {
-		if out, err := exec.Command(lint, "-lint", path).CombinedOutput(); err != nil {
-			t.Fatalf("plutil -lint: %v\n%s", err, out)
-		}
-	} else {
-		t.Log("plutil not on PATH; lint skipped")
-	}
-	out, err := exec.Command(args[0], args[1:]...).Output()
-	if err != nil {
-		t.Fatalf("sh: %v", err)
-	}
-	if got, wantOut := string(out), strings.Join(want[3:], "\n")+"\n"; got != wantOut {
-		t.Fatalf("wk got argv %q, want %q", got, wantOut)
-	}
-}
-
 func TestScheduleCheckReportsOnlyAFailedAgent(t *testing.T) {
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
-	const label = "com.github.zach-short.wk.gc.demo"
+	const label = "com.github.zach-short.wk.gc"
 	printed := func(exit string) string {
 		return "gui/501/" + label + " = {\n\tactive count = 0\n\tpath = /x.plist\n\tstate = not running\n\n\tprogram = /bin/sh\n\truns = 3\n\tlast exit code = " + exit + "\n\n\tproperties = inferred program | managed LWCR | has LWCR\n}\n"
 	}
@@ -963,7 +946,7 @@ func TestScheduleCheckReportsOnlyAFailedAgent(t *testing.T) {
 		want string
 	}{
 		"exit 78":      {printed("78: EX_CONFIG"), nil, "gc agent " + label + ": last exit code 78: EX_CONFIG, so scheduled gc is not running; fix: wk gc schedule install\n"},
-		"exit 1":       {printed("1"), nil, "gc agent " + label + ": the last scheduled gc failed with exit code 1; see " + e.GCLogPath() + "\n"},
+		"exit 1":       {printed("1"), nil, "gc agent " + label + ": the last scheduled gc failed with exit code 1; see " + filepath.Join(f.Home, "gc.log") + " and " + e.GCLogPath() + "\n"},
 		"exit 0":       {printed("0"), nil, ""},
 		"never exited": {printed("(never exited)"), nil, ""},
 		"missing":      {"Bad request.\nCould not find service \"" + label + "\" in domain for user gui: 501\n", errors.New("exit status 113"), ""},
@@ -986,5 +969,15 @@ func TestScheduleCheckReportsOnlyAFailedAgent(t *testing.T) {
 	e.ScheduleCheck(Launchd{Domain: "gui/501"}, &out)
 	if out.Len() != 0 {
 		t.Fatalf("no Print seam printed %q", out.String())
+	}
+}
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

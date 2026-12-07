@@ -25,7 +25,7 @@ func TestGCDryRunReportsABrokenAgent(t *testing.T) {
 	f := testrepo.New(t)
 	t.Setenv("WK_HOME", f.Home)
 	var targets []string
-	printed := "gui/0/com.github.zach-short.wk.gc.demo = {\n\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n}\n"
+	printed := "gui/0/com.github.zach-short.wk.gc = {\n\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n}\n"
 	saved := launchd
 	launchd = func() (wk.Launchd, error) {
 		return wk.Launchd{Domain: "gui/0", Control: func(...string) error { t.Fatal("the dry run called launchctl to change state"); return nil },
@@ -36,11 +36,11 @@ func TestGCDryRunReportsABrokenAgent(t *testing.T) {
 	if code := run([]string{"--repo", f.Repo, "gc"}, &stdout, &stderr); code != exitOK {
 		t.Fatalf("exit %d\n%s", code, stderr.String())
 	}
-	want := "gc agent com.github.zach-short.wk.gc.demo: last exit code 78: EX_CONFIG, so scheduled gc is not running; fix: wk gc schedule install\n"
+	want := "gc agent com.github.zach-short.wk.gc: last exit code 78: EX_CONFIG, so scheduled gc is not running; fix: wk gc schedule install\n"
 	if !strings.HasSuffix(stdout.String(), want) {
 		t.Fatalf("stdout:\n%s\nwant it to end with %q", stdout.String(), want)
 	}
-	if len(targets) != 1 || targets[0] != "gui/0/com.github.zach-short.wk.gc.demo" {
+	if len(targets) != 1 || targets[0] != "gui/0/com.github.zach-short.wk.gc" {
 		t.Fatalf("launchctl print targets = %q", targets)
 	}
 }

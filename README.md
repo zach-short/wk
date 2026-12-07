@@ -39,10 +39,10 @@ for f in ~/.wk/*.toml; do r=$(basename "$f" .toml); case "$r" in *.slots|machine
 This check prints nothing when no hook or agent still names the old path:
 
 ```bash
-grep -l "go/bin/wk" ~/Developer/*/*/.claude/settings.local.json ~/Library/LaunchAgents/com.github.zach-short.wk.gc.*.plist
+grep -l "go/bin/wk" ~/Developer/*/*/.claude/settings.local.json ~/Library/LaunchAgents/com.github.zach-short.wk.gc*.plist
 ```
 
-The gc agent starts wk through `/bin/sh`, which runs `exec "$0" "$@"` with the wk path and its arguments as separate strings. A wk release binary is ad-hoc signed (`codesign -dvv` prints `Signature=adhoc`), so its signature changes with every release. On 2026-10-26, after `brew upgrade` replaced the binary, launchd was seen to refuse to start agents that named wk directly: `launchctl print` showed `last exit code = 78: EX_CONFIG` and `needs LWCR update` in the agent's properties, and gc.log got no new line. Apple's `launchd.plist` man page documents no key for this code requirement. `/bin/sh` is an Apple platform binary whose signature does not change with a wk release, and `exec` then replaces the shell with wk. An agent installed by wk 0.1.9 or earlier names wk directly, so install it again once with the loop above (`wk hooks install` in it is harmless). After that, an upgrade needs no reinstall. `wk gc` prints a line when a repository's agent is loaded and its last exit code is not 0: for 78 it gives the fix, and for any other code it points at gc.log.
+One launchd agent, `com.github.zach-short.wk.gc`, cleans every scheduled repository, and names wk itself as its program. macOS lists it once in Login Items, under the developer who signed the release. Release binaries are signed with a Developer ID certificate, so the code requirement that launchd infers for the agent holds across a `brew upgrade`. (wk 0.1.x made one agent per repository and started it through `/bin/sh`, because its releases were ad-hoc signed and launchd refused them after an upgrade with `last exit code = 78: EX_CONFIG`.) After an upgrade from 0.1.x, run the loop above once: each `wk gc schedule install` removes that repository's old agent. A wk built from source is not signed this way, so after you replace it, run `wk gc schedule install` again.
 
 From source:
 
@@ -414,7 +414,7 @@ wk gc schedule install
 wk gc schedule uninstall
 ```
 
-`install` writes a launchd agent named `com.github.zach-short.wk.gc.<repo>` that runs `wk gc --apply` every `gc.apply_interval_minutes` (60 by default) and loads it. The log is `~/.wk/<repo>/gc.log`. `uninstall` unloads the agent and deletes its plist. The agent's program is `/bin/sh`, which execs wk, so a `brew upgrade` does not stop it (see Install). The dry run `wk gc` reads the agent with `launchctl print` and, when it is loaded and its last exit code is not 0, prints a line such as `gc agent com.github.zach-short.wk.gc.<repo>: last exit code 78: EX_CONFIG, so scheduled gc is not running; fix: wk gc schedule install`. A missing agent prints nothing.
+`install` adds the repository to `com.github.zach-short.wk.gc`, the one launchd agent, by writing its path to `~/.wk/<repo>/scheduled`. The agent runs `wk gc scheduled`, which runs `gc --apply` in each repository added this way, one after another. Its interval is the shortest `gc.apply_interval_minutes` (60 by default) among them. Each repository's log is `~/.wk/<repo>/gc.log`, and a failure of the run itself is in `~/.wk/gc.log`. One repository's failure does not stop the others. `uninstall` takes the repository out, and deletes the agent with the last one. The dry run `wk gc` reads the agent with `launchctl print` and, when it is loaded and its last exit code is not 0, prints a line such as `gc agent com.github.zach-short.wk.gc: last exit code 78: EX_CONFIG, so scheduled gc is not running; fix: wk gc schedule install`. A missing agent prints nothing.
 
 ## See the hive
 

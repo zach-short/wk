@@ -36,6 +36,7 @@ const usage = `usage:
   wk [--repo <absolute dir>] new <row> [--sparse|--full]
   wk [--repo <absolute dir>] gc [--apply|--json]
   wk [--repo <absolute dir>] gc schedule install|uninstall
+  wk gc scheduled
   wk [--repo <absolute dir>] viz [--addr <host:port>]
   wk [--repo <absolute dir>] hive
   wk [--repo <absolute dir>] pool fill|status
@@ -69,9 +70,11 @@ path on stdout and everything else on stderr. Without a flag it follows workspac
 wk gc lists every worktree with its verdict, then every orphan branch gc owns, and changes
 nothing; --apply removes the removable worktrees and deletes the removable branches; --json
 prints the worktree verdicts as one JSON document for tools. wk gc also prints one line when
-the repository's launchd agent is loaded and its last exit code is not 0.
-wk gc schedule install writes and loads a launchd agent that runs wk gc --apply every
-gc.apply_interval_minutes; uninstall unloads and deletes it.
+the launchd agent is loaded and its last exit code is not 0.
+wk gc schedule install adds the repository to the one launchd agent, which runs wk gc scheduled
+every gc.apply_interval_minutes (the shortest of the repositories'); wk gc scheduled runs
+gc --apply in each of them. uninstall takes the repository out, and deletes the agent with the
+last one.
 
 wk viz serves the hive page on --addr (default 127.0.0.1:8787). The page reads the live
 verdicts on every load. Its remove button removes one dead worktree, judged again first, and
@@ -674,6 +677,9 @@ func realLaunchd() (wk.Launchd, error) {
 func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	what := strings.Join(args, " ")
 	switch what {
+	case "scheduled":
+		// The agent's own run: it covers every scheduled repository, so it opens none here.
+		return fail(stderr, wk.GCScheduled(home, stdout), exitError)
 	case "", "--apply", "--json", "schedule install", "schedule uninstall":
 	default:
 		return fail(stderr, fmt.Errorf("unexpected arguments to wk gc: %q", what), exitUsage)
