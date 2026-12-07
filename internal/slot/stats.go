@@ -20,6 +20,7 @@ type Stats struct {
 	Malformed int           `json:"malformed_lines"`
 	Classes   []ClassStats  `json:"classes"`
 	Repeats   Repeats       `json:"repeats"`
+	Cache     CacheStats    `json:"cache"`
 	Missed    MissedStats   `json:"missed"`
 	Deadlines DeadlineStats `json:"deadlines"`
 }
@@ -77,6 +78,15 @@ type Repeats struct {
 	Count        int           `json:"count"`
 	AfterFailure int           `json:"after_failure"`
 	RunSeconds   float64       `json:"run_seconds"`
+	Commands     []RepeatGroup `json:"commands"`
+}
+
+// CacheStats counts the gate-cache hits (row 33). A hit ran nothing, so it is left out of the
+// classes and the repeats, and SavedSeconds is the run time of the passes the hits stood in for.
+// The wait a hit saved is not known: it depends on who held the places at the time.
+type CacheStats struct {
+	Hits         int           `json:"hits"`
+	SavedSeconds float64       `json:"saved_run_seconds"`
 	Commands     []RepeatGroup `json:"commands"`
 }
 
@@ -197,7 +207,8 @@ func ReadStats(home string, r Range) (Stats, error) {
 	runs, malformed := parseRuns(lines, r)
 	s.Runs, s.Malformed = len(runs), malformed
 	newRoots(home).resolve(runs)
-	s.Classes, s.Repeats = classStats(runs), repeats(runs)
+	ran, hits := splitHits(runs)
+	s.Classes, s.Repeats, s.Cache = classStats(ran), repeats(ran), cacheStats(hits)
 	if s.Missed, err = readMissed(filepath.Join(m.Dir, "missed.log"), r); err != nil {
 		return Stats{}, err
 	}
@@ -211,6 +222,28 @@ type timedRun struct {
 	RunRecord
 	queued, started, ended time.Time
 	subdir, command        string
+}
+
+func splitHits(runs []timedRun) (ran, hits []timedRun) {
+	for _, tr := range runs {
+		if tr.Cached {
+			hits = append(hits, tr)
+		} else {
+			ran = append(ran, tr)
+		}
+	}
+	return ran, hits
+}
+
+func cacheStats(hits []timedRun) CacheStats {
+	cs := CacheStats{Hits: len(hits)}
+	counts := map[commandKey]int{}
+	for _, tr := range hits {
+		cs.SavedSeconds += tr.SavedSeconds
+		counts[commandKey{tr.subdir, tr.command}]++
+	}
+	cs.Commands = rankRepeats(counts)
+	return cs
 }
 
 func (tr timedRun) failed() bool { return tr.Exit != "0" }

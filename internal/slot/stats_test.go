@@ -405,3 +405,28 @@ func TestRepeatsRunSecondsSumInOneOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestStatsCountCacheHitsApart(t *testing.T) {
+	home := t.TempDir()
+	slots := filepath.Join(home, "slots")
+	hit := runLine(t0.Add(2*time.Minute), "check", "0", 0, 0, "/w", "bun run lint") + "\tcached=1\tsaved=12.5s"
+	lines := []string{
+		runLine(t0, "check", "0", 0, 12500*time.Millisecond, "/w", "bun run lint"),
+		hit,
+		hit,
+	}
+	writeFile(t, filepath.Join(slots, runsLog), strings.Join(lines, "\n")+"\n")
+	s, err := ReadStats(home, Range{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Runs != 3 || s.Cache.Hits != 2 || s.Cache.SavedSeconds != 25 || len(s.Cache.Commands) != 1 || s.Cache.Commands[0].Count != 2 {
+		t.Fatalf("runs %d, cache %+v; want 3 lines, 2 hits saving 25s for one command", s.Runs, s.Cache)
+	}
+	if len(s.Classes) != 1 || s.Classes[0].Runs != 1 || s.Repeats.Count != 0 {
+		t.Fatalf("classes %+v, repeats %+v; want the one real run only and no repeat", s.Classes, s.Repeats)
+	}
+	if text := s.Text(); !strings.Contains(text, "gate cache: 2 hits, 25.0s of run time saved") {
+		t.Fatalf("text has no cache line:\n%s", text)
+	}
+}

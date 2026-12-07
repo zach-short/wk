@@ -22,6 +22,7 @@ func (s Stats) Text() string {
 		cs.text(&b)
 	}
 	s.Repeats.text(&b)
+	s.Cache.text(&b)
 	s.Missed.text(&b)
 	s.Deadlines.text(&b)
 	return b.String()
@@ -81,6 +82,15 @@ func (rep Repeats) text(b *strings.Builder) {
 		dur(repeatWindow.Seconds()), rep.Count, rep.AfterFailure, dur(rep.RunSeconds))
 	tw := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
 	for _, r := range rep.Commands[:min(len(rep.Commands), repeatsShown)] {
+		_, _ = fmt.Fprintf(tw, "  %d\t%s\t%s\n", r.Count, r.Subdir, clip(r.Command))
+	}
+	_ = tw.Flush()
+}
+
+func (cs CacheStats) text(b *strings.Builder) {
+	fmt.Fprintf(b, "\ngate cache: %s, %s of run time saved (left out of the classes and repeats above)\n", plural(cs.Hits, "hit"), dur(cs.SavedSeconds))
+	tw := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
+	for _, r := range cs.Commands[:min(len(cs.Commands), repeatsShown)] {
 		_, _ = fmt.Fprintf(tw, "  %d\t%s\t%s\n", r.Count, r.Subdir, clip(r.Command))
 	}
 	_ = tw.Flush()

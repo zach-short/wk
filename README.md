@@ -125,6 +125,7 @@ wk stats --json
 - The overlap of the waits: the agent time spent waiting, the wall-clock time in which at least one run waited, and the most runs queued at once.
 - The waits over 10 minutes, their count and total, and the commands that held the class's places while one of them went on, ranked by the time held inside those waits. Overlapping waits are merged first, so a run is counted once for the time it held a place.
 - Repeats: a command issued again in the same directory within 10 minutes of the previous run of it ending, with how many followed a nonzero exit.
+- Gate cache hits (see "Skip a gate that already passed"): their count, the run time of the passes they stood in for, and the commands they were for. A hit ran nothing, so it is left out of the classes and the repeats above. The wait a hit saved is not counted, because it depends on who held the places at that time.
 - `missed.log` lines counted by reason, and the hook's deadline misses in `errors.log` with the lowest and highest latency.
 - For each repository, the warm creates from a pool slot, from the template, and unattributed: count, total, median and 90th percentile. Since 2026-10-26 the hook ends each warm line with its source, `<time> warm <path> in <seconds>s from pool` or `from template`, and stats counts the create there, whatever other creates were open. A warm line the hook wrote before then ends at the seconds, and stats reads it as before: it is matched to its `WorktreeCreate` line by the worktree's name, and the create is from the pool when a `claim pool slot` line comes between the two, and from the template when a `worktree add --no-checkout` line does. Those lines name no create, so when another create was open at any time between the two lines, the old warm create is unattributed. An old warm line with neither source line, both, or no `WorktreeCreate` line is unattributed too. In the logs from before 2026-10-26 most creates of a fan-out overlap, so there the unattributed group can be the largest. Unattributed creates are pool or template creates whose source the log cannot separate, so a pool or template count of none does not mean that none happened: the text then says "none attributed".
 
@@ -195,8 +196,44 @@ The dials, with the values ezhomesteading uses:
 | `trim_after` | slots file | `["web/.next/cache"]` on `next build`, `bun run build` and `bunx next build` only | The `--trim` paths the hook writes |
 | `hook.fail_open` | slots file | `true` | `false` refuses every `Bash` call while the slots file is broken |
 | `hook.timeout_ms` | slots file | 200 | The hook's own deadline; past it the hook returns nothing |
+| `cache` | slots file, on a `[[slots.match]]` entry | `false` | `true` lets `wk run` skip the gate on a tree it passed on (see "Skip a gate that already passed") |
+| `cache.ttl_hours` | slots file | 24 | How long a stored pass counts |
+| `cache.env` | slots file | `[]` | Variables, past `PATH`, whose values are part of the cache key |
 
-No class name or spelling is built into wk. An unknown key in either file is an error, so a typo never drops a gate in silence. A spelling may be listed once only, a class name may hold only letters, digits, `-` and `_`, and a `trim_after` path must be relative and hold no `..`.
+No class name or spelling is built into wk. An unknown key in either file is an error, so a typo never drops a gate in silence. A spelling may be listed once only, a class name may hold only letters, digits, `-` and `_`, and a `trim_after` path must be relative and hold no `..`, `cache.ttl_hours` must be above 0, and each `cache.env` entry must be a variable name.
+
+### Skip a gate that already passed
+
+`wk run` can skip a gate that already passed on the same tree. This is off by default. A `[[slots.match]]` entry turns it on with `cache = true`:
+
+```toml
+[[slots.match]]
+spelling = "bun run lint"
+class = "check"
+cache = true
+
+[cache]
+ttl_hours = 24
+env = ["NODE_ENV"]
+```
+
+`wk run` finds the repository of its directory, reads its slots file and takes the longest spelling that the command starts with, as the hook does. When that entry has `cache = true` and is of the run's `--slot` class, the run is cached. The permission twins do not change, because the rewritten command is the same.
+
+The key of a cached run is a SHA-256 of these parts: the tree that `git add --all` would commit, which holds every change and every untracked file that is not ignored; the absolute directory; the exact argv; `PATH`; and each variable that `cache.env` names, set or not. An ignored file (`.env`, `node_modules`, a build output) is not part of the key, so a gate that reads one can pass from the cache after that file changed. Add such a value to `cache.env` when it comes from a variable, and leave `cache` off on a gate that reads ignored files that change. The tree is written through a private index, `wk-cache-index` in the workspace's own git directory, under a lock, so the real index never changes and two gates of one workspace can hash at once. The first hash in a workspace copies the real index, and later ones reuse their own; on 2026-12-06 a hash took 0.02 to 0.4 s, and 4.0 s cold in ezhomesteading. Untracked files go into the object database as blobs, as `git add` does.
+
+Only a pass is stored, as `~/.wk/<repo>/gate-cache/<key>.json`, and only when the tree after the run is still the tree before it. A pass on a tree that changed while the gate ran proves nothing about either tree. An entry counts for `cache.ttl_hours` (24 by default), and each new pass removes the entries older than that. A failure always runs again.
+
+A hit starts nothing and takes no place. It exits 0, prints one line on stderr and writes a `runs.log` line with `cached=1` and the stored run time as `saved=`:
+
+```text
+wk run: cached pass from 2026-12-06T21:14:26-05:00 (ran 12.3s); set WK_RUN_NO_CACHE=1 to run it
+```
+
+The gate's own output is not stored or replayed. To run the gate anyway, set `WK_RUN_NO_CACHE=1` in its environment. A gate of the landing worker (`WK_RUN_SAY_START` set) is never cached. A failure to hash the tree or to store a pass prints one line, goes to `errors.log`, and the run goes on uncached, so the cache can never turn a gate red or green.
+
+A binary older than this feature refuses a slots file with `cache` in it as an unknown key, and with `fail_open = true` its hook then rewrites nothing. Install a release with the cache before you add the key.
+
+To measure it, note the date you turn it on, then compare `wk stats --since <date>` with the same number of days before it. The baseline of 2026-12-06, over 2026-11-11 to 2026-12-06 (4,793 runs): 963 runs passed again after a pass of the same command in the same directory within 10 minutes, for 1.95 h of run time and 0.24 h of wait. That is the most the cache could have saved, because a repeat on a changed tree is a miss. The "gate cache" part of `wk stats` gives the hits and the run time they saved.
 
 ### Fail open
 

@@ -59,6 +59,7 @@ type runner struct {
 	waited    time.Duration
 	memWarned bool
 	sayStart  bool
+	cache     *gateCache // nil when the gate cache does not apply (row 33)
 }
 
 // Run executes argv under a place of opts.Class and returns the exit status for os.Exit.
@@ -74,6 +75,9 @@ func Run(opts RunOptions, argv []string) int {
 	path, code := r.resolve()
 	if code != 0 {
 		return code
+	}
+	if r.cache = r.cacheLookup(); r.cache != nil && r.cache.hit != nil {
+		return r.cachedPass(r.cache.hit)
 	}
 	sigs := catchSignals()
 	defer signal.Stop(sigs)
@@ -458,7 +462,19 @@ func (r *runner) finish(ps *os.ProcessState, ran time.Duration, err error) int {
 	r.trim()
 	r.release()
 	r.logRun(o, ran)
+	r.storePass(o, ran)
 	return o.exit()
+}
+
+// storePass records a pass in the gate cache. A failure to store is reported and changes
+// nothing about the run's own exit.
+func (r *runner) storePass(o outcome, ran time.Duration) {
+	if r.cache == nil || o.code != 0 || o.signal != 0 {
+		return
+	}
+	if err := r.cache.store(r.dir, r.argv, ran); err != nil {
+		r.warn("gate cache not stored: " + err.Error())
+	}
 }
 
 func (r *runner) release() {

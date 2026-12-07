@@ -51,7 +51,8 @@ timeout_ms = 150
 			{Spelling: "bun run build", Class: "heavy", TrimAfter: []string{"web/.next/cache"}},
 			{Spelling: "go test", Class: "check"},
 		},
-		Hook: HookConfig{FailOpen: false, TimeoutMS: 150},
+		Hook:  HookConfig{FailOpen: false, TimeoutMS: 150},
+		Cache: CacheConfig{TTLHours: 24},
 	}
 	if !reflect.DeepEqual(sf, want) {
 		t.Errorf("got %#v\nwant %#v", sf, want)
@@ -65,6 +66,25 @@ func TestLoadSlotsFileHookDefaults(t *testing.T) {
 	}
 	if want := (HookConfig{FailOpen: true, TimeoutMS: 200}); sf.Hook != want {
 		t.Errorf("got %#v; want %#v", sf.Hook, want)
+	}
+}
+
+func TestLoadSlotsFileReadsTheCache(t *testing.T) {
+	sf, _, err := LoadSlotsFile(slotsFileTestWrite(t, `
+[[slots.match]]
+spelling = "bunx tsc --noEmit"
+class = "check"
+cache = true
+
+[cache]
+ttl_hours = 6
+env = ["NODE_ENV", "CI"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sf.Match[0].Cache || !reflect.DeepEqual(sf.Cache, CacheConfig{TTLHours: 6, Env: []string{"NODE_ENV", "CI"}}) {
+		t.Errorf("got %#v", sf)
 	}
 }
 
@@ -89,6 +109,12 @@ func TestLoadSlotsFileRefusals(t *testing.T) {
 			`slots.match[1]: spelling "go test" is listed twice`, HookConfig{FailOpen: true, TimeoutMS: 200}},
 		{"a zero timeout", "[hook]\nfail_open = false\ntimeout_ms = 0\n",
 			"hook.timeout_ms is 0; it must be above 0", HookConfig{FailOpen: false, TimeoutMS: 0}},
+		{"a zero cache ttl", "[cache]\nttl_hours = 0\n",
+			"cache.ttl_hours is 0; it must be above 0", HookConfig{FailOpen: true, TimeoutMS: 200}},
+		{"a cache env that is not a name", "[cache]\nenv = [\"NODE_ENV=x\"]\n",
+			`cache.env "NODE_ENV=x" is not a variable name`, HookConfig{FailOpen: true, TimeoutMS: 200}},
+		{"an unknown cache key", "[cache]\nttl = 3\n",
+			"unknown keys: cache.ttl", HookConfig{FailOpen: true, TimeoutMS: 200}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := slotsFileTestWrite(t, tc.text)

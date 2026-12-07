@@ -60,6 +60,10 @@ type RunRecord struct {
 	RunSeconds  float64   `json:"run_seconds"`
 	Workspace   string    `json:"workspace"`
 	Command     string    `json:"command"`
+	// Cached is a gate-cache hit (row 33): nothing ran, and SavedSeconds is the run time of the
+	// stored pass it stood in for.
+	Cached       bool    `json:"cached,omitempty"`
+	SavedSeconds float64 `json:"saved_seconds,omitempty"`
 }
 
 // LogSummary is a log's lines of the last 24 hours: how many, and the newest.
@@ -216,6 +220,10 @@ func (rr *RunRecord) set(key, value string) {
 		rr.Workspace = value
 	case "cmd":
 		rr.Command = value
+	case "cached":
+		rr.Cached = value == "1"
+	case "saved":
+		rr.SavedSeconds = durationSeconds(value)
 	}
 }
 

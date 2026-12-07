@@ -18,6 +18,14 @@ type MatchEntry struct {
 	Spelling  string   `toml:"spelling"`
 	Class     string   `toml:"class"`
 	TrimAfter []string `toml:"trim_after"`
+	Cache     bool     `toml:"cache"` // row 33: wk run may skip this gate on a tree it passed on
+}
+
+// CacheConfig is the [cache] table (row 33). TTLHours is how long a stored pass counts; Env names
+// the variables, past PATH, whose values are part of the key.
+type CacheConfig struct {
+	TTLHours int      `toml:"ttl_hours"`
+	Env      []string `toml:"env"`
 }
 
 // HookConfig is the [hook] table. FailOpen false turns a slots file the hook cannot use into a
@@ -33,13 +41,15 @@ type HookConfig struct {
 type SlotsFile struct {
 	Match []MatchEntry
 	Hook  HookConfig
+	Cache CacheConfig
 }
 
 type slotsFileDoc struct {
 	Slots struct {
 		Match []MatchEntry `toml:"match"`
 	} `toml:"slots"`
-	Hook HookConfig `toml:"hook"`
+	Hook  HookConfig  `toml:"hook"`
+	Cache CacheConfig `toml:"cache"`
 }
 
 // The scope's dials (SLOTS-SCOPE.md section 4: option G1 for fail_open, DESIGN.md section 5
@@ -48,6 +58,13 @@ type slotsFileDoc struct {
 func slotsFileHookDefaults() HookConfig {
 	return HookConfig{FailOpen: true, TimeoutMS: 200}
 }
+
+// One day: an agent's repeats come within minutes (`wk stats`, 2026-12-06), and a pass a day old
+// is more likely to rest on a dependency or a service that has moved since.
+const cacheDefaultTTLHours = 24
+
+// An env name of the [cache] table, as a shell would accept it in an assignment.
+var slotsFileEnvName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // A class names a directory under slots.dir and is a word of the rewritten command, so it may
 // hold nothing a path or a shell would read specially.
@@ -58,7 +75,7 @@ var slotsFileClass = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // syntax, an error still returns the file's [hook] table in sf.Hook, so the hook can honour
 // fail_open = false for a file it cannot use; a file that does not decode keeps the defaults.
 func LoadSlotsFile(path string) (sf SlotsFile, found bool, err error) {
-	doc := slotsFileDoc{Hook: slotsFileHookDefaults()}
+	doc := slotsFileDoc{Hook: slotsFileHookDefaults(), Cache: CacheConfig{TTLHours: cacheDefaultTTLHours}}
 	md, err := toml.DecodeFile(path, &doc)
 	if errors.Is(err, fs.ErrNotExist) {
 		return SlotsFile{Hook: slotsFileHookDefaults()}, false, nil
@@ -66,7 +83,7 @@ func LoadSlotsFile(path string) (sf SlotsFile, found bool, err error) {
 	if err != nil {
 		return SlotsFile{Hook: slotsFileHookDefaults()}, true, fmt.Errorf("%s: %w", path, err)
 	}
-	sf = SlotsFile{Match: doc.Slots.Match, Hook: doc.Hook}
+	sf = SlotsFile{Match: doc.Slots.Match, Hook: doc.Hook, Cache: doc.Cache}
 	if err := slotsFileCheck(md, sf); err != nil {
 		return SlotsFile{Hook: doc.Hook}, true, fmt.Errorf("%s: %w", path, err)
 	}
@@ -79,6 +96,14 @@ func slotsFileCheck(md toml.MetaData, sf SlotsFile) error {
 	}
 	if sf.Hook.TimeoutMS <= 0 {
 		return fmt.Errorf("hook.timeout_ms is %d; it must be above 0", sf.Hook.TimeoutMS)
+	}
+	if sf.Cache.TTLHours <= 0 {
+		return fmt.Errorf("cache.ttl_hours is %d; it must be above 0", sf.Cache.TTLHours)
+	}
+	for _, name := range sf.Cache.Env {
+		if !slotsFileEnvName.MatchString(name) {
+			return fmt.Errorf("cache.env %q is not a variable name", name)
+		}
 	}
 	seen := map[string]bool{}
 	for i, e := range sf.Match {
