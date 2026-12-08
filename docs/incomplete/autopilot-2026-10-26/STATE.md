@@ -14,7 +14,7 @@ Answers, 2026-10-26, word for word where typed:
 - Agents in flight: "Default: 6, 4 builders". Heavy build pattern `'[g]o test -race'` (heavy-build cap applies only under more: not in force).
 - Unattended: "Ready".
 - Models, in the owner's words:
-  > there is no fable. opus 5.5 is as high as you can go so use it for deep and default work.
+  > there is no fable. opus 5.5 is as high as you can go so use it for deep and default work
 
   Deep = Opus 5.5, Default = Opus 5.5, Mechanical = Sonnet 5.5, Light = Haiku 5.5.
 - Fix rounds per row 2; wake while agents run 1800 s; wake while holding 3300 s.
