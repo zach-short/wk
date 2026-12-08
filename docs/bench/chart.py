@@ -78,7 +78,8 @@ def caption(rows):
     commits = sorted({r["wk_commit"] for r in rows if r.get("wk_commit")})
     versions = sorted({r["wk_version"] for r in rows if r.get("wk_version")})
     d = dates[0] if len(dates) == 1 else (f"{dates[0]} to {dates[-1]}" if dates else "")
-    return f"{MACHINE}. {d}. wk {', '.join(versions)} ({', '.join(commits)}). Results hold for this machine only."
+    built = f" ({', '.join(commits)})" if commits else ""
+    return f"{MACHINE}. {d}. wk {', '.join(versions)}{built}. Results hold for this machine only."
 
 
 class Svg:

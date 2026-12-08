@@ -16,6 +16,35 @@ The first gates do not get faster. The median of the first web `tsc` was 7.87 s 
 
 The pool arm got slower over its five runs. Its `tsc` went from 6.85 s in run 1 to 12.54 s in run 5 and its build from 39.09 s to 59.98 s, while the other arms did not slow in the same rounds. The background fill had ended before the gates started (`pool.log` shows each fill done within 2 s of its claim). I did not find the cause. It is a finding for a later row; five runs are too few to call it a trend with confidence.
 
+## Scenario A with a cloned web build cache (row 34)
+
+![Scenario A with a cloned cache](A-cache-first-build.svg)
+
+The owner said yes to this arm on 2026-12-07. The runs took place that evening between 19:01 and 19:54 EST on the same Mac mini, with wk 0.2.0 from Homebrew, against a fresh scratch clone of ezhomesteading at `a65247385`. The mini has no Go toolchain on its `PATH`, so `run.sh` could not read the binary's commit and the `wk_commit` column is empty; tag `v0.2.0` is `68e47b8`. Every arm ran 5 times, interleaved by round. The 1-minute load at the start of a run was between 2.09 and 4.00, and no run was marked `load_high` (`SUMMARY.md`, "Run conditions"). Five Claude Code sessions and one remote-control session were open on the mini, all idle at the start.
+
+Two arms were added to the three of row 19. Both clone `web/.next/cache` from a template that runs `bun run build`, with an empty pool. In `wk_cache` the template's cache was built at the commit every workspace sits at. In `wk_cache_stale` it was built at `8bf84c92ba6d`, 38 commits and 29 hours behind, and the template then moved to the head by a light refresh, which keeps the cache. That is what a live template holds between two `bun.lock` changes, because only a full refresh builds. The arm the item file asked for, a cache trimmed as `trim_after` leaves it, is the `wk_template` arm: `trim_after` removes the whole directory, and `wk run` never trims in the template (`METHOD.md`, row 34 section).
+
+A cache built at the same commit made the first web build faster. Over runs 2 to 5 the median first build was 28.87 s (28.68 to 29.04 s) with the clone, against 33.79 s (33.07 to 34.18 s) for a template workspace without it, 33.72 s (31.73 to 35.69 s) from the pool and 33.08 s (32.20 to 35.21 s) for the baseline (`data/A-cache.csv`). That is about 4.9 s, or 15 percent, off a template workspace's first build, and the ranges do not overlap. The disk sets show the same gap: ten builds one after the other took 290.7 s with the clone and 344.2 s without it.
+
+A cache from a day earlier gave nothing. Its median first build was 33.16 s (31.39 to 33.36 s), inside the range of the arms with no cache. I measured one age only, so where between the same commit and 38 commits back the gain is lost is not known.
+
+The clone costs no time and no disk per workspace. A workspace was ready in a median of 2.18 s with the clone and 2.03 s without, with ranges that overlap (1.55 to 2.97 s and 1.57 to 2.35 s). By `df`, ten creates used 222.2 MiB per workspace with the clone and 222.1 MiB without, because `clonefile` shares the blocks. One build then used 845.7 and 846.1 MiB per workspace, and removing `web/.next/cache` afterwards, as `trim_after` does after a slotted build, gave back 787.1 and 787.5 MiB. So a build writes its whole cache new whether it started from a clone or not, and the shared blocks are not kept. The cost is the template's own cache, 801.5 MiB by `du`, once per template. The first `tsc` did not change: its medians were 6.56 to 6.88 s across the five arms.
+
+The live template on the mini holds an 808 MiB `web/.next/cache` dated 2026-11-06 (`du -sh`, read only), which no line of its config clones and no step of it builds.
+
+For the owner, the lines that would turn the clone on in the mini's `~/.wk/ezhomesteading.toml` are these. This row did not edit the file.
+
+```toml
+[template]
+clone_dirs = ["native/node_modules", "node_modules", "packages/api/node_modules", "packages/config/node_modules", "packages/core/node_modules", "packages/eslint-config/node_modules", "packages/icons/node_modules", "web/node_modules", "web/.next/cache"]
+
+[[template.build]]
+dir = "web"
+run = ["bun", "run", "build"]
+```
+
+With these lines alone, the template builds only on a full refresh, which wk 0.2.0 runs when `bun.lock` changes or the template is missing. Between two such changes the cache grows old while `main` moves (on 2026-12-07 the mini's `main` was 152 commits past its last `bun.lock` change of 2026-12-05, by `git rev-list --count`), and a cache 38 commits old bought nothing here. The 4.9 s gain is real only while the template's last build is near the commit a workspace starts from, which in wk 0.2.0 takes a full `wk template refresh`, and a cold build of about 33 s, each time `main` moves. Which of the two Macs' configs is right stays question 2 of the item file, the owner's call.
+
 ## Scenario B: disk per extra workspace
 
 ![Scenario B chart](B-disk-per-workspace.svg)
@@ -61,7 +90,7 @@ The count is an upper bound, with a limit: the log stamps only each gate's end. 
 - The sparse workspace misses `max_mb_per_workspace = 120` (205.6 MiB). The threshold or the sparse rule needs a decision.
 - In a burst of 10 on this machine, `new.max_parallel = 2` finished the last workspace later than 10 did (13.03 s against 11.65 s).
 - The slot cap of 2 heavy places doubled the wall time of six builds on 64 GiB, while free memory stayed at or above 27,031 MB.
-- No build-cache gain is possible while the config clones no part of `web/.next`.
+- No build-cache gain is possible while the config clones no part of `web/.next`. Row 34 measured the clone on 2026-12-07: 4.9 s off the first build with a cache built at the same commit, none with a cache 29 hours old.
 - In the pool arm of scenario A, the gates slowed over five runs for a reason not found.
 - `wk gc --apply` took about 35 s for 16 workspaces.
 - The README's "16 GB machine" sentence in "Cap heavy gates" was written for an older machine. This row corrects it and cites scenario D.
@@ -72,6 +101,6 @@ The count is an upper bound, with a limit: the log stamps only each gate's end. 
 - A cold OS file cache, because dropping it needs `sudo purge`. Run 1 of each arm is marked, and the scenario A chart shows it as a ring.
 - More than six builds, by the owner's answer to question 8, so memory exhaustion was not reached or tested.
 - Heavy capacity 1, by the owner's answer to question 9.
-- A cloned `web/.next/cache`, by the owner's answer to question 5.
+- A cloned `web/.next/cache`, by the owner's answer to question 5. Row 34 measured it on 2026-12-07, in the section above.
 - The true lengths of the Stop-hook gates, because the log has no start time (question 12).
 - Any other machine.

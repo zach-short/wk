@@ -112,6 +112,25 @@ Estimated wall time: about 50 s per run (5 s setup, 10 s `tsc`, 35 s build), 18 
 
 Thresholds reported: `max_seconds_cold = 10` against arm 4 and arm 2.
 
+### Row 34: the cloned build cache (`--scenario A-cache`)
+
+The owner said yes to question 5 on 2026-12-07, so `run.sh --scenario A-cache` adds two arms to arms 1 to 3 and writes `data/A-cache.csv` with the same columns as `A.csv`. Arms 1 to 3 run again in the same rounds, because a drift in the machine must spread over every arm. Each round runs the five arms in order, 5 rounds in all.
+
+4. wk, cloned cache built at this commit (`wk_cache`). A second scratch `WK_HOME` holds the bench config with three changes: `"web/.next/cache"` appended to `clone_dirs`, a `[[template.build]]` step that runs `bun run build` in `web`, and `pool.sparse_size = 0`, so every workspace clones the template. Its template, `wk-template-cache`, is built at the clone's head.
+5. wk, cloned cache built a day earlier (`wk_cache_stale`). The same config in a third `WK_HOME`, plus `follow_base = true`, as on the MacBook. Its template is built at the newest first-parent commit at least 24 hours older than the head whose `bun.lock` is the head's, then the first `wk new` moves it to the head with a light refresh, which keeps the old cache. This is what a live template holds between two `bun.lock` changes. The commit and its age are in the `flag` column.
+
+The item file asked for an arm with the template's cache trimmed as `trim_after` leaves it. That arm would repeat arm 2. `trim_after` removes the whole `web/.next/cache` directory, and `wk run` refuses to trim in the template at all (`TrimAllowed` in `internal/slot/run.go:28`, `internal/wk/trim.go`), so a live template keeps its full cache after a slotted build, and a trimmed cache is no cache. Arm 5 measures the live case in its place.
+
+The template's cache size is recorded by `du -sk` in rows whose `way` is `template`.
+
+Disk cost: after the five rounds, one set of 10 workspaces for arm 4 and one for arm 2, by scenario B's `df` method: a 60 s drift reading, then the 10 creates (`disk_make10`), then one `bun run build` in each, one after the other (`disk_build10`), then `web/.next/cache` removed in each, as `trim_after` does after a slotted build (`disk_trim10`). Each reading waits until `df` changes by less than 50 MiB in 10 s.
+
+Over `ssh`, start the script in a login shell, because a plain `ssh` command has no `/opt/homebrew/bin` on its `PATH` and the template's `bun install` fails at once:
+
+```sh
+zsh -lc "BENCH_DIR=/private/tmp/wk-bench-34 BENCH_DATA=<out> sh docs/bench/run.sh --scenario A-cache --fresh"
+```
+
 ## Scenario B, disk per workspace
 
 Question: how much real disk one more workspace costs.

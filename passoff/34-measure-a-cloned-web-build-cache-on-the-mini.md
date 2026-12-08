@@ -59,3 +59,17 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l cmd internal)" && go vet ./... && g
 ```
 
 `docs/bench/run.sh` must regenerate `A-cache.csv` from a clean scratch directory. Commit on your branch. The reply names the median first build in each arm, the disk cost per workspace and the config lines for the owner.
+
+## Close-out, 2026-12-07
+
+Built and run by Opus 5.5 on branch `wk/34`. Not merged to `main`.
+
+What changed: `run.sh --scenario A-cache` runs the three row 19 arms interleaved with two cache arms (`wk_cache`, `wk_cache_stale`), 5 rounds, then one set of 10 for disk with and without the clone. It writes `data/A-cache.csv`. `chart.py` draws `A-cache-first-build.svg` and the row 34 tables in `SUMMARY.md`; the five older charts are byte-identical. `METHOD.md` has the row 34 method and `ANALYSIS.md` the result.
+
+Checked against the mini's live config before the run (read only): `clone_dirs` still has eight entries and none under `web/.next`, and there is still no `[[template.build]]`. Three facts changed since 2026-11-21. The slots file has a new first comment line, so `trim_after` is on lines 9, 14 and 19, and every check spelling has `cache = true` (row 33). `machine.toml` has heavy capacity 6 and `min_free_mb = 8192`. The live template holds an 808 MiB `web/.next/cache` from 2026-11-06 that nothing clones.
+
+Step 5 changed: `trim_after` removes the whole `web/.next/cache`, and `wk run` never trims in the template, so a trimmed template cache is the `wk_template` arm. The arm run in its place, `wk_cache_stale`, uses a cache built 29 hours and 38 commits earlier and kept by a light refresh, which is what a live template holds.
+
+Result, median first `bun run build` over runs 2 to 5: baseline 33.08 s, `wk_template` 33.79 s, `wk_pool` 33.72 s, `wk_cache` 28.87 s (28.68 to 29.04), `wk_cache_stale` 33.16 s. Disk per workspace is the same with and without the clone (222 MiB after create, 846 MiB after one build); the cost is the template's 801.5 MiB cache, once. The gain needs a cache built near the workspace's commit, which wk 0.2.0 makes only on a full refresh.
+
+Not done or not checked: one stale age only. `wk_commit` is empty in the CSV because the mini has no Go toolchain; tag `v0.2.0` is `68e47b8`. Question 2 is still the owner's.
