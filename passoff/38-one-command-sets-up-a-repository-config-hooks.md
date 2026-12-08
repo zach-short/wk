@@ -1,5 +1,7 @@
 # 38. One command sets up a repository: config, hooks, schedule and template
 
+> **`DONE - 2026-12-08`: landed on `main`. Not released: `wk init` is in no installed binary until the next tag.**
+
 *Opened 2026-12-08. The owner asked what would make the wk setup simpler across projects while the Mac mini is off, and chose board rows for four changes. This is the first: a repository needs four commands on each Mac today.*
 
 **Model: Sonnet 5.5. Lane R. Waits on nothing. Work in your own worktree (`cd "$(wk new 38)"` from the main checkout). Files it owns: `cmd/wk/main.go`, `cmd/wk/main_test.go`, `internal/setup/auto.go`, `internal/setup/auto_test.go`, `README.md`.**
