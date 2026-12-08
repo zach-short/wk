@@ -1,7 +1,7 @@
 #!/bin/sh
 # The row 19 benchmark. See docs/bench/METHOD.md for what each scenario measures and why.
 #
-#   sh docs/bench/run.sh --scenario A|A-cache|B|C|D|E|F [--fresh]
+#   sh docs/bench/run.sh --scenario A|A-cache|A-pool|B|C|D|E|F [--fresh]
 #
 # BENCH_DATA where the CSVs go (default: docs/bench/data)
 # RUNS       run every scenario this many times instead (a smoke test)
@@ -33,10 +33,10 @@ while [ $# -gt 0 ]; do
 		echo "$js $(perl -MTime::HiRes=time -e 'printf "%.3f", time') $e" > "$4"
 		exit 0
 		;;
-	*) echo "usage: sh run.sh --scenario A|A-cache|B|C|D|E|F [--fresh]" >&2; exit 2 ;;
+	*) echo "usage: sh run.sh --scenario A|A-cache|A-pool|B|C|D|E|F [--fresh]" >&2; exit 2 ;;
 	esac
 done
-[ -n "$SCENARIO" ] || { echo "usage: sh run.sh --scenario A|A-cache|B|C|D|E|F [--fresh]" >&2; exit 2; }
+[ -n "$SCENARIO" ] || { echo "usage: sh run.sh --scenario A|A-cache|A-pool|B|C|D|E|F [--fresh]" >&2; exit 2; }
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 DATA=${BENCH_DATA:-$HERE/data}
@@ -74,8 +74,14 @@ wkc() { GOTOOLCHAIN=local go version -m "$WK" 2>/dev/null | awk -F= '/vcs.revisi
 HEADER="scenario,way,run,step,seconds,df_free_kb_before,df_free_kb_after,exit,started_at,load1,load5,mem_free_pct,wk_version,wk_commit,ezh_commit,flag"
 
 # row way run step seconds dfb dfa exit started flag
+# A-pool adds one column, slot_age_s, from SLOT_AGE.
 row() {
 	f="$DATA/$SCENARIO.csv"
+	if [ "$SCENARIO" = A-pool ]; then
+		[ -f "$f" ] || echo "$HEADER,slot_age_s" > "$f"
+		echo "$SCENARIO,$1,$2,$3,$4,$5,$6,$7,$8,$RUN_L1,$RUN_L5,$RUN_MEM,$WKV,$WKC,$EZHC,$9,${SLOT_AGE:-}" >> "$f"
+		return
+	fi
 	[ -f "$f" ] || echo "$HEADER" > "$f"
 	echo "$SCENARIO,$1,$2,$3,$4,$5,$6,$7,$8,$RUN_L1,$RUN_L5,$RUN_MEM,$WKV,$WKC,$EZHC,$9" >> "$f"
 }
@@ -303,6 +309,59 @@ scenario_A() {
 		timed wk_cold "$r" build "$W/web" bun run build
 		clean
 	done
+}
+
+# Row 35. Scenario A's template and pool arms interleaved, 12 rounds, the pool refilled before
+# every pool run as in scenario A. The pool arm records the claimed slot's age in seconds at the
+# claim, from the made_at of its marker, copied before the claim removes it.
+scenario_A_pool() {
+	ensure_template
+	snap="$BENCH_DIR/slot-markers"
+	for r in $(runs 12); do
+		for way in wk_template wk_pool; do
+			prepare_way "$way"; start_run; next_n
+			SLOT_AGE=""
+			if [ "$way" = wk_pool ]; then
+				rm -rf "$snap"; mkdir -p "$snap"
+				for m in "$B"/.git/worktrees/*/wk-pool; do
+					[ -f "$m" ] && cp "$m" "$snap/$(basename "$(dirname "$m")")"
+				done
+			fi
+			dfb=$(dfree); s=$(now)
+			make_ws "$way" "$N"
+			t=$(now); dfa=$(dfree)
+			fl=$RUN_FLAG; [ "$r" = 1 ] && fl="${fl:+$fl;}first_run"
+			if [ "$way" = wk_pool ]; then
+				gd=$(sed -n 's/^gitdir: //p' "$W/.git" 2>/dev/null)
+				if grep -q 'claim pool slot' "$LOGS/make-$N.log" && [ -f "$snap/$(basename "$gd")" ]; then
+					SLOT_AGE=$(slot_age "$snap/$(basename "$gd")" "$s")
+				else
+					fl="${fl:+$fl;}no_claim"
+				fi
+			fi
+			row "$way" "$r" ready "$(sub "$t" "$s")" "$dfb" "$dfa" "$MK_EXIT" "$RUN_AT" "$fl"
+			if [ "$way" = wk_pool ]; then
+				ws=$(now); wait_fill
+				fl="${fl:+$fl;}fill_wait=$(sub "$(now)" "$ws")"
+			fi
+			RUN_FLAG=$fl
+			timed "$way" "$r" tsc "$W/web" bunx tsc --noEmit
+			timed "$way" "$r" build "$W/web" bun run build
+			clean
+		done
+	done
+	SLOT_AGE=""
+}
+
+# slot_age <marker copy> <epoch>: seconds from the slot's made_at to the epoch.
+slot_age() {
+	python3 -I - "$1" "$2" <<'PY'
+import datetime, json, re, sys
+made = json.load(open(sys.argv[1]))["made_at"]
+m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$", made)
+t = datetime.datetime.fromisoformat(m.group(1) + (m.group(2) or "")[:7] + ("+00:00" if m.group(3) == "Z" else m.group(3)))
+print(f"{float(sys.argv[2]) - t.timestamp():.1f}")
+PY
 }
 
 # Row 34. Scenario A's three arms interleaved with two arms that clone web/.next/cache from a
