@@ -2,9 +2,13 @@
 
 *Opened 2026-12-08. The owner asked what would make the wk setup simpler across projects while the Mac mini is off, and chose board rows for four changes. This is the fourth: the config has four keys that change nothing.*
 
-**Model: Sonnet 5.5. Lane R, after row 40. Waits on row 40 (it owns `README.md`) and on the owner's answer to question 1 below. Work in your own worktree (`cd "$(wk new 41)"` from the main checkout). Files it owns: `internal/config/config.go`, `internal/config/config_test.go`, `internal/setup/render.go`, `internal/setup/setup_test.go`, `README.md`.**
+**Model: Sonnet 5.5. Lane R, after row 40. Waits on row 40 (it owns `README.md`) only: the owner answered question 1 on 2026-12-08 (see "Owner's answers"). Work in your own worktree (`cd "$(wk new 41)"` from the main checkout). Files it owns: `internal/config/config.go`, `internal/config/config_test.go`, `internal/setup/render.go`, `internal/setup/setup_test.go`, `README.md`.**
 
 The tier is Mechanical once question 1 is answered: the change is stated, a grep proves where the keys are read, and a test with an old config file catches the one way this can break a live repository.
+
+## Owner's answers, 2026-12-08
+
+Question 1: accept and ignore, as proposed. Old configs still load, `wk config show` and the setup stop printing the four keys, and a config that has one gets a single stderr line.
 
 ## Orientation
 
