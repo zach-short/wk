@@ -1,5 +1,7 @@
 # 41. Retire the four [new] thresholds that wk never enforces
 
+> **`DONE - 2026-12-08`: landed on `main`. Not released: the change is in no installed binary until the next tag.**
+
 *Opened 2026-12-08. The owner asked what would make the wk setup simpler across projects while the Mac mini is off, and chose board rows for four changes. This is the fourth: the config has four keys that change nothing.*
 
 **Model: Sonnet 5.5. Lane R. Waits on nothing (row 40 closed on 2026-12-08): the owner answered question 1 on 2026-12-08 (see "Owner's answers"). Work in your own worktree (`cd "$(wk new 41)"` from the main checkout). Files it owns: `internal/config/config.go`, `internal/config/config_test.go`, `internal/setup/render.go`, `internal/setup/setup_test.go`, `README.md`.**
