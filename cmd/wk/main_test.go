@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -533,5 +534,38 @@ func TestInitRefusesArguments(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"init", "--yes"}, &stdout, &stderr); code != exitUsage || !strings.Contains(stderr.String(), "unexpected arguments to wk init") {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+}
+
+func TestDoctorExitCodeAndJSON(t *testing.T) {
+	f := newInitFixture(t)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"doctor"}, &stdout, &stderr); code != exitError {
+		t.Fatalf("before init: exit %d\n%s%s", code, stdout.String(), stderr.String())
+	}
+	if want := "demo: not scheduled"; !strings.Contains(stdout.String(), want) {
+		t.Fatalf("stdout:\n%s\nwant %q", stdout.String(), want)
+	}
+	if code, _, log := f.run(t); code != exitOK {
+		t.Fatalf("init: exit %d\n%s", code, log)
+	}
+	stdout.Reset()
+	if code := run([]string{"doctor", "--json"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("after init: exit %d\n%s%s", code, stdout.String(), stderr.String())
+	}
+	var d wk.Doctor
+	if err := json.Unmarshal(stdout.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Repos) != 1 || d.Repos[0].Path != f.Repo || d.Repos[0].Fix != "" {
+		t.Fatalf("repos = %+v", d.Repos)
+	}
+	for _, key := range []string{"name", "path", "folder_exists", "hooks_installed", "scheduled", "template_refreshed", "last_hook_call", "slots_file", "fix"} {
+		if !strings.Contains(stdout.String(), `"`+key+`":`) {
+			t.Errorf("no %q in\n%s", key, stdout.String())
+		}
+	}
+	if code := run([]string{"doctor", "--fix"}, &stdout, &stderr); code != exitUsage {
+		t.Fatalf("bad argument: exit %d", code)
 	}
 }

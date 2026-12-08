@@ -50,3 +50,15 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -rac
 ```
 
 The reply gives the branch and head and the command's output against the four-repository fixture. The owner runs it on the MacBook and should see three whole rows: `personal-config`, `portfolio` and `wk`.
+
+## Close-out (2026-12-08)
+
+Built on branch `wk/39` by Sonnet 5.5. The gate line above is green in the worktree.
+
+- The command is `wk doctor [--json]`. The owner said to start without answering question 1, so the name is the proposed default and can still change.
+- A repository needs action when its config does not load, when it is not scheduled, when its folder is gone, when its settings file cannot be read, when any of the four hooks is missing, or when it has no `template.json` refresh. A missing hook call or slots file needs none.
+- The fix for a gone folder names two ways: clone it again and run `wk init`, or move its state to `~/.wk/archive`. It deletes nothing, because wk has no command that retires a repository.
+- A value wk cannot tell prints as `unknown` in the table and `null` in the JSON.
+- Against the real `~/.wk` on the MacBook: three whole rows (`personal-config`, `portfolio`, `wk`) and exit 0.
+
+Not checked, and outside the fields this row lists: whether the binary that a hook names still exists, whether launchd has the agent loaded, and whether the template directory is still on disk.

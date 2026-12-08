@@ -38,6 +38,7 @@ const usage = `usage:
   wk [--repo <absolute dir>] gc [--apply|--json]
   wk [--repo <absolute dir>] gc schedule install|uninstall
   wk gc scheduled
+  wk doctor [--json]
   wk [--repo <absolute dir>] viz [--addr <host:port>]
   wk [--repo <absolute dir>] hive
   wk [--repo <absolute dir>] pool fill|status
@@ -81,6 +82,12 @@ wk gc schedule install adds the repository to the one launchd agent, which runs 
 every gc.apply_interval_minutes (the shortest of the repositories'); wk gc scheduled runs
 gc --apply in each of them. uninstall takes the repository out, and deletes the agent with the
 last one.
+
+wk doctor prints one row for each $WK_HOME/<repo>.toml: the main checkout, whether that folder
+exists, whether the four hooks are installed, whether it is scheduled, the template's last
+refresh, the last hook call and whether a slots file exists. Then it names the fix for each
+repository that needs one. It only reads, runs no fix, and exits 1 when any needs one. --json
+prints the same as one JSON document.
 
 wk viz serves the hive page on --addr (default 127.0.0.1:8787). The page reads the live
 verdicts on every load. Its remove button removes one dead worktree, judged again first, and
@@ -213,6 +220,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case rest[0] == "gc":
 		return runGC(home, repoDir, rest[1:], stdout, stderr)
+	case rest[0] == "doctor":
+		return runDoctor(home, rest[1:], stdout, stderr)
 	case rest[0] == "viz":
 		return runViz(home, repoDir, rest[1:], stderr)
 	case rest[0] == "hive":
@@ -553,6 +562,32 @@ func runSlots(home string, args []string, stdout, stderr io.Writer) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	return fail(stderr, enc.Encode(st), exitError)
+}
+
+// runDoctor exits 1 when a repository needs action, so that a scheduled check can use it.
+func runDoctor(home string, args []string, stdout, stderr io.Writer) int {
+	asJSON := len(args) == 1 && args[0] == "--json"
+	if len(args) > 0 && !asJSON {
+		return fail(stderr, fmt.Errorf("unexpected arguments to wk doctor: %q", strings.Join(args, " ")), exitUsage)
+	}
+	d, err := wk.ReadDoctor(home)
+	if err != nil {
+		return fail(stderr, err, exitError)
+	}
+	if !asJSON {
+		_, _ = fmt.Fprint(stdout, d.Text())
+	} else {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(d); err != nil {
+			return fail(stderr, err, exitError)
+		}
+	}
+	if d.NeedsAction() {
+		return exitError
+	}
+	return exitOK
 }
 
 func runStats(home string, args []string, stdout, stderr io.Writer) int {
