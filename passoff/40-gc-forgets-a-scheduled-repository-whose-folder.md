@@ -56,3 +56,17 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -rac
 ```
 
 The reply gives the branch and head and the agent's log lines from the four test cases. A real launchd load cannot be checked by an agent, so end with the exact command the owner runs and what should appear.
+
+## Close-out, 2026-12-08
+
+Built on branch `wk/40` by Opus 5.5, for the lead session to review and land.
+
+What changed. `GCScheduled` takes the pass time (`cmd/wk` passes `time.Now()`). The first pass that finds a main checkout gone (`os.Stat` returns an error that is `fs.ErrNotExist`) writes that time to `$WK_HOME/<repo>/gone` and prints the skip line as before. A pass at least 7 days after the recorded one deletes `scheduled` and `gone`, and prints `<repo>: no longer scheduled, <path> has been gone since <date>; its config and state stay, and wk --repo <path> init (or wk gc schedule install) in a checkout there schedules it again`. The config and the rest of the state folder stay. A pass that stats the folder with no error deletes the `gone` record. Any other stat error runs gc as before (it fails and is reported) and leaves the record as it is. `ScheduleInstall` deletes an old `gone` record. `scheduleInterval` skips a repository whose folder is gone. `wk --repo <dir> gc schedule uninstall` for a `<dir>` that does not exist finds the repository by the path in its `scheduled` file (`ScheduleUninstallGone`); the uninstall logic is now one function, `unschedule`, for both paths.
+
+The last repository. When a pass forgets the last scheduled repository, the agent stays loaded, because `wk gc schedule uninstall` unloads it with `launchctl bootout`, and a bootout from inside the agent's own run would end that run. The pass prints `no repository is scheduled now; the agent stays and does nothing until wk init schedules one, or wk gc schedule uninstall in any checkout removes it`. Its later passes print nothing. The plist interval stays as it was until the next install.
+
+Tests (`internal/wk/gc_test.go`, `cmd/wk/main_test.go`): `TestGCScheduledKeepsARepositoryGoneFor6Days`, `TestGCScheduledForgetsARepositoryGoneFor7Days`, `TestGCScheduledNeedsTwoPassesThatFoundItGone`, `TestGCScheduledResetsTheCountWhenTheFolderReturns`, `TestGCScheduledCountsOnlyNotExistAsGone`, `TestGCScheduledLeavesTheAgentWhenItForgetsTheLast`, `TestScheduleIntervalIgnoresAGoneRepository`, `TestScheduleUninstallGoneMatchesTheRegistry`, `TestScheduleInstallClearsAnOldGoneRecord`, `TestScheduleUninstallTakesOutAGoneFolder`. Each was shown to fail with its rule reverted in place (12 reverts), and each revert was restored.
+
+For row 41 or the lead: `wk doctor` reports a forgotten repository as `not scheduled, so its checkout is unknown: wk --repo <main checkout of X> init`, because nothing it reads holds the old path. `doctor.go` was outside this row. If the owner finds that line unclear, a later row can keep the path, for example in a `forgotten` file in the state folder, so that doctor prints the same choice as `goneFix` (clone it again and run `wk init`, or move it to the archive).
+
+Known limit: `uninstall` for a gone folder compares cleaned paths only. A path given through a symbolic link (`/tmp` in place of `/private/tmp`) does not match the resolved path that `scheduled` holds.

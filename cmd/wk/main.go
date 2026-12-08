@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -80,8 +81,9 @@ prints the worktree verdicts as one JSON document for tools. wk gc also prints o
 the launchd agent is loaded and its last exit code is not 0.
 wk gc schedule install adds the repository to the one launchd agent, which runs wk gc scheduled
 every gc.apply_interval_minutes (the shortest of the repositories'); wk gc scheduled runs
-gc --apply in each of them. uninstall takes the repository out, and deletes the agent with the
-last one.
+gc --apply in each of them. A repository whose folder has been gone for 7 days of passes loses
+its scheduled file; its config and state stay. uninstall takes the repository out, and deletes
+the agent with the last one; --repo may name a folder that is gone.
 
 wk doctor prints one row for each $WK_HOME/<repo>.toml: the main checkout, whether that folder
 exists, whether the four hooks are installed, whether it is scheduled, the template's last
@@ -726,10 +728,13 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	switch what {
 	case "scheduled":
 		// The agent's own run: it covers every scheduled repository, so it opens none here.
-		return fail(stderr, wk.GCScheduled(home, stdout), exitError)
+		return fail(stderr, wk.GCScheduled(home, time.Now(), stdout), exitError)
 	case "", "--apply", "--json", "schedule install", "schedule uninstall":
 	default:
 		return fail(stderr, fmt.Errorf("unexpected arguments to wk gc: %q", what), exitUsage)
+	}
+	if _, err := os.Stat(repoDir); what == "schedule uninstall" && errors.Is(err, fs.ErrNotExist) {
+		return uninstallGone(home, repoDir, stdout, stderr)
 	}
 	env, err := wk.Open(home, repoDir, stderr)
 	if err != nil {
@@ -759,6 +764,16 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, env.ScheduleUninstall(l, stdout), exitError)
 	}
 	return fail(stderr, scheduleInstall(env, l, stdout), exitError)
+}
+
+// uninstallGone takes out a repository whose folder was removed, which wk.Open cannot resolve, so
+// that the owner need not wait for the agent to forget it.
+func uninstallGone(home, dir string, stdout, stderr io.Writer) int {
+	l, err := launchd()
+	if err != nil {
+		return fail(stderr, err, exitError)
+	}
+	return fail(stderr, wk.ScheduleUninstallGone(home, dir, l, stdout), exitError)
 }
 
 func scheduleInstall(env *wk.Env, l wk.Launchd, out io.Writer) error {

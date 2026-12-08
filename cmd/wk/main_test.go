@@ -190,6 +190,44 @@ func TestScheduleInstallRefusesTheTestBinary(t *testing.T) {
 	}
 }
 
+// A folder that is gone cannot be resolved by git, so uninstall finds it in the registry.
+func TestScheduleUninstallTakesOutAGoneFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("WK_HOME", home)
+	gone := filepath.Join(home, "checkouts", "removed")
+	for path, body := range map[string]string{
+		filepath.Join(home, "removed", "scheduled"): gone + "\n",
+		filepath.Join(home, "removed.toml"):         "",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var calls []string
+	saved := launchd
+	launchd = func() (wk.Launchd, error) {
+		return wk.Launchd{AgentsDir: filepath.Join(home, "agents"), Domain: "gui/0", Control: func(args ...string) error { calls = append(calls, strings.Join(args, " ")); return nil }}, nil
+	}
+	t.Cleanup(func() { launchd = saved })
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"--repo", gone, "gc", "schedule", "uninstall"}, &stdout, &stderr); code != exitOK {
+		t.Fatalf("exit %d\n%s", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(home, "removed", "scheduled")); !os.IsNotExist(err) {
+		t.Fatalf("the scheduled file stays: %v\n%s", err, stdout.String())
+	}
+	if _, err := os.Stat(filepath.Join(home, "removed.toml")); err != nil {
+		t.Fatalf("uninstall touched the config: %v", err)
+	}
+	stderr.Reset()
+	if code := run([]string{"--repo", filepath.Join(home, "never"), "gc", "schedule", "uninstall"}, &stdout, &stderr); code != exitError || !strings.Contains(stderr.String(), "no scheduled repository") {
+		t.Fatalf("an unknown gone path: exit %d, stderr %q", code, stderr.String())
+	}
+}
+
 func feed(t *testing.T, input string) {
 	t.Helper()
 	stdin = strings.NewReader(input)
