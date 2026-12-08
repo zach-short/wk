@@ -10,6 +10,10 @@ The tier is Default: the row chooses two values from data, and a wrong value pas
 
 Question 1: yes, two builds on the MacBook, at capacity 1 and 2, under the stop rule of row 19. Question 2: yes, compare more than one heavy capacity on the mini. Question 3: report only. The row changes no code default and no config; it gives the owner the measured values and the config lines. So step 6 does not run, and `internal/config/config.go`, `internal/config/config_test.go` and `README.md` leave this row's files.
 
+## Held, 2026-12-08
+
+The Mac mini went off during this row's smoke test and stays off for now, and ezhomesteading is no longer on the MacBook, so neither part can run. The method is written in `METHOD.md` on branch `wk/36`. No timed run finished.
+
 ## Orientation
 
 Read `HANDOFF.md`, then scenarios C and D in `docs/bench/METHOD.md` and `docs/bench/ANALYSIS.md`, then `internal/wk/new.go:150-170` and the README sections "Cap heavy gates" and "Measured". The rules, restated here because this prompt travels alone: `GOTOOLCHAIN=local` on every Go command. Never run `go install ./cmd/wk`. Never edit `~/.wk/*.toml` or a hook entry in a `.claude/settings.local.json`. The benchmark runs against a fresh `git clone --no-hardlinks` of ezhomesteading under a scratch `WK_HOME`, never against the live checkout. No number is typed into a chart or the text by hand. Documents have no em dashes, no contractions and no emojis. Commits carry no `Co-Authored-By:` trailer and no "Generated with" line.
