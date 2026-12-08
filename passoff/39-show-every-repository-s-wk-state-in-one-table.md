@@ -1,5 +1,7 @@
 # 39. Show every repository's wk state in one table
 
+> **`DONE - 2026-12-08`: landed on `main`. Not released: `wk doctor` is in no installed binary until the next tag.**
+
 *Opened 2026-12-08. The owner asked what would make the wk setup simpler across projects while the Mac mini is off, and chose board rows for four changes. This is the second: no command says which repositories wk is set up in and whether each setup is whole.*
 
 **Model: Sonnet 5.5. Lane R, after row 38. Waits on row 38 (it owns `cmd/wk/main.go` and `README.md`). Work in your own worktree (`cd "$(wk new 39)"` from the main checkout). Files it owns: `cmd/wk/main.go`, `cmd/wk/main_test.go`, `internal/wk/doctor.go` (new), `internal/wk/doctor_test.go` (new), `README.md`.**
