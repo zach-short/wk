@@ -717,6 +717,7 @@ scenario_C_parallel() {
 					(
 						js=$(now)
 						make_ws wk_template "$n"
+						cp "$LOGS/make-$n.log" "$jobs_dir/$k.log" 2>/dev/null
 						echo "$js $(now) $MK_EXIT" > "$jobs_dir/$k"
 					) &
 				done

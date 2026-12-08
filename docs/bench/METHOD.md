@@ -205,6 +205,37 @@ Runs: 3 per arm (each is over a minute). Expected: the plain run uses all 15 cor
 
 Estimated wall time: setup 1 minute; about 2 minutes per run, 6 runs: about 15 minutes. With the 10-build arm: about 30 minutes.
 
+### Row 36: new.max_parallel and the heavy capacity on both Macs (`--scenario C-parallel`, `--scenario D-capacity`)
+
+Written on 2026-12-08, before the first timed run of row 36. Row 19 ran scenario C at `new.max_parallel` 2 and 10 only, for bursts of 10, and scenario D at one heavy capacity, on the mini only. The owner answered the three questions of `passoff/36-retune-new-max-parallel-and-the-heavy-slot-cap.md` on 2026-12-08: builds may run on the MacBook at capacity 1 and 2, the mini may compare several capacities, and the row reports values without changing any code default or config.
+
+The live caps, read (and never written) on 2026-12-08. The mini's `~/.wk/machine.toml` has heavy 6, check 8 and `min_free_mb = 8192`; the heavy cap was raised from 2 on 2026-12-06 from row 19. The MacBook's has heavy 1, check 2, db 1 and `min_free_mb = 0`. `setup` copies the live file into the scratch `WK_HOME`, and `set_heavy` then changes only the heavy capacity in that copy, so `min_free_mb` stays as each Mac has it. On the mini that means a slotted build waits for its place while free memory, as wk reads it, is under 8192 MB.
+
+Scenario C-parallel. `wk new` with the pool empty, so every workspace comes from the template, as in arm 2 of scenario C. The values of `new.max_parallel` are set in the scratch config only. Each round runs every burst size, and within a burst size every value, in an order turned one place each round, so no value always runs first after a cleanup. Each burst writes one `job<k>` row per workspace and one `wall` row, the time from the burst start to the last workspace ready, with the columns `machine`, `burst` and `max_parallel` added to the scenario C columns. Round 1 is marked `first_run`.
+
+- Mini: values 2, 4, 6 and 10, bursts of 4 and of 10, 10 rounds: 80 bursts, about 50 minutes.
+- MacBook: values 2 and 4, bursts of 4, 5 rounds: 10 bursts (`C_MP="2 4" C_BURSTS=4 C_RUNS=5`).
+
+Scenario D-capacity. As scenario D: the same workspaces for every arm, `web/.next` removed before each run, every build started in the same second, `NEXT_TELEMETRY_DISABLED=1`. The plain arm runs `bun run build`; each slotted arm runs the hook's rewrite, `wk run --slot heavy --trim web/.next/cache -- bun run build`, at one heavy capacity. The arms run in an order turned one place each round. A sampler writes `data/D-capacity-samples.csv` once a second: free MB (free, inactive and speculative pages from `vm_stat`), swap used, the `memory_pressure` free percent and the 1-minute load. `data/D-capacity.csv` adds the columns `machine`, `builds` and `heavy_capacity`.
+
+- Mini: 6 builds; plain and heavy capacity 1, 2, 3, 4 and 6; 3 rounds: 18 runs, about 40 minutes.
+- MacBook: 2 builds; plain and heavy capacity 1 and 2; 2 rounds: 6 runs (`D_BUILDS=2 D_CAPS="1 2" D_RUNS=2`).
+
+The stop rule kills every build of the run by process group and writes `stopped=<reason>` in the `flag` column. On the mini it is row 19's: swap used over 4 GiB or the `memory_pressure` free percent under 15. On the MacBook it is swap grown by more than 2 GiB from the run's start, or the free percent under 15 (`D_SWAP_MAX_MB=1048576 D_SWAP_GROW_MB=2048`). An arm that was stopped does not run again: each later round of it writes one row marked `skipped_after_stop`. A stopped arm is a result. No run on either Mac starts more than six builds; `run.sh` refuses `D_BUILDS` over 6.
+
+Load and order. A run starts when the 1-minute load is 4 or under; `start_run` waits up to 5 minutes, then runs and marks the row `load_high`. Every row records the load at its start. The mini runs first. The MacBook runs last, after the mini's data is committed on the branch, against a fresh `git clone --no-hardlinks` of its ezhomesteading checkout under a scratch `BENCH_DIR`. Before each MacBook invocation `memory_pressure`, `sysctl vm.swapusage` and `df -h /` are read, and it does not start with under 25 GB of free disk or a load over 4. The scratch clone and every workspace are removed when the MacBook runs end.
+
+The rule for reading C-parallel, fixed before the run. For each machine and burst size, a value is faster than 2 when its wall is lower than the wall at 2 of the same round in enough rounds for a one-sided sign test p under 0.05: 9 of 10 on the mini, 5 of 5 on the MacBook. Slower than 2 is the same test the other way. If no value is faster than 2 at either burst size on the mini, the recommended `max_parallel` stays 2. Otherwise the recommendation is the value with the lowest median wall at the burst of 10 among the values that are faster than 2 there and slower than 2 at the burst of 4 on neither Mac; medians within 2 percent of each other count as a tie, and a tie goes to the smaller value. If 4 is slower than 2 at the burst of 4 on the MacBook, the two Macs get separate values.
+
+The rule for reading D-capacity, fixed before the run. A capacity, or the plain arm, is safe on a machine when no run of it was stopped, its lowest `memory_pressure` free percent was 25 or more, and its largest swap growth was under 1 GiB. The recommended heavy capacity is the smallest safe capacity whose median wall is within 10 percent of the lowest median wall among the safe arms, the plain arm included. On the MacBook two builds show only whether capacity 2 is safe for two builds; they say nothing about three or more, and the write-up says so.
+
+The check capacity is not measured by this row: no scenario runs `tsc` or the other check spellings at once. The write-up gives the check value each Mac has today and marks it unmeasured.
+
+```sh
+zsh -lc "BENCH_DIR=/private/tmp/wk-bench-36 BENCH_DATA=<out> sh docs/bench/run.sh --scenario C-parallel --fresh"
+zsh -lc "BENCH_DIR=/private/tmp/wk-bench-36 BENCH_DATA=<out> sh docs/bench/run.sh --scenario D-capacity"
+```
+
 ## Scenario E, cleanup
 
 Question: does `wk gc --apply` remove only what is finished.
