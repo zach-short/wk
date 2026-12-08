@@ -131,6 +131,18 @@ Over `ssh`, start the script in a login shell, because a plain `ssh` command has
 zsh -lc "BENCH_DIR=/private/tmp/wk-bench-34 BENCH_DATA=<out> sh docs/bench/run.sh --scenario A-cache --fresh"
 ```
 
+### Row 35: does the pool arm slow over rounds (`--scenario A-pool`)
+
+In row 19 the pool arm's first gates took longer in each of five runs. `run.sh --scenario A-pool` runs arms 2 and 3 again, interleaved, template first, for 12 rounds, and writes `data/A-pool.csv` with the columns of `A.csv` plus `slot_age_s`. Before each pool run the pool is filled to 4, as in scenario A. The template arm's `prepare_way` drains the pool, so every pool run claims a slot made in that round, as row 19's did. The slot age is the time from the slot's `made_at` (its marker in the clone's `.git/worktrees/<name>/wk-pool`, copied before the claim removes it) to the start of `wk new`. The `flag` column carries `fill_wait=<s>`, the time the script waited after the claim for the background refill to end before the gates started. A run whose log has no `claim pool slot` line is flagged `no_claim`.
+
+The rule for "the pool arm slows" was fixed before the 12 rounds ran. Over the 12 rounds, the pool arm's first build must have a positive least-squares slope, a Spearman rho of round against seconds with a one-sided permutation p below 0.05, and the per-round difference, pool minus template, must meet the same test. The second part is there because a drift in the machine slows both arms; only a slowdown the template arm does not share points at the pool. The same test runs on the first `tsc`. `chart.py` computes all of it from the CSV (20000 shuffles, fixed seed) and writes it to `SUMMARY.md`.
+
+If the rule holds, step 3 of the item file runs: one change at a time, 6 rounds each, each run marked `variant=<name>` in the `flag` column. If the rule does not hold, step 3 does not run.
+
+```sh
+zsh -lc "BENCH_DIR=/private/tmp/wk-bench-35 BENCH_DATA=<out> sh docs/bench/run.sh --scenario A-pool --fresh"
+```
+
 ## Scenario B, disk per workspace
 
 Question: how much real disk one more workspace costs.

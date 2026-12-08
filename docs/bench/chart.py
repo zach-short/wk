@@ -152,6 +152,154 @@ def chart_a_cache(summary):
     return r
 
 
+def ranks(vals):
+    order = sorted(range(len(vals)), key=lambda i: vals[i])
+    r = [0.0] * len(vals)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and vals[order[j + 1]] == vals[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            r[order[k]] = (i + j) / 2 + 1
+        i = j + 1
+    return r
+
+
+def pearson(x, y):
+    mx, my = statistics.fmean(x), statistics.fmean(y)
+    sxy = sum((a - mx) * (b - my) for a, b in zip(x, y))
+    sxx = sum((a - mx) ** 2 for a in x)
+    syy = sum((b - my) ** 2 for b in y)
+    return sxy / math.sqrt(sxx * syy) if sxx and syy else 0.0
+
+
+def trend(rounds, secs):
+    """Least-squares slope in s per round, Spearman rho of round against seconds, and the
+    one-sided permutation p of a rho at least that high (20000 shuffles, fixed seed)."""
+    import random
+
+    mx = statistics.fmean(rounds)
+    my = statistics.fmean(secs)
+    slope = sum((a - mx) * (b - my) for a, b in zip(rounds, secs)) / sum((a - mx) ** 2 for a in rounds)
+    rx, ry = ranks(rounds), ranks(secs)
+    rho = pearson(rx, ry)
+    rng = random.Random(35)
+    ys = list(ry)
+    hits = 0
+    n = 20000
+    for _ in range(n):
+        rng.shuffle(ys)
+        if pearson(rx, ys) >= rho - 1e-12:
+            hits += 1
+    return slope, rho, hits / n
+
+
+A_POOL_WAYS = ("wk_template", "wk_pool")
+
+
+def a_pool_variants(rows):
+    out = []
+    for r in rows:
+        v = next((f.split("=", 1)[1] for f in r["flag"].split(";") if f.startswith("variant=")), "")
+        r["variant"] = v
+        if v not in out:
+            out.append(v)
+    return out
+
+
+def chart_a_pool(summary):
+    rows = read("A-pool.csv")
+    if not rows:
+        return
+    variants = a_pool_variants(rows)
+    summary.append("## Scenario A, template and pool arms over 12 rounds (row 35)\n")
+    made = None
+    for v in variants:
+        vr = [r for r in rows if r["variant"] == v]
+        rounds = sorted({int(r["run"]) for r in vr})
+        get = {(r["way"], int(r["run"]), r["step"]): r for r in vr}
+        if v:
+            summary.append(f"### Variant: {v}\n")
+        summary.append("| Round | Template tsc s | Template build s | Pool tsc s | Pool build s | Pool minus template build s | Slot age at claim s | Fill wait s | load1, template | load1, pool |")
+        summary.append("|---|---|---|---|---|---|---|---|---|---|")
+        for n in rounds:
+            tt, tb, pt, pb = (get.get((w, n, st)) for w in A_POOL_WAYS for st in ("tsc", "build"))
+            pr = get.get(("wk_pool", n, "ready"))
+            fw = next((f.split("=", 1)[1] for f in (pb or {}).get("flag", "").split(";") if f.startswith("fill_wait=")), "")
+            diff = fmt(fnum(pb["seconds"]) - fnum(tb["seconds"]), 2) if pb and tb else ""
+            cell = lambda r: r["seconds"] if r else ""
+            summary.append(
+                f"| {n} | {cell(tt)} | {cell(tb)} | {cell(pt)} | {cell(pb)} | {diff} | {(pr or {}).get('slot_age_s', '')} | {fw} | {(tt or {}).get('load1', '')} | {(pt or {}).get('load1', '')} |"
+            )
+        summary.append("")
+        summary.append("| Way | Step | Rounds | Median s | Min s | Max s | Slope, s per round | Spearman rho, round against s | One-sided p | Non-zero exits |")
+        summary.append("|---|---|---|---|---|---|---|---|---|---|")
+        for w in A_POOL_WAYS:
+            for st in ("ready", "tsc", "build"):
+                rs = sorted((r for r in vr if r["way"] == w and r["step"] == st), key=lambda r: int(r["run"]))
+                if len(rs) < 3:
+                    continue
+                x = [int(r["run"]) for r in rs]
+                y = [fnum(r["seconds"]) for r in rs]
+                med, lo, hi = spread(y)
+                slope, rho, pval = trend(x, y)
+                fails = sum(1 for r in rs if r["exit"] != "0")
+                summary.append(f"| {w} | {st} | {len(rs)} | {fmt(med, 2)} | {fmt(lo, 2)} | {fmt(hi, 2)} | {fmt(slope, 3)} | {fmt(rho, 2)} | {fmt(pval, 3)} | {fails} |")
+        for st in ("tsc", "build"):
+            pairs = [(n, fnum(get[("wk_pool", n, st)]["seconds"]) - fnum(get[("wk_template", n, st)]["seconds"])) for n in rounds if ("wk_pool", n, st) in get and ("wk_template", n, st) in get]
+            if len(pairs) < 3:
+                continue
+            x = [a for a, _ in pairs]
+            y = [b for _, b in pairs]
+            med, lo, hi = spread(y)
+            slope, rho, pval = trend(x, y)
+            summary.append(f"| pool minus template | {st} | {len(pairs)} | {fmt(med, 2)} | {fmt(lo, 2)} | {fmt(hi, 2)} | {fmt(slope, 3)} | {fmt(rho, 2)} | {fmt(pval, 3)} |  |")
+        summary.append("")
+        if not v:
+            made = draw_a_pool(vr, rounds)
+    return made
+
+
+def draw_a_pool(vr, rounds):
+    pw, ph, left, top = 380, 240, 50, 70
+    svg = Svg(left + pw * 2 + 20, top + ph + 90)
+    title = "Scenario A, template and pool arms, by round (row 35)"
+    svg.text(20, 28, title, 16, weight="bold")
+    svg.text(20, 48, "Each point is one run. The arms alternate within each round, template first.", 11, MUTED)
+    for i, (st, head) in enumerate((("tsc", "First web tsc (s)"), ("build", "First web build (s)"))):
+        x0 = left + i * pw
+        pts = {w: [(int(r["run"]), fnum(r["seconds"])) for r in vr if r["way"] == w and r["step"] == st] for w in A_POOL_WAYS}
+        vals = [v for p in pts.values() for _, v in p]
+        lo_v = min(vals)
+        vmax, tick = nice_max(max(vals))
+        vmin = math.floor(lo_v * 0.9 / tick) * tick
+        y_of = lambda v: top + ph - (v - vmin) / (vmax - vmin) * ph
+        x_of = lambda n: x0 + 10 + (n - rounds[0]) / max(rounds[-1] - rounds[0], 1) * (pw - 70)
+        svg.text(x0 + (pw - 40) / 2, top - 8, head, 12, anchor="middle", weight="bold")
+        t = vmin
+        while t <= vmax + 1e-9:
+            svg.line(x0, y_of(t), x0 + pw - 40, y_of(t), GRID)
+            svg.text(x0 - 4, y_of(t) + 4, fmt(t, 0 if tick >= 1 else 1), 10, MUTED, "end")
+            t += tick
+        for n in rounds:
+            svg.text(x_of(n), top + ph + 16, str(n), 10, MUTED, "middle")
+        svg.text(x0 + (pw - 40) / 2, top + ph + 32, "Round", 10, MUTED, "middle")
+        for w, p in pts.items():
+            p = sorted(p)
+            for (a, b), (c, d) in zip(p, p[1:]):
+                svg.line(x_of(a), y_of(b), x_of(c), y_of(d), COLORS[w], 1.5)
+            for a, b in p:
+                svg.add(f'<circle cx="{x_of(a):.1f}" cy="{y_of(b):.1f}" r="3" fill="{COLORS[w]}"/>')
+    ly = top + ph + 56
+    for j, w in enumerate(A_POOL_WAYS):
+        lx = 20 + j * 300
+        svg.rect(lx, ly - 10, 12, 12, COLORS[w], 2)
+        svg.text(lx + 18, ly, LABELS[w], 12)
+    svg.text(20, svg.h - 12, caption(vr), 10, MUTED)
+    return svg.write("A-pool-by-round.svg", title)
+
+
 def disk_a_cache(summary):
     rows = read("A-cache.csv")
     if not rows:
@@ -479,7 +627,7 @@ def summary_conditions(summary):
     summary.append("## Run conditions\n")
     summary.append("| Scenario | Rows | Start stamps | load1 at start, lowest | highest | Memory free %, lowest | Rows marked load_high | Rows marked stopped |")
     summary.append("|---|---|---|---|---|---|---|---|")
-    for sc in ("A", "A-cache", "B", "C", "D", "E"):
+    for sc in ("A", "A-cache", "A-pool", "B", "C", "D", "E"):
         rows = read(f"{sc}.csv")
         if not rows:
             continue
@@ -495,7 +643,7 @@ def summary_conditions(summary):
 def main():
     summary = ["# Benchmark summary", "", "Generated by `docs/bench/chart.py` from `docs/bench/data/*.csv`. Do not edit by hand.", ""]
     made = []
-    for fn in (chart_a, chart_a_cache, chart_b, chart_c, chart_d, chart_e):
+    for fn in (chart_a, chart_a_cache, chart_a_pool, chart_b, chart_c, chart_d, chart_e):
         r = fn(summary)
         if r:
             made.append(r)
