@@ -1,5 +1,7 @@
 # 35. Find why the pool arm's gates slowed over five runs
 
+> **`DONE - 2026-12-07`: landed on `main`. The slowdown is not real; no fix row was opened.**
+
 *Opened 2026-12-07 from the row 19 benchmark. In scenario A the gates in a pool workspace got slower in each of five runs, and the cause was not found. The owner asked on 2026-12-07 for a board row for each speed finding that had none.*
 
 **Model: Opus 5.5. Lane P, after row 34. Waits on row 34 (it owns the same bench files) and on the owner saying the mini is quiet. Run on the Mac mini (`ssh mini` from the MacBook). Work in your own worktree of `~/Developer/zach-short/wk` (`cd "$(wk new 35)"` from the main checkout). Files it owns: `docs/bench/run.sh`, `docs/bench/chart.py`, `docs/bench/ANALYSIS.md`, `docs/bench/SUMMARY.md`, `docs/bench/data/A-pool.csv` (new).**

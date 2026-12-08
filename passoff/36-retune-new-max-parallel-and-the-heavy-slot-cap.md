@@ -2,7 +2,7 @@
 
 *Opened 2026-12-07 from the row 19 benchmark. Two caps cost time on the mini and protected nothing that was at risk there: `new.max_parallel = 2` finished a burst of ten later than 10 did, and the heavy slot cap doubled the wall time of six web builds. The owner asked on 2026-12-07 for a board row for each speed finding that had none.*
 
-**Model: Opus 5.5. Lane P, after row 35. Waits on row 35 (it owns the same bench files) and on the owner's answers below. The measurement runs on both Macs. Work in your own worktree of `~/Developer/zach-short/wk` (`cd "$(wk new 36)"` from the main checkout). Files it owns: `docs/bench/run.sh`, `docs/bench/chart.py`, `docs/bench/ANALYSIS.md`, `docs/bench/SUMMARY.md`, `docs/bench/data/C-parallel.csv` (new), `docs/bench/data/D-capacity.csv` (new), `internal/config/config.go`, `internal/config/config_test.go`, `README.md`.**
+**Model: Opus 5.5. Lane P. Waits on the owner's answers below (rows 34 and 35 closed on 2026-12-07). The measurement runs on both Macs. Work in your own worktree of `~/Developer/zach-short/wk` (`cd "$(wk new 36)"` from the main checkout). Files it owns: `docs/bench/run.sh`, `docs/bench/chart.py`, `docs/bench/ANALYSIS.md`, `docs/bench/SUMMARY.md`, `docs/bench/data/C-parallel.csv` (new), `docs/bench/data/D-capacity.csv` (new), `internal/config/config.go`, `internal/config/config_test.go`, `README.md`.**
 
 The tier is Default: the row chooses two values from data, and a wrong value passes every gate and shows only when a machine runs short of memory or a burst runs late.
 
