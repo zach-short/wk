@@ -43,9 +43,9 @@ No. `internal/landing` (row 10, on `main`) has no package-level state: `Ensure`,
 
 ## Findings for row 3, from the numbers
 
-1. The retry after a kill must be idempotent. In 5 to 100 of 100 kills (by timing) the claim was durable and the writer never said so, and today's `Claim` refuses the retry with "has already claimed". `wk claim <row>` should treat a claim by the same root for the same row, with the same or fewer leases, as success and print the claim it found.
+1. The retry after a kill must be idempotent. In 5 to 100 of 100 kills (by timing) the claim was durable and the writer never said so, and the `Claim` of 2026-10-16 refuses the retry with "has already claimed". `wk claim <row>` should treat a claim by the same root for the same row, with the same or fewer leases, as success and print the claim it found.
 2. Reap temp files. A kill between `CreateTemp` and `rename` leaves `.leases.json.<n>.tmp` (41 and 45 of 100 at natural timing). The lock holder removes any such file older than one minute before it writes.
-3. With the file store the hook reads `leases.json` directly and makes no socket call, so there is no down state and no deny for an absent process. D12's "deny when the socket does not answer" has no equivalent and is dropped.
+3. With the file store the hook reads `leases.json` directly and makes no socket call, so it has no down state and no deny for an absent process. D12's "deny when the socket does not answer" has no equivalent and is dropped.
 4. If a daemon ever returns, it must mutate a copy and swap it in after the save, or roll back on a failed save (probe D).
 
 ## Amendments the lead applies under decision 3

@@ -20,7 +20,7 @@ Each gate ran in a workspace this session made with `wk new` (section 1.8), thro
 
 `/usr/bin/time -l` reports the largest single process, not the tree. For `next build` the two agree (1,815 against 1,816 MiB), because one node process does the work. For vitest and `go test -race` they do not (333 against 1,068 MiB; 454 against 1,105 MiB), because many short processes run at once. The 0.5 s sample can miss a short peak, so the tree figures are lower bounds.
 
-`df -k /` cannot attribute disk to one build on this machine today. With no build running it fell by 227 MB in 60 s (15:30:03 to 15:31:03) and by 113 MB in the next idle 60 s (15:34:03 to 15:35:03), and during build 2 it rose by 451 MB because another session freed space. Disk per build is therefore read two ways: the sum of the sizes of files under `web/.next` modified after the build started, and APFS private size (bytes no other file shares), read with `getattrlist(2)` and `ATTR_CMNEXT_PRIVATESIZE` by a read-only C walker in the scratchpad, the method `SLIM-SCOPE.md` section 1.1 calibrated against `df`.
+`df -k /` cannot attribute disk to one build on this machine on 2026-10-16. With no build running it fell by 227 MB in 60 s (15:30:03 to 15:31:03) and by 113 MB in the next idle 60 s (15:34:03 to 15:35:03), and during build 2 it rose by 451 MB because another session freed space. Disk per build is therefore read two ways: the sum of the sizes of files under `web/.next` modified after the build started, and APFS private size (bytes no other file shares), read with `getattrlist(2)` and `ATTR_CMNEXT_PRIVATESIZE` by a read-only C walker in the scratchpad, the method `SLIM-SCOPE.md` section 1.1 calibrated against `df`.
 
 ### 1.2 The machine during the measurements
 
@@ -75,7 +75,7 @@ None of these wrote under `web/.next`. The cold `lintgate` left a 23 MB lint cac
 | Claim | Verified state | Citation |
 |---|---|---|
 | No run or slot command | `wk` at `30989b5` has `template refresh`, `new`, `gc`, `viz`, `hive`, `pool`, `hooks` and `hook`; no `run` | `cmd/wk/main.go`, `usage`, at `30989b5` |
-| A counting semaphore already exists | `takeCreateSlot` holds one of `new.max_parallel` exclusive `flock(2)` files `create-<n>.lock` under `~/.wk/<repo>/`, tries each with `TryTake`, polls every 100 ms, and says once that it waits; whichever waiter polls first after a release wins, so there is no queue order | `internal/wk/new.go:121-138` at `30989b5` |
+| A counting semaphore already exists | `takeCreateSlot` holds one of `new.max_parallel` exclusive `flock(2)` files `create-<n>.lock` under `~/.wk/<repo>/`, tries each with `TryTake`, polls every 100 ms, and says once that it waits; whichever waiter polls first after a release wins, so the waiters have no queue order | `internal/wk/new.go:121-138` at `30989b5` |
 | `flock` locks die with their holder | `Take` and `TryTake` lock an open file; `Release` closes it; a process that dies closes its files, so no lock outlives its holder | `internal/flock/flock.go:14`, `:36`, `:68-69` at `30989b5` |
 | An unknown config key is an error | `config.Load` refuses a file with any key it does not know | `internal/config/config.go:143` at `30989b5` |
 | The design already names these limits | Option V: one `next build` at a time machine-wide, `tsc` runs in parallel up to a dial, gating pauses under a free-memory dial; dials `gates.next_build_concurrency` 1, `gates.parallel_tsc` 2, `gates.min_free_mb` 2048. D16 ratifies "one `next build` at a time machine-wide". None of the three dials is in the code | `DESIGN.md:249`, `:289-291`, `:341`; `git grep -E 'parallel_tsc\|next_build_concurrency\|min_free_mb' 30989b5` finds nothing |
@@ -86,7 +86,7 @@ None of these wrote under `web/.next`. The cold `lintgate` left a 23 MB lint cac
 
 | Claim | Verified state | Citation |
 |---|---|---|
-| One `PreToolUse` hook on `Bash` today | personal-config's commit guard, which walks the command's words and refuses with exit 2 | `~/.claude/settings.json`, `hooks.PreToolUse`; `~/.claude/hooks/personal-config/commit-guard.sh:1-15` |
+| One `PreToolUse` hook on `Bash` on 2026-10-16 | personal-config's commit guard, which walks the command's words and refuses with exit 2 | `~/.claude/settings.json`, `hooks.PreToolUse`; `~/.claude/hooks/personal-config/commit-guard.sh:1-15` |
 | A `PreToolUse` hook can rewrite the call | `hookSpecificOutput.updatedInput` replaces fields of `tool_input`. In 2.1.301 a rewrite is refused only "for calls that run in a different environment than the hook", with that reason sent to the model | Context7 `/anthropics/claude-code`, `plugins/plugin-dev/skills/hook-development/SKILL.md`, "Format PreToolUse Hook Output"; installed binary 2.1.301, the function that handles `updatedInput` for `PreToolUse` and the message beside it |
 | Exit codes | 0 passes, 2 blocks and sends stderr to the model, any other code is a non-blocking error and the call runs. So a hook that crashes fails open unless it exits 2 | Context7, same `SKILL.md`, "Exit Codes" |
 | A long foreground command is not killed | In this session (desktop, bundled 2.1.299), a foreground `Bash` call that passed its 120 s timeout returned "Command did not complete within its 120s timeout and was moved to the background (ID: ...) ... You will be notified when it completes." | this session's own call at about 15:33 |
@@ -94,7 +94,7 @@ None of these wrote under `web/.next`. The cold `lintgate` left a 23 MB lint cac
 
 Not verified: whether a subagent's foreground call is moved to the background the same way, and what happens to it if the subagent ends its turn first; how Claude Code stops a background task (signal, and to which process group); whether `updatedInput` from a `.claude/settings.local.json` hook is applied to a subagent's call. Each is a build-time check (section 5).
 
-### 1.7 How agents run gates today
+### 1.7 How agents run gates on 2026-10-16
 
 | Claim | Verified state | Citation |
 |---|---|---|
@@ -152,7 +152,7 @@ The machine had 3,965 to 5,172 MiB free, inactive or speculative with no gate of
 
 - C1. A `PreToolUse` hook on `Bash` that rewrites the command: before each simple command the matcher recognises, it inserts `wk run --slot <class> --`. The web gate line becomes `cd web && wk run --slot check -- bunx tsc --noEmit && wk run --slot check -- bun run lint && wk run --slot heavy -- bun run build`. For: no agent, skill or prompt changes; the `cd` still runs in the session's shell, so the working directory carries over as before; each command holds its place only for itself; the agent sees the wait in its output. Against: the rewrite parses shell, and the parse is partial by nature, as the commit guard's history shows (`commit-guard.sh:9-14`); a command the matcher misses runs unslotted, and an insertion in the wrong place changes what the command means. A wrong exit status through `wk run` would turn a red gate green, which is a silent failure.
 - C2. A `PreToolUse` hook that refuses an unwrapped heavy command with exit 2 and prints the exact wrapped command to run instead, as the commit guard refuses and teaches. For: nothing is rewritten behind the agent's back. Against: every fresh subagent pays one refused call per gate spelling, about two to four calls per subagent, forever; an agent that retypes a compound line by hand may wrap it differently.
-- C3. Wrap the package scripts: `"build": "wk run --slot heavy -- next build --webpack"`. For: no hook. Against: `web/package.json` is tracked and owned by rows 194 and 54; Vercel and CI run the same script where there is no `wk`; `tsc`, `go test` and `lintgate` are not scripts (section 1.7).
+- C3. Wrap the package scripts: `"build": "wk run --slot heavy -- next build --webpack"`. For: no hook. Against: `web/package.json` is tracked and owned by rows 194 and 54; Vercel and CI run the same script where `wk` is not installed; `tsc`, `go test` and `lintgate` are not scripts (section 1.7).
 - C4. Instructions only: the `CLAUDE.md` gate block, `/delegate` and pass-off prompts say to type `wk run --slot`. For: no code beyond `wk run`. Against: `CLAUDE.md` is a tracked rule file this layer may not edit; the skills are personal-config's; a forgotten wrapper fails silently, and a 50-agent fan-out forgets.
 - C5. Shims on `PATH` for `next`, `tsc` and `go`. Ruled out: `bun run` puts `node_modules/.bin` first on `PATH`, so a shim never sees `bun run build`.
 - Recommended: C1, with these limits. It inserts only where the parse is unambiguous (a plain simple command at the top level of a `&&`, `||`, `;` or `|` list, after any leading `VAR=value` words), and otherwise leaves the command unchanged and appends it to `~/.wk/slots/missed.log`, so the matcher grows from evidence. It never rewrites a command that already contains `wk run`, and it inserts the binary's absolute path, as the three hook entries of section 1.5 do, so a session's `PATH` does not matter. And `wk run` itself is usable by hand, so C4's wording can be added later at no cost.
@@ -175,7 +175,7 @@ The machine had 3,965 to 5,172 MiB free, inactive or speculative with no gate of
 ### F. Where the places live
 
 - F1. Machine-wide: lock files under `~/.wk/slots/`, capacities in a new machine file `~/.wk/machine.toml`; the matcher (which spellings map to which class) in each repository's `~/.wk/<repo>.toml`, because spellings are a repository fact (D19). For: memory is a machine fact, and D19 plans several repositories; an old `wk` binary never reads the machine file, so adding it cannot break the hooks the way section 5's first hazard did. Against: a second config file, and a repository can no longer choose its own capacity.
-- F2. Per repository: `~/.wk/<repo>/slots/` and `[slots]` in `~/.wk/<repo>.toml`. For: one config file, as today. Against: two repositories building at once each get the full cap, which is the oversubscription the slot exists to stop; and a new table in the repository file makes any older binary reject the whole file.
+- F2. Per repository: `~/.wk/<repo>/slots/` and `[slots]` in `~/.wk/<repo>.toml`. For: one config file, as on 2026-10-16. Against: two repositories building at once each get the full cap, which is the oversubscription the slot exists to stop; and a new table in the repository file makes any older binary reject the whole file.
 - Recommended: F1. P4's daemon takes the same files for its trial gates. (Amended 2026-10-17: P4's `wk land --loop` worker, not a daemon, by `docs/incomplete/integration/KILL-TEST.md`.)
 
 ### G. When `wk` itself is broken
