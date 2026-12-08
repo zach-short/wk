@@ -21,6 +21,7 @@ Read these before changing anything, and do not relitigate them.
 - `new.max_parallel` defaults to 2 in code (`internal/config/config.go:183`) and is 2 in the MacBook's `~/.wk/ezhomesteading.toml`. The comment there gives the reason: a burst on 2026-10-16 showed that APFS ran concurrent clones one after another.
 - On the mini, scenario C contradicted that at a burst of ten: the last workspace was ready after 13.03 s with 2 and after 11.65 s with 10, although each create took longer with 10 (a median of 11.22 s against 7.62 s) (`ANALYSIS.md`, scenario C). Only the values 2 and 10 were run.
 - On the mini the caps were heavy 2 and check 4 on 2026-11-21 (`METHOD.md:18`). On the MacBook they are heavy 1, check 2 and db 1 (`~/.wk/machine.toml`, 2026-12-07).
+- (Superseded 2026-12-07: row 34's session read the mini's live `machine.toml` and found heavy capacity 6 and `min_free_mb = 8192`. Read the live file before step 3, and choose the capacities to compare from what it holds then.)
 - In scenario D on the mini, free memory fell by at most 21,319 MB for six plain builds and never went below 27,031 MB. That drop is larger than the MacBook's whole 16 GB, so the MacBook's cap of 1 may be right. This is an inference: no run has taken place on the MacBook (`ANALYSIS.md`, scenario D).
 - The owner capped scenario D at six builds and one capacity (questions 8 and 9 of `METHOD.md`). Question 2 below asks to widen that.
 - `~/.wk/machine.toml` is the owner's file on each Mac. This row hands over values and never writes them.

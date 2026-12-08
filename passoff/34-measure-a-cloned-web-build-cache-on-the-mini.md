@@ -1,5 +1,7 @@
 # 34. Measure a cloned web build cache on the mini, then decide the config
 
+> **`DONE - 2026-12-07`: landed on `main`. Question 2 (which Mac's config is right) is still the owner's.**
+
 *Opened 2026-12-07 from the row 19 benchmark. Scenario A found that the first web build was no faster in a wk workspace than in a plain worktree (medians of 43.94 s plain, 39.42 s from the template and 47.23 s from the pool, with ranges that overlap), because the mini's config cloned no part of `web/.next`. The owner asked on 2026-12-07 for a board row for each speed finding that had none.*
 
 **Model: Opus 5.5. Lane P. Waits on nothing: the owner answered question 1 and the quiet window on 2026-12-07 (see "Owner's answers"). Run on the Mac mini (`ssh mini` from the MacBook). Work in your own worktree of `~/Developer/zach-short/wk` (`cd "$(wk new 34)"` from the main checkout). Files it owns: `docs/bench/run.sh`, `docs/bench/chart.py`, `docs/bench/METHOD.md`, `docs/bench/ANALYSIS.md`, `docs/bench/SUMMARY.md`, `docs/bench/data/A-cache.csv` (new).**
