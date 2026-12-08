@@ -14,6 +14,8 @@ Question 1: yes, two builds on the MacBook, at capacity 1 and 2, under the stop 
 
 The Mac mini went off during this row's smoke test and stays off for now, and ezhomesteading is no longer on the MacBook, so neither part can run. The method is written in `METHOD.md` on branch `wk/36`. No timed run finished.
 
+State on 2026-12-08, for the session that picks this up: branch `wk/36` is pushed at `f47dbd7` with two commits, the `--scenario C-parallel` and `D-capacity` code in `run.sh` and `chart.py`, and the row's section in `METHOD.md`. It is not merged. Its worktree is `.claude/worktrees/wk-36`. The first session is archived. A scratch clone from its smoke test may still be on the mini; look for it and remove it before the first timed run.
+
 ## Orientation
 
 Read `HANDOFF.md`, then scenarios C and D in `docs/bench/METHOD.md` and `docs/bench/ANALYSIS.md`, then `internal/wk/new.go:150-170` and the README sections "Cap heavy gates" and "Measured". The rules, restated here because this prompt travels alone: `GOTOOLCHAIN=local` on every Go command. Never run `go install ./cmd/wk`. Never edit `~/.wk/*.toml` or a hook entry in a `.claude/settings.local.json`. The benchmark runs against a fresh `git clone --no-hardlinks` of ezhomesteading under a scratch `WK_HOME`, never against the live checkout. No number is typed into a chart or the text by hand. Documents have no em dashes, no contractions and no emojis. Commits carry no `Co-Authored-By:` trailer and no "Generated with" line.
