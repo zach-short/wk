@@ -1,5 +1,13 @@
 # 37. Find where wk gc --apply spends 35 seconds, and cut it
 
+> **`SETTLED AS NO`, 2026-12-08. Do not propose this again without new evidence.**
+
+## Why this is settled as no
+
+The owner answered question 1 on 2026-12-08: this is not worth a row. The reason on record is the benchmark's own reading: 34.85 s for 16 workspaces with six removals is acceptable for a pass that a launchd agent runs in the background (`docs/bench/ANALYSIS.md`, scenario E). The cost of the change is in the removal path, where a cut that skips a check deletes work, so the row needed a Deep review for a gain nobody waits on.
+
+What would reopen it: a measured case where a person or an agent waits on the pass, for example `wk new` held behind the template lock during a gc pass for a time that matters. One fact is banked for that day: each removal takes a new survey of every worktree, and the survey reads `lsof` (`rejudge`, `internal/wk/gc.go:527`).
+
 *Opened 2026-12-07 from the row 19 benchmark. In scenario E, `wk gc --apply` took a median of 34.85 s for 16 workspaces with six removals, and the dry run took 5.78 s. The owner asked on 2026-12-07 for a board row for each speed finding that had none.*
 
 **Model: Opus 5.5 builds, then one independent Fable 5.2 review of the removal path only. Lane Q. Waits on the owner's answer to question 1 below. Work in a plain worktree outside the repository, as rows 31 and 32 did. Files it owns: `internal/wk/gc.go`, `internal/wk/gc_branches.go`, `internal/wk/gc_test.go`, `internal/gitx/gitx.go`, `internal/gitx/gitx_test.go`.**
