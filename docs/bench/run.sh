@@ -1,13 +1,23 @@
 #!/bin/sh
 # The row 19 benchmark. See docs/bench/METHOD.md for what each scenario measures and why.
 #
-#   sh docs/bench/run.sh --scenario A|A-cache|A-pool|B|C|D|E|F [--fresh]
+#   sh docs/bench/run.sh --scenario A|A-cache|A-pool|B|C|C-parallel|D|D-capacity|E|F [--fresh]
 #
 # BENCH_DATA where the CSVs go (default: docs/bench/data)
 # RUNS       run every scenario this many times instead (a smoke test)
 # BENCH_DIR  scratch directory for the clone and WK_HOME (made on first use; --fresh remakes it)
 # SRC        the repository to clone (default: the ezhomesteading main checkout)
 # WK         the installed wk binary (default: /opt/homebrew/opt/wk/bin/wk)
+#
+# Row 36 (C-parallel, D-capacity) reads these; the defaults are the mini's run:
+# C_MP       new.max_parallel values to compare (default: "2 4 6 10")
+# C_BURSTS   burst sizes (default: "4 10")
+# C_RUNS     rounds (default: 10)
+# D_CAPS     heavy slot capacities to compare (default: "1 2 3 4 6")
+# D_BUILDS   web builds started together (default: 6, at most 6)
+# D_RUNS     rounds (default: 3)
+# D_SWAP_MAX_MB   stop a run when swap used passes this (default: 4096)
+# D_SWAP_GROW_MB  stop a run when swap used grows by more than this from the run's start (default: none)
 #
 # The gate commands below run inside this script on purpose: the owner allowed it on
 # 2026-11-21 for the benchmark only, so the live PreToolUse hook does not wrap them in the
@@ -33,10 +43,10 @@ while [ $# -gt 0 ]; do
 		echo "$js $(perl -MTime::HiRes=time -e 'printf "%.3f", time') $e" > "$4"
 		exit 0
 		;;
-	*) echo "usage: sh run.sh --scenario A|A-cache|A-pool|B|C|D|E|F [--fresh]" >&2; exit 2 ;;
+	*) echo "usage: sh run.sh --scenario A|A-cache|A-pool|B|C|C-parallel|D|D-capacity|E|F [--fresh]" >&2; exit 2 ;;
 	esac
 done
-[ -n "$SCENARIO" ] || { echo "usage: sh run.sh --scenario A|A-cache|A-pool|B|C|D|E|F [--fresh]" >&2; exit 2; }
+[ -n "$SCENARIO" ] || { echo "usage: sh run.sh --scenario A|A-cache|A-pool|B|C|C-parallel|D|D-capacity|E|F [--fresh]" >&2; exit 2; }
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 DATA=${BENCH_DATA:-$HERE/data}
@@ -77,6 +87,11 @@ HEADER="scenario,way,run,step,seconds,df_free_kb_before,df_free_kb_after,exit,st
 # A-pool adds one column, slot_age_s, from SLOT_AGE.
 row() {
 	f="$DATA/$SCENARIO.csv"
+	if [ -n "${EXTRA_HEAD:-}" ]; then
+		[ -f "$f" ] || echo "$HEADER,$EXTRA_HEAD" > "$f"
+		echo "$SCENARIO,$1,$2,$3,$4,$5,$6,$7,$8,$RUN_L1,$RUN_L5,$RUN_MEM,$WKV,$WKC,$EZHC,$9,$EXTRA_VALS" >> "$f"
+		return
+	fi
 	if [ "$SCENARIO" = A-pool ]; then
 		[ -f "$f" ] || echo "$HEADER,slot_age_s" > "$f"
 		echo "$SCENARIO,$1,$2,$3,$4,$5,$6,$7,$8,$RUN_L1,$RUN_L5,$RUN_MEM,$WKV,$WKC,$EZHC,$9,${SLOT_AGE:-}" >> "$f"
@@ -652,6 +667,162 @@ with open(out, "w") as f:
     for day, d in by_day.items():
         w.writerow(["F", day, d["stops"], len(d["folders"]), d["pairs"], len(d["with_neighbor"])])
 PY
+}
+
+# machine_label: chip and memory, with no comma, so it fits one CSV field.
+machine_label() { echo "$(sysctl -n machdep.cpu.brand_string) $(($(sysctl -n hw.memsize) / 1073741824)) GiB"; }
+
+# set_heavy <n>: the heavy capacity in the scratch machine.toml only. Every other line, and
+# min_free_mb, stays as the live file has it.
+set_heavy() {
+	awk -v n="$1" '/^\[/ {sec = $0} sec == "[slots.heavy]" && /^capacity = / {$0 = "capacity = " n} {print}' "$H/machine.toml" > "$H/machine.toml.new" &&
+		mv "$H/machine.toml.new" "$H/machine.toml"
+	grep -A1 '^\[slots.heavy\]' "$H/machine.toml" | grep -q "^capacity = $1\$" || { echo "run.sh: set_heavy $1 failed" >&2; exit 1; }
+}
+
+# rotate <k> <list...>: the list turned left k places, so each value runs first in some rounds.
+rotate() {
+	k=$1; shift
+	n=$#; [ "$n" = 0 ] && return
+	k=$((k % n))
+	i=0; head=""; tail=""
+	for v in "$@"; do
+		if [ $i -lt $k ]; then head="$head $v"; else tail="$tail $v"; fi
+		i=$((i + 1))
+	done
+	echo $tail $head
+}
+
+# Row 36. Bursts of wk new with an empty pool at several new.max_parallel values and burst
+# sizes. Each round runs every burst size, and within it every value, in an order turned one
+# place each round.
+scenario_C_parallel() {
+	ensure_template
+	MACH=$(machine_label)
+	EXTRA_HEAD="machine,burst,max_parallel"
+	r=0
+	for r in $(seq 1 "${C_RUNS:-10}"); do
+		for size in ${C_BURSTS:-4 10}; do
+			for mp in $(rotate $((r - 1)) ${C_MP:-2 4 6 10}); do
+				drain_pool; cfg 0 "$mp" 60; clean
+				start_run
+				way="mp$mp"
+				EXTRA_VALS="$MACH,$size,$mp"
+				fl=$RUN_FLAG; [ "$r" = 1 ] && fl="${fl:+$fl;}first_run"
+				jobs_dir="$LOGS/Cp-$size-$mp-$r"; rm -rf "$jobs_dir"; mkdir -p "$jobs_dir"
+				base=$NEXTN; NEXTN=$((NEXTN + size))
+				s=$(now); dfb=$(dfree)
+				for k in $(seq 1 "$size"); do
+					n=$((base + k))
+					(
+						js=$(now)
+						make_ws wk_template "$n"
+						echo "$js $(now) $MK_EXIT" > "$jobs_dir/$k"
+					) &
+				done
+				wait
+				t=$(now); dfa=$(dfree)
+				for k in $(seq 1 "$size"); do
+					read -r js je je_exit < "$jobs_dir/$k"
+					row "$way" "$r" "job$k" "$(sub "$je" "$js")" "" "" "$je_exit" "$RUN_AT" "start_offset=$(sub "$js" "$s")${fl:+;$fl}"
+				done
+				row "$way" "$r" wall "$(sub "$t" "$s")" "$dfb" "$dfa" 0 "$RUN_AT" "$fl"
+				clean
+			done
+		done
+	done
+	EXTRA_HEAD=""; EXTRA_VALS=""
+}
+
+# sampler_cap <t0> <way> <run> <stop file> <done file> <swap at start>: one sample a second into
+# D-capacity-samples.csv; touches the stop file, with the reason in it, on the stop rule.
+sampler_cap() {
+	out="$DATA/D-capacity-samples.csv"
+	[ -f "$out" ] || echo "machine,builds,way,run,t,free_mb,swap_mb,mem_free_pct,load1" > "$out"
+	t0=$1; way=$2; r=$3; stopf=$4; donef=$5; sw0=$6
+	ps_=$(sysctl -n hw.pagesize)
+	while [ ! -f "$donef" ]; do
+		fm=$(vm_stat | awk -v p="$ps_" '/Pages free/ {f=$3} /Pages inactive/ {i=$3} /Pages speculative/ {s=$3} END {gsub("\\.","",f); gsub("\\.","",i); gsub("\\.","",s); printf "%d", (f+i+s)*p/1048576}')
+		sw=$(swap_mb)
+		mp=$(memfree)
+		echo "$MACH,$NB,$way,$r,$(sub "$(now)" "$t0"),$fm,$sw,$mp,$(load1)" >> "$out"
+		why=""
+		[ "$(echo "$sw > ${D_SWAP_MAX_MB:-4096}" | bc -l)" = 1 ] && why="swap_over_${D_SWAP_MAX_MB:-4096}"
+		[ -n "${D_SWAP_GROW_MB:-}" ] && [ "$(echo "$sw - $sw0 > $D_SWAP_GROW_MB" | bc -l)" = 1 ] && why="swap_grew_over_$D_SWAP_GROW_MB"
+		[ "${mp:-100}" -lt 15 ] && why="mem_free_under_15"
+		[ -n "$why" ] && [ ! -f "$stopf" ] && echo "$why" > "$stopf"
+		sleep 1
+	done
+}
+
+swap_mb() { sysctl -n vm.swapusage | awk '{for (i=1;i<=NF;i++) if ($i=="used") {v=$(i+2); sub("M","",v); print v}}'; }
+
+# Row 36. D_BUILDS cold web builds started together: plain, and through wk run --slot heavy at
+# each capacity of D_CAPS. The arms run in an order turned one place each round. An arm that
+# the stop rule stopped does not run again; its later rounds get one row marked skipped.
+scenario_D_capacity() {
+	NB=${D_BUILDS:-6}
+	[ "$NB" -le 6 ] || { echo "run.sh: D_BUILDS is $NB; never more than 6" >&2; exit 1; }
+	ensure_template; prepare_way wk_template; clean
+	MACH=$(machine_label)
+	EXTRA_HEAD="machine,builds,heavy_capacity"
+	ws=""
+	for k in $(seq 1 "$NB"); do next_n; make_ws wk_template "$N"; ws="$ws $W"; done
+	arms="plain"
+	for c in ${D_CAPS:-1 2 3 4 6}; do arms="$arms cap$c"; done
+	stopped_arms=""
+	for r in $(seq 1 "${D_RUNS:-3}"); do
+		for arm in $(rotate $((r - 1)) $arms); do
+			cap=""; mode=plain
+			case "$arm" in cap*) cap=${arm#cap}; mode=slotted; set_heavy "$cap" ;; esac
+			EXTRA_VALS="$MACH,$NB,$cap"
+			case " $stopped_arms " in *" $arm "*)
+				RUN_AT=$(iso); RUN_L1=$(load1); RUN_L5=$(load5); RUN_MEM=$(memfree)
+				row "$arm" "$r" wall "" "" "" "" "$RUN_AT" "skipped_after_stop"
+				continue
+				;;
+			esac
+			for w in $ws; do rm -rf "$w/web/.next"; done
+			wait_disk; start_run
+			jd="$LOGS/Dc-$arm-$r"; rm -rf "$jd"; mkdir -p "$jd"
+			sw0=$(swap_mb); s=$(now)
+			sampler_cap "$s" "$arm" "$r" "$jd/stop" "$jd/done" "$sw0" &
+			spid=$!
+			k=0
+			for w in $ws; do
+				k=$((k + 1))
+				perl -e 'setpgrp(0,0); exec @ARGV' sh "$HERE/run.sh" --build-job "$mode" "$w/web" "$jd/$k" &
+				echo $! >> "$jd/pids"
+			done
+			stopped=""
+			while [ "$(ls "$jd" | grep -cE '^[0-9]+$')" -lt "$NB" ]; do
+				if [ -f "$jd/stop" ]; then
+					stopped="stopped=$(cat "$jd/stop")"
+					for p in $(cat "$jd/pids"); do kill -TERM -- "-$p" 2>/dev/null; done
+					sleep 5
+					for p in $(cat "$jd/pids"); do kill -KILL -- "-$p" 2>/dev/null; done
+					stopped_arms="$stopped_arms $arm"
+					break
+				fi
+				sleep 1
+			done
+			wait_jobs=0
+			while [ "$(ls "$jd" | grep -cE '^[0-9]+$')" -lt "$NB" ] && [ $wait_jobs -lt 30 ]; do sleep 1; wait_jobs=$((wait_jobs + 1)); done
+			t=$(now); touch "$jd/done"; wait "$spid" 2>/dev/null
+			for k in $(seq 1 "$NB"); do
+				if [ -f "$jd/$k" ]; then
+					read -r js je je_exit < "$jd/$k"
+					row "$arm" "$r" "build$k" "$(sub "$je" "$js")" "" "" "$je_exit" "$RUN_AT" "start_offset=$(sub "$js" "$s")${stopped:+;$stopped}"
+				else
+					row "$arm" "$r" "build$k" "" "" "" "killed" "$RUN_AT" "$stopped"
+				fi
+			done
+			fl=$RUN_FLAG; [ -n "$stopped" ] && fl="${fl:+$fl;}$stopped"
+			row "$arm" "$r" wall "$(sub "$t" "$s")" "" "" 0 "$RUN_AT" "$fl"
+		done
+	done
+	EXTRA_HEAD=""; EXTRA_VALS=""
+	clean
 }
 
 setup

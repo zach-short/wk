@@ -553,6 +553,217 @@ def chart_d(summary):
     return svg.write("D-memory-during-builds.svg", "Scenario D: memory during six builds")
 
 
+def sign_p(wins, n):
+    """One-sided sign test: the chance of at least `wins` of `n` paired rounds by coin flips."""
+    return sum(math.comb(n, k) for k in range(wins, n + 1)) / 2**n if n else 1.0
+
+
+def machine_caption(rows, extra=""):
+    dates = sorted({r["started_at"][:10] for r in rows if r.get("started_at")})
+    versions = sorted({r["wk_version"] for r in rows if r.get("wk_version")})
+    d = dates[0] if len(dates) == 1 else (f"{dates[0]} to {dates[-1]}" if dates else "")
+    return f"{d}. wk {', '.join(versions)}.{extra} Results hold for the machine named on each panel only."
+
+
+def c_parallel_stats(rows):
+    """{(machine, burst): {mp: {round: wall}}} and job rows, from C-parallel.csv."""
+    walls, jobs = {}, {}
+    for r in rows:
+        key = (r["machine"], int(r["burst"]))
+        mp = int(r["max_parallel"])
+        if r["step"] == "wall":
+            walls.setdefault(key, {}).setdefault(mp, {})[int(r["run"])] = fnum(r["seconds"])
+        elif r["step"].startswith("job"):
+            jobs.setdefault(key, {}).setdefault(mp, []).append(r)
+    return walls, jobs
+
+
+def chart_c_parallel(summary):
+    rows = read("C-parallel.csv")
+    if not rows:
+        return
+    walls, jobs = c_parallel_stats(rows)
+    keys = sorted(walls, key=lambda k: (k[0], k[1]))
+    summary.append("## Scenario C, new.max_parallel by burst size (row 36)\n")
+    summary.append("Pool empty, so every workspace comes from the template. Wall: from the burst start to the last workspace ready. Against 2: the rounds in which this value's wall was lower than the wall at 2 in the same round, and the one-sided sign-test p of that count; the reverse p tests for slower.\n")
+    summary.append("| Machine | Burst | max_parallel | Bursts | Wall, median s | Min s | Max s | Job time, median s | Failed jobs | Faster than 2, rounds | p, faster | p, slower |")
+    summary.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for key in keys:
+        base = walls[key].get(2, {})
+        for mp in sorted(walls[key]):
+            ws = walls[key][mp]
+            med, lo, hi = spread(list(ws.values()))
+            js = jobs.get(key, {}).get(mp, [])
+            jmed = statistics.median(fnum(r["seconds"]) for r in js) if js else 0
+            fails = sum(1 for r in js if r["exit"] != "0")
+            if mp == 2 or not base:
+                vs = ("", "", "")
+            else:
+                pairs = [(ws[n], base[n]) for n in ws if n in base]
+                win = sum(1 for a, b in pairs if a < b)
+                lose = sum(1 for a, b in pairs if a > b)
+                vs = (f"{win} of {len(pairs)}", fmt(sign_p(win, len(pairs)), 3), fmt(sign_p(lose, len(pairs)), 3))
+            summary.append(f"| {key[0]} | {key[1]} | {mp} | {len(ws)} | {fmt(med, 2)} | {fmt(lo, 2)} | {fmt(hi, 2)} | {fmt(jmed, 2)} | {fails} | {vs[0]} | {vs[1]} | {vs[2]} |")
+    summary.append("\nThe threshold is `burst_max_seconds = 60` for `burst_size = 10`.\n")
+    cols = 2
+    pw, ph, left, top = 330, 220, 60, 80
+    nrows = math.ceil(len(keys) / cols)
+    svg = Svg(left + cols * (pw + 50), top + nrows * (ph + 70) + 30)
+    title = "Scenario C: time to the last workspace by new.max_parallel (row 36)"
+    svg.text(20, 28, title, 16, weight="bold")
+    svg.text(20, 48, "Dot: one burst, pool empty. Bar: the median. Lower is better. The value 2 is the code default.", 11, MUTED)
+    for i, key in enumerate(keys):
+        x0 = left + (i % cols) * (pw + 50)
+        y0 = top + (i // cols) * (ph + 70)
+        mps = sorted(walls[key])
+        vals = [v for m in mps for v in walls[key][m].values()]
+        vmax, tick = nice_max(max(vals))
+        y_of = lambda v: y0 + ph - v / vmax * ph
+        svg.text(x0, y0 - 6, f"{key[0]}, burst of {key[1]}", 12, weight="bold")
+        t = 0
+        while t <= vmax + 1e-9:
+            svg.line(x0, y_of(t), x0 + pw, y_of(t), GRID)
+            svg.text(x0 - 4, y_of(t) + 4, fmt(t, 0 if tick >= 1 else 1), 10, MUTED, "end")
+            t += tick
+        bw = pw / len(mps)
+        for j, mp in enumerate(mps):
+            cx = x0 + bw * (j + 0.5)
+            ws = sorted(walls[key][mp].items())
+            med = statistics.median(v for _, v in ws)
+            color = "#0969da" if mp == 2 else "#cf222e"
+            svg.line(cx - bw * 0.3, y_of(med), cx + bw * 0.3, y_of(med), color, 3)
+            for k, (_, v) in enumerate(ws):
+                jx = cx - bw * 0.2 + (bw * 0.4) * (k / max(len(ws) - 1, 1))
+                svg.add(f'<circle cx="{jx:.1f}" cy="{y_of(v):.1f}" r="2.5" fill="{color}" fill-opacity="0.55"/>')
+            svg.text(cx, y_of(med) - 7, fmt(med, 2), 10, INK, "middle")
+            svg.text(cx, y0 + ph + 16, str(mp), 10, MUTED, "middle")
+        svg.text(x0 + pw / 2, y0 + ph + 32, "new.max_parallel; seconds to the last ready", 10, MUTED, "middle")
+    svg.text(20, svg.h - 12, machine_caption(rows), 10, MUTED)
+    return svg.write("C-parallel.svg", title)
+
+
+def d_arm_order(arms):
+    return sorted(arms, key=lambda a: (0, 0) if a == "plain" else (1, int(a[3:])))
+
+
+def d_capacity_stats(rows, samples):
+    """{(machine, builds): {arm: dict}} with walls, build medians, lowest free and the flags."""
+    out = {}
+    for r in rows:
+        if r["step"] != "wall":
+            continue
+        key = (r["machine"], int(r["builds"]))
+        a = out.setdefault(key, {}).setdefault(r["way"], {"walls": [], "stopped": [], "skipped": 0, "runs": [], "fails": 0, "builds": []})
+        if "skipped_after_stop" in r["flag"]:
+            a["skipped"] += 1
+            continue
+        if "stopped=" in r["flag"]:
+            a["stopped"].append((r["run"], next(f for f in r["flag"].split(";") if f.startswith("stopped="))[8:]))
+        else:
+            a["walls"].append(fnum(r["seconds"]))
+        a["runs"].append(r["run"])
+    for r in rows:
+        if r["step"].startswith("build"):
+            key = (r["machine"], int(r["builds"]))
+            a = out[key][r["way"]]
+            if r["exit"] != "0" and "stopped=" not in r["flag"]:
+                a["fails"] += 1
+            if fnum(r["seconds"]) is not None and "stopped=" not in r["flag"]:
+                a["builds"].append(fnum(r["seconds"]))
+    for s in samples:
+        key = (s["machine"], int(s["builds"]))
+        a = out.get(key, {}).get(s["way"])
+        if a is None:
+            continue
+        run = a.setdefault("by_run", {}).setdefault(s["run"], [])
+        run.append(s)
+    for key, arms in out.items():
+        for a in arms.values():
+            free0, low, drop, mpl, sw0, swmax = [], [], [], [], [], []
+            for ss in a.get("by_run", {}).values():
+                fr = [fnum(s["free_mb"]) for s in ss]
+                sw = [fnum(s["swap_mb"]) or 0 for s in ss]
+                mp = [fnum(s["mem_free_pct"]) for s in ss if fnum(s["mem_free_pct"]) is not None]
+                free0.append(fr[0])
+                low.append(min(fr))
+                drop.append(fr[0] - min(fr))
+                sw0.append(sw[0])
+                swmax.append(max(sw) - sw[0])
+                if mp:
+                    mpl.append(min(mp))
+            a["low_free"] = min(low) if low else None
+            a["max_drop"] = max(drop) if drop else None
+            a["low_pct"] = min(mpl) if mpl else None
+            a["swap_growth"] = max(swmax) if swmax else None
+            a["swap_start"] = max(sw0) if sw0 else None
+    return out
+
+
+def chart_d_capacity(summary):
+    rows = read("D-capacity.csv")
+    samples = read("D-capacity-samples.csv")
+    if not rows or not samples:
+        return
+    stats = d_capacity_stats(rows, samples)
+    keys = sorted(stats)
+    summary.append("## Scenario D, the heavy slot capacity (row 36)\n")
+    summary.append("Cold web builds started together, plain or through `wk run --slot heavy` at each capacity. Free MB is free, inactive and speculative pages from vm_stat, sampled each second; the lowest is over every run of the arm. Swap growth is from each run's start.\n")
+    summary.append("| Machine | Builds | Arm | Runs kept | Wall, median s | Min s | Max s | Build s, median | Failed builds | Lowest free MB | Largest drop MB | Lowest memory_pressure free % | Largest swap growth MB | Stopped | Skipped after a stop |")
+    summary.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for key in keys:
+        for arm in d_arm_order(stats[key]):
+            a = stats[key][arm]
+            if a["walls"]:
+                med, lo, hi = spread(a["walls"])
+                wcells = f"{fmt(med, 1)} | {fmt(lo, 1)} | {fmt(hi, 1)}"
+            else:
+                wcells = " |  | "
+            bmed = fmt(statistics.median(a["builds"]), 1) if a["builds"] else ""
+            st = "; ".join(f"run {r}: {why}" for r, why in a["stopped"])
+            nz = lambda v, nd=0: fmt(v, nd) if v is not None else ""
+            summary.append(f"| {key[0]} | {key[1]} | {arm} | {len(a['walls'])} | {wcells} | {bmed} | {a['fails']} | {nz(a['low_free'])} | {nz(a['max_drop'])} | {nz(a['low_pct'])} | {nz(a['swap_growth'])} | {st} | {a['skipped']} |")
+    summary.append("")
+    pw, ph, left, top = 300, 200, 70, 80
+    svg = Svg(left + 2 * (pw + 70), top + len(keys) * (ph + 80) + 30)
+    title = "Scenario D: wall time and lowest free memory by heavy capacity (row 36)"
+    svg.text(20, 28, title, 16, weight="bold")
+    svg.text(20, 48, "Left: wall time of the whole run, median bar, lowest to highest whisker. Right: lowest free MB seen in any run. Hatched: a run was stopped.", 11, MUTED)
+    for i, key in enumerate(keys):
+        y0 = top + i * (ph + 80)
+        arms = d_arm_order(stats[key])
+        for p, (head, getter) in enumerate((("Wall time (s)", lambda a: a["walls"]), ("Lowest free memory (MB)", lambda a: [a["low_free"]] if a["low_free"] is not None else []))):
+            x0 = left + p * (pw + 70)
+            vals = [v for a in arms for v in getter(stats[key][a])]
+            if not vals:
+                continue
+            vmax, tick = nice_max(max(vals))
+            y_of = lambda v: y0 + ph - v / vmax * ph
+            svg.text(x0, y0 - 6, f"{key[0]}, {key[1]} builds: {head}", 12, weight="bold")
+            t = 0
+            while t <= vmax + 1e-9:
+                svg.line(x0, y_of(t), x0 + pw, y_of(t), GRID)
+                svg.text(x0 - 4, y_of(t) + 4, fmt(t, 0), 10, MUTED, "end")
+                t += tick
+            bw = pw / len(arms)
+            for j, arm in enumerate(arms):
+                a = stats[key][arm]
+                v = getter(a)
+                bx = x0 + j * bw + 4
+                color = COLORS["plain"] if arm == "plain" else COLORS["slotted"]
+                if v:
+                    med, lo, hi = spread(v)
+                    svg.rect(bx, y_of(med), bw - 8, y0 + ph - y_of(med), color, 2)
+                    cx = bx + (bw - 8) / 2
+                    if hi > lo:
+                        svg.line(cx, y_of(lo), cx, y_of(hi), INK, 1.2)
+                    svg.text(cx, y_of(hi) - 6, fmt(med, 0), 10, INK, "middle")
+                if a["stopped"]:
+                    svg.text(bx + (bw - 8) / 2, y0 + ph - 6, "stopped", 9, "#cf222e", "middle", "bold")
+                svg.text(bx + (bw - 8) / 2, y0 + ph + 16, "plain" if arm == "plain" else f"heavy {arm[3:]}", 10, MUTED, "middle")
+    svg.text(20, svg.h - 12, machine_caption(rows), 10, MUTED)
+    return svg.write("D-capacity.svg", title)
+
+
 def chart_e(summary):
     rows = read("E-verdicts.csv")
     meta = read("E.csv")
@@ -627,7 +838,7 @@ def summary_conditions(summary):
     summary.append("## Run conditions\n")
     summary.append("| Scenario | Rows | Start stamps | load1 at start, lowest | highest | Memory free %, lowest | Rows marked load_high | Rows marked stopped |")
     summary.append("|---|---|---|---|---|---|---|---|")
-    for sc in ("A", "A-cache", "A-pool", "B", "C", "D", "E"):
+    for sc in ("A", "A-cache", "A-pool", "B", "C", "C-parallel", "D", "D-capacity", "E"):
         rows = read(f"{sc}.csv")
         if not rows:
             continue
@@ -643,7 +854,7 @@ def summary_conditions(summary):
 def main():
     summary = ["# Benchmark summary", "", "Generated by `docs/bench/chart.py` from `docs/bench/data/*.csv`. Do not edit by hand.", ""]
     made = []
-    for fn in (chart_a, chart_a_cache, chart_a_pool, chart_b, chart_c, chart_d, chart_e):
+    for fn in (chart_a, chart_a_cache, chart_a_pool, chart_b, chart_c, chart_c_parallel, chart_d, chart_d_capacity, chart_e):
         r = fn(summary)
         if r:
             made.append(r)
