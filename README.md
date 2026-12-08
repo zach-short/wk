@@ -69,7 +69,7 @@ wk hooks install
 wk gc schedule install
 ```
 
-The one difference is the first step: where `wk setup --yes` refuses a config that exists, `wk init` keeps it and runs the other three, so a second run is safe. A config that does not load stops the command and is left as it is. Each step reports its result in one line on stderr, below any progress of the template build. The first step that fails stops the command with exit 1 and a line that names it, and the later steps do not run. The config's path is the only line on stdout, and it is printed when all four steps succeed. `wk hooks install` reads the slots file to write its permission twins (see "Install order" below), so run `wk init` again after you add or change that file.
+The one difference is the first step: where `wk setup --yes` refuses a config that exists, `wk init` keeps it and runs the other three, so a second run is safe where git ignores `.claude/settings.local.json`. Where it does not, the hooks leave the template with a changed path, and the next template refresh refuses it. A config that does not load stops the command and is left as it is. Each step reports its result in one line on stderr, below any progress of the template build. The first step that fails stops the command with exit 1 and a line that names it, and the later steps do not run. The config's path is the only line on stdout, and it is printed when all four steps succeed. `wk hooks install` reads the slots file to write its permission twins (see "Install order" below), so run `wk init` again after you add or change that file.
 
 ### Guided setup
 
