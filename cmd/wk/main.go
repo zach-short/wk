@@ -436,16 +436,20 @@ func slotExe() string {
 	return exe
 }
 
-// runConfigShow prints the effective config, or why the file cannot be read (D26).
+// runConfigShow prints the effective config, or why the file cannot be read (D26). It is the one
+// place that reports retired keys: a person runs it, and no hook does.
 func runConfigShow(home, repoDir string, stdout, stderr io.Writer) int {
 	repo, err := gitx.Resolve(repoDir)
 	if err != nil {
 		return fail(stderr, err, exitError)
 	}
 	path := filepath.Join(home, repo.Name+".toml")
-	cfg, found, err := config.Load(path)
+	cfg, found, retired, err := config.LoadRetired(path)
 	if err != nil {
 		return fail(stderr, err, exitError)
+	}
+	if len(retired) > 0 {
+		_, _ = fmt.Fprintf(stderr, "wk: %s: retired keys do nothing and can be deleted: %s\n", path, strings.Join(retired, ", "))
 	}
 	return fail(stderr, config.Show(stdout, cfg, path, found), exitError)
 }

@@ -54,3 +54,27 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -rac
 ```
 
 The reply gives the branch and head, the stderr line an old config now prints, and the list from step 6.
+
+## Close-out, 2026-12-08 (Sonnet 5.5, branch `wk/41`)
+
+Built as the owner answered: accept and ignore.
+
+`config.New` has `max_parallel` alone. `config.LoadRetired` passes over the four retired names under `[new]` (without regard to case, as the decoder matched them before) and returns the ones the file holds; `config.Load` is `LoadRetired` without that list, so no other caller changed. Every other unknown key is still refused, including a retired name in another table. One difference from before: a retired key with a value of the wrong type used to fail the load, and now it is ignored.
+
+The notice is printed by `wk config show` alone, on stderr, as one line:
+
+```
+wk: <config path>: retired keys do nothing and can be deleted: new.burst_max_seconds, new.burst_size, new.max_mb_per_workspace, new.max_seconds_cold
+```
+
+A person runs that command and no hook does. `wk new`, `wk gc` and the hooks load the same file and say nothing.
+
+The setup never wrote the four keys and the README listing never showed them, so `internal/setup/` is unchanged. The edit of `cmd/wk/main.go` is outside "Files it owns": the notice has to be printed by the command. Tests are in the new files `internal/config/retired_test.go` and `cmd/wk/retired_test.go`.
+
+Step 2: a grep of `cmd` and `internal` found no read of the four fields outside `internal/config`.
+
+Step 6, on the MacBook, read only: none of `~/.wk/machine.toml`, `personal-config.toml`, `portfolio.toml` or `wk.toml` holds a retired key. `~/.wk/archive/2026-12-08/ezhomesteading.toml` holds all four (lines 84 to 87). The mini was not checked.
+
+On a temporary copy of that archived file, `wk config show` of this branch differs from the installed binary's output only by the four missing lines. The gate line passed in the worktree.
+
+Not done: `wk doctor` does not mention retired keys (`internal/wk/doctor.go` is outside this row). Nothing is merged, tagged or released.
