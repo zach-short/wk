@@ -1,5 +1,7 @@
 # 40. gc forgets a scheduled repository whose folder is gone
 
+> **`DONE - 2026-12-08`: landed on `main`. Not released: the rule is in no installed binary until the next tag.**
+
 *Opened 2026-12-08. The owner asked what would make the wk setup simpler across projects while the Mac mini is off, and chose board rows for four changes. This is the third: the gc agent logs a skip on every pass, with no end, for a repository that was removed.*
 
 **Model: Opus 5.5. Lane R, after row 39. Waits on nothing: the owner answered question 1 on 2026-12-08 (see "Owner's answers"). Work in your own worktree (`cd "$(wk new 40)"` from the main checkout). Files it owns: `internal/wk/schedule.go`, `internal/wk/gc_test.go`, `cmd/wk/main.go`, `cmd/wk/main_test.go`, `README.md`.**
