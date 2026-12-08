@@ -49,3 +49,17 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l cmd internal)" && go vet ./... && g
 ```
 
 `docs/bench/run.sh` must regenerate `A-pool.csv`. Commit on your branch. The reply says whether the slowdown is real, the cause if one was found, and the number of the fix row if one was opened.
+
+## Close-out, 2026-12-07
+
+Built and run by Opus 5.5 on branch `wk/35`. Not merged to `main`.
+
+What changed: `run.sh --scenario A-pool` runs the template and pool arms of scenario A interleaved, template first, 12 rounds, the pool filled to 4 before every pool run. It writes `data/A-pool.csv` with the columns of `A.csv` plus `slot_age_s`, and the `flag` column carries `fill_wait=<s>`. `chart.py` draws `A-pool-by-round.svg` and the row 35 tables in `SUMMARY.md`, with a least-squares slope and a Spearman rho (one-sided permutation p, 20000 shuffles, fixed seed) for each arm and for the per-round difference. The six older charts are byte-identical. `METHOD.md` has the method and the rule for "the pool arm slows", written before the run. `ANALYSIS.md` replaces the open finding with the result.
+
+Run: the Mac mini, wk 0.2.0 from Homebrew, a fresh scratch clone of ezhomesteading at `a65247385`, 2026-12-07 from 20:23 to 20:50 EST. The 1-minute load at the start of a run was 2.46 to 3.91; no run was marked `load_high`. Every pool run claimed a slot; no step exited non-zero. The scratch clone, the bench `WK_HOME` and the scratch wk checkout were removed from the mini afterwards.
+
+Result: the slowdown is not real. Median first build over 12 rounds: pool 31.66 s (31.55 to 32.94), template 31.71 s (31.43 to 32.86). Pool minus template per round: -0.52 to 0.15 s, median 0.01 s. Pool build slope -0.070 s per round, rho -0.72, p 0.996; difference p 0.957. The rule did not hold, so step 3 did not run. Slot age at the claim was 5.9 to 21.1 s and the refill ended 2.10 to 2.11 s after each claim, before the gates. Row 34's five pool builds (32.64, 31.73, 35.69, 33.77, 33.67 s) also do not rise in order.
+
+Cause of row 19's numbers: not in wk. No line of `internal/wk/pool.go` or `new.go` changed between v0.1.11 and v0.2.0. Row 19's own CSV shows 255.2 MiB written to the disk during its fifth pool `tsc` (against -1.5 to 5.8 MiB in the four before), which points at another process on a machine that then ran a game client and several sessions. Row 19 recorded nothing that names the process. No fix row is needed.
+
+Not done or not checked: step 3, by the rule. The template arm's ready time rose 50 ms over 12 rounds (1.47 to 1.52 s, rho 0.93); its cause was not looked for. `wk_commit` is empty in the CSV because the mini has no Go toolchain; tag `v0.2.0` is `68e47b8`.

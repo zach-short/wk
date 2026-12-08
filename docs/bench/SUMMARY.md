@@ -62,6 +62,34 @@ The stale arm's cache: age_h=29, behind=38, cache_from=8bf84c92ba6d.
 
 A negative figure means df showed more free space after the step than before it. trim10 removes web/.next/cache in each workspace, as trim_after does after a slotted build.
 
+## Scenario A, template and pool arms over 12 rounds (row 35)
+
+| Round | Template tsc s | Template build s | Pool tsc s | Pool build s | Pool minus template build s | Slot age at claim s | Fill wait s | load1, template | load1, pool |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 6.399 | 31.698 | 6.361 | 31.687 | -0.01 | 6.1 | 2.101 | 3.51 | 3.76 |
+| 2 | 6.447 | 32.857 | 6.598 | 32.941 | 0.08 | 5.9 | 2.102 | 3.59 | 3.32 |
+| 3 | 6.552 | 31.899 | 6.568 | 32.040 | 0.14 | 5.9 | 2.107 | 3.70 | 3.84 |
+| 4 | 6.541 | 31.850 | 6.528 | 31.912 | 0.06 | 21.1 | 2.098 | 3.91 | 3.57 |
+| 5 | 6.390 | 32.105 | 6.470 | 32.203 | 0.10 | 6.0 | 2.098 | 3.30 | 3.32 |
+| 6 | 6.451 | 32.260 | 6.511 | 31.738 | -0.52 | 6.0 | 2.106 | 3.84 | 3.91 |
+| 7 | 6.727 | 31.435 | 6.418 | 31.589 | 0.15 | 5.9 | 2.099 | 3.55 | 3.18 |
+| 8 | 6.477 | 31.518 | 6.349 | 31.550 | 0.03 | 6.0 | 2.101 | 2.97 | 3.10 |
+| 9 | 6.470 | 31.700 | 6.522 | 31.588 | -0.11 | 6.0 | 2.105 | 3.24 | 3.12 |
+| 10 | 6.353 | 31.608 | 6.384 | 31.556 | -0.05 | 6.0 | 2.098 | 3.29 | 2.58 |
+| 11 | 6.430 | 31.719 | 6.382 | 31.561 | -0.16 | 6.0 | 2.106 | 2.46 | 3.57 |
+| 12 | 6.434 | 31.669 | 6.401 | 31.640 | -0.03 | 6.0 | 2.106 | 2.94 | 3.14 |
+
+| Way | Step | Rounds | Median s | Min s | Max s | Slope, s per round | Spearman rho, round against s | One-sided p | Non-zero exits |
+|---|---|---|---|---|---|---|---|---|---|
+| wk_template | ready | 12 | 1.49 | 1.47 | 1.52 | 0.004 | 0.93 | 0.000 | 0 |
+| wk_template | tsc | 12 | 6.45 | 6.35 | 6.73 | -0.003 | -0.17 | 0.709 | 0 |
+| wk_template | build | 12 | 31.71 | 31.43 | 32.86 | -0.056 | -0.50 | 0.952 | 0 |
+| wk_pool | ready | 12 | 0.06 | 0.06 | 0.06 | 0.000 | 0.28 | 0.192 | 0 |
+| wk_pool | tsc | 12 | 6.44 | 6.35 | 6.60 | -0.011 | -0.43 | 0.921 | 0 |
+| wk_pool | build | 12 | 31.66 | 31.55 | 32.94 | -0.070 | -0.72 | 0.996 | 0 |
+| pool minus template | tsc | 12 | 0.00 | -0.31 | 0.15 | -0.008 | -0.29 | 0.832 |  |
+| pool minus template | build | 12 | 0.01 | -0.52 | 0.15 | -0.014 | -0.51 | 0.957 |  |
+
 ## Scenario B, disk per workspace by df
 
 | Way | Sets kept | MiB per workspace, median | Min | Max | Drift MiB per minute, max | Failed creates | Seconds for 10, median |
@@ -131,6 +159,7 @@ Build seconds run from the request to the end, so a slotted build includes its w
 |---|---|---|---|---|---|---|---|
 | A | 54 | 54 | 2.73 | 4.31 | 91 | 3 | 0 |
 | A-cache | 86 | 78 | 2.09 | 4.00 | 92 | 0 | 0 |
+| A-pool | 72 | 72 | 2.46 | 3.91 | 91 | 0 | 0 |
 | B | 18 | 9 | 1.83 | 3.92 | 90 | 0 | 0 |
 | C | 220 | 20 | 2.60 | 4.00 | 90 | 0 | 0 |
 | D | 42 | 6 | 2.30 | 3.98 | 86 | 0 | 0 |

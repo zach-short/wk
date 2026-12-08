@@ -14,7 +14,7 @@ That is the whole saving: about a second per workspace from the template and abo
 
 The first gates do not get faster. The median of the first web `tsc` was 7.87 s for the baseline, 7.38 s for a template workspace and 8.45 s for a pool workspace. The median of the first web build was 43.94, 39.42 and 47.23 s, and the ranges overlap. The config clones no part of `web/.next` today and the template has no build step, so every first build in every arm is cold. The row expected a gain from a cloned build cache, and none can show with this config.
 
-The pool arm got slower over its five runs. Its `tsc` went from 6.85 s in run 1 to 12.54 s in run 5 and its build from 39.09 s to 59.98 s, while the other arms did not slow in the same rounds. The background fill had ended before the gates started (`pool.log` shows each fill done within 2 s of its claim). I did not find the cause. It is a finding for a later row; five runs are too few to call it a trend with confidence.
+The pool arm got slower over its five runs. Its `tsc` went from 6.85 s in run 1 to 12.54 s in run 5 and its build from 39.09 s to 59.98 s, while the other arms did not slow in the same rounds. Row 35 ran the template and pool arms again for 12 rounds and found no such slowdown; see the section on row 35 below.
 
 ## Scenario A with a cloned web build cache (row 34)
 
@@ -44,6 +44,20 @@ run = ["bun", "run", "build"]
 ```
 
 With these lines alone, the template builds only on a full refresh, which wk 0.2.0 runs when `bun.lock` changes or the template is missing. Between two such changes the cache grows old while `main` moves (on 2026-12-07 the mini's `main` was 152 commits past its last `bun.lock` change of 2026-12-05, by `git rev-list --count`), and a cache 38 commits old bought nothing here. The 4.9 s gain is real only while the template's last build is near the commit a workspace starts from, which in wk 0.2.0 takes a full `wk template refresh`, and a cold build of about 33 s, each time `main` moves. Which of the two Macs' configs is right stays question 2 of the item file, the owner's call.
+
+## Scenario A, the pool arm over 12 rounds (row 35)
+
+![Scenario A by round](A-pool-by-round.svg)
+
+The slowdown of row 19 is not real. Row 35 ran the template arm and the pool arm of scenario A again on the same Mac mini on 2026-12-07, interleaved, template first, for 12 rounds, with wk 0.2.0 from Homebrew against a fresh scratch clone of ezhomesteading at `a65247385`. The runs started between 20:23 and 20:50 EST. The 1-minute load at the start of a run was between 2.46 and 3.91, and no run was marked `load_high` (`SUMMARY.md`, "Run conditions"). Every pool run claimed a slot, and none of the 72 steps exited non-zero (`data/A-pool.csv`).
+
+Over the 12 rounds the pool arm's first build took a median of 31.66 s (31.55 to 32.94 s) and the template arm's 31.71 s (31.43 to 32.86 s). In each round the pool build minus the template build was between -0.52 and 0.15 s, with a median of 0.01 s. The first `tsc` gave the same picture: 6.44 s from the pool and 6.45 s from the template. Neither arm got slower with the rounds. The pool build's least-squares slope was -0.070 s per round, with a Spearman rho of round against seconds of -0.72: it got slightly faster, as the template arm did (-0.056 s per round). The rule that `METHOD.md` fixed before the run asked for a positive slope with a one-sided p below 0.05 in the pool build and in the per-round difference. The pool build's p was 0.996 and the difference's 0.957, so the rule did not hold and step 3 of the item file did not run.
+
+The run also tested the two causes the item file named first. Every claimed slot was young, 5.9 to 21.1 s old at the claim, because the template arm drains the pool before every pool run, as it did in row 19. The background refill ended 2.10 to 2.11 s after each claim, before the gates started. Row 34's five pool runs on the same evening agree: its first builds took 32.64, 31.73, 35.69, 33.77 and 33.67 s in rounds 1 to 5, a peak in round 3 and no rise in order (`data/A-cache.csv`).
+
+Nothing on the claim path changed between wk 0.1.11, which row 19 ran, and wk 0.2.0: `git diff v0.1.11 v0.2.0` touches no line of `internal/wk/pool.go` or `internal/wk/new.go`. So the code that slowed in row 19 is the code that did not slow here, and the cause of row 19's numbers lies outside wk. Its own CSV points that way. In row 19's fifth pool run, `df` lost 255.2 MiB during the `tsc`, against -1.5 to 5.8 MiB in the four pool runs before it (`data/A.csv`), so another process was writing to the disk during that gate; the template build of the same round also wrote about 75 MiB more than its neighbours. The template arm of round 4 slowed to 46.61 s as well, close to the pool's 47.45 and 47.00 s in rounds 3 and 4. The machine then ran a 9.6 GB game client and several Claude Code sessions. That is consistent with outside load, but row 19 recorded nothing that names the process, so it is not proven.
+
+One small trend did show. The template arm's ready time rose from 1.47 to 1.52 s over the 12 rounds (rho 0.93). That is 50 ms, under the spread of row 19's ready times, and this row did not look for its cause.
 
 ## Scenario B: disk per extra workspace
 
@@ -91,7 +105,7 @@ The count is an upper bound, with a limit: the log stamps only each gate's end. 
 - In a burst of 10 on this machine, `new.max_parallel = 2` finished the last workspace later than 10 did (13.03 s against 11.65 s).
 - The slot cap of 2 heavy places doubled the wall time of six builds on 64 GiB, while free memory stayed at or above 27,031 MB.
 - No build-cache gain is possible while the config clones no part of `web/.next`. Row 34 measured the clone on 2026-12-07: 4.9 s off the first build with a cache built at the same commit, none with a cache 29 hours old.
-- In the pool arm of scenario A, the gates slowed over five runs for a reason not found.
+- The pool arm's slowdown in scenario A did not repeat over 12 rounds (row 35). No row is needed.
 - `wk gc --apply` took about 35 s for 16 workspaces.
 - The README's "16 GB machine" sentence in "Cap heavy gates" was written for an older machine. This row corrects it and cites scenario D.
 
