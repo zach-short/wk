@@ -53,3 +53,29 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -rac
 ```
 
 The reply gives the branch and head, the command's output on a fresh fixture repository and on one with a config, and the exact command the owner runs in a real repository with what should appear.
+
+## Close-out (2026-12-08, Sonnet 5.5, branch `wk/38`)
+
+`wk init` runs config, template, hooks and schedule in that order. The step runner and the config step are `RunSteps` and `KeepOrWrite` in `internal/setup/auto.go`. The four steps are bound in `initSteps` in `cmd/wk/main.go`. `wk setup --yes` is unchanged, and its tests pass unchanged. The whole gate line exited 0 in the worktree.
+
+Both questions were taken as their defaults, so the owner can change either: the name is `wk init`, and the guided setup still does three steps and installs no hooks.
+
+Decided in the build:
+
+- Stdout holds the config path, printed only when all four steps succeed. A failure leaves stdout empty and exits 1.
+- Each step has one result line on stderr (`wk init: <step>: <result>`), and a failure reads `wk init: stopped at the <step> step: <error>`. The progress lines of the template build still print above the template line.
+- A config that does not load stops at the config step and is not replaced.
+- `installedExe` became a variable so that a test can stand in an installed binary, as `launchd` already does.
+- The README section had no four-command block to replace. `wk init` and the four commands it runs were added at the top of the section, and the guided setup text moved under a "Guided setup" heading.
+
+Not verified: no run against a real repository, a real settings file or launchd.
+
+Found, not fixed (it is older than this row and outside its files): `wk hooks install` writes `.claude/settings.local.json` into the template. Where git does not ignore that file, the next template refresh refuses the template for "1 changed paths", so a second `wk init` stops at the template step, and so does a second `wk template refresh` after `wk hooks install`. The owner's `~/.config/git/ignore` on this Mac ignores the file. The Mac mini was not checked.
+
+The owner's check, after a release holds this command:
+
+```bash
+cd ~/Developer/zach-short/<repo> && wk init
+```
+
+Expected: four `wk init:` lines on stderr (`config: wrote` or `config: kept`, `template: warm at`, `hooks:` with `updated` or `unchanged` for two settings files, `schedule:` with the plist path), then the config path on stdout and exit 0.

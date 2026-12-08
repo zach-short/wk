@@ -56,6 +56,23 @@ go install ./cmd/wk
 
 ## Set up a repository
 
+```bash
+wk init
+```
+
+Run this inside a repository, once on each Mac, and again when a repository comes back after it was removed. `wk init` takes the repository from the current directory or `--repo`, asks nothing and runs four steps in this order, which are also commands of their own:
+
+```bash
+wk setup --yes
+wk template refresh
+wk hooks install
+wk gc schedule install
+```
+
+The one difference is the first step: where `wk setup --yes` refuses a config that exists, `wk init` keeps it and runs the other three, so a second run is safe. A config that does not load stops the command and is left as it is. Each step reports its result in one line on stderr, below any progress of the template build. The first step that fails stops the command with exit 1 and a line that names it, and the later steps do not run. The config's path is the only line on stdout, and it is printed when all four steps succeed. `wk hooks install` reads the slots file to write its permission twins (see "Install order" below), so run `wk init` again after you add or change that file.
+
+### Guided setup
+
 Run `wk` with no arguments inside a repository, in a terminal. The first time, it opens a guided setup. It reads the repository for package manifests, lockfiles, `.env` files and local branches, then asks which to use. It looks at file names only, so a `.env` file is listed and never opened. After the review step it writes the config to `~/.wk/<repo>.toml`. Two last choices are to build the template at once and, on macOS, to install the scheduled cleanup.
 
 Setup never overwrites a config, because a config can hold hand-written notes. Once the file exists, a bare `wk` opens a home screen that shows the settings in use and offers to open the hive. Piped or run without a terminal, a bare `wk` prints the usage text.

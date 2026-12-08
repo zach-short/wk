@@ -32,6 +32,7 @@ const usage = `usage:
   wk version
   wk [--repo <absolute dir>]
   wk [--repo <absolute dir>] setup --yes [--print]
+  wk [--repo <absolute dir>] init
   wk [--repo <absolute dir>] template refresh
   wk [--repo <absolute dir>] new <row> [--sparse|--full]
   wk [--repo <absolute dir>] gc [--apply|--json]
@@ -61,6 +62,11 @@ wk setup --yes is that setup with no terminal and no questions: it writes the co
 option the guided setup starts on, and nothing else. It prints the config's path on stdout and
 each choice it made on stderr, and exits 1 without writing when the config exists. --print writes
 nothing and prints the config on stdout. It builds no template and installs no hook or schedule.
+wk init sets a repository up in one command, in four steps: the config of wk setup --yes, which
+is kept as it is when it exists, then wk template refresh, wk hooks install and wk gc schedule
+install. It is safe to run again. Each step's result is one line on stderr, the first step that
+fails stops the command with its name, and the config's path is the only line on stdout, printed
+when all four succeed.
 
 The repository is the one holding --repo, or the current directory. Config is read from
 $WK_HOME/<repo>.toml, where WK_HOME defaults to ~/.wk. wk new prints the workspace's absolute
@@ -181,6 +187,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runSetup(home, repoDir, stderr)
 	case rest[0] == "setup":
 		return runSetupYes(home, repoDir, rest[1:], stdout, stderr)
+	case rest[0] == "init":
+		return runInit(home, repoDir, rest[1:], stdout, stderr)
 	case len(rest) == 2 && rest[0] == "template" && rest[1] == "refresh":
 		env, err := wk.Open(home, repoDir, stderr)
 		if err != nil {
@@ -633,7 +641,11 @@ func spawnFill(env *wk.Env) func() {
 	}
 }
 
-func installedExe() (string, error) {
+// installedExe is swapped by the self-test: a test binary is a go-build binary, which every
+// installer refuses.
+var installedExe = realInstalledExe
+
+func realInstalledExe() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -818,6 +830,62 @@ func parseSetup(args []string) (printOnly bool, err error) {
 		return false, fmt.Errorf("wk setup needs --yes or --print; the guided setup is a bare wk")
 	}
 	return printOnly, nil
+}
+
+// runInit is every step that sets a repository up on this Mac, safe to run again on one that is
+// already set up. The template comes before the hooks, because the hooks also go into the
+// template's settings file. The config's path is the only line on stdout, as with wk setup --yes,
+// and only a finished setup prints it.
+func runInit(home, repoDir string, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 0 {
+		return fail(stderr, fmt.Errorf("unexpected arguments to wk init: %q", strings.Join(args, " ")), exitUsage)
+	}
+	repo, err := gitx.Resolve(repoDir)
+	if err != nil {
+		return fail(stderr, err, exitError)
+	}
+	path := filepath.Join(home, repo.Name+".toml")
+	if err := setup.RunSteps(initSteps(home, path, repo, stderr), stderr); err != nil {
+		return exitError
+	}
+	_, _ = fmt.Fprintln(stdout, path)
+	return exitOK
+}
+
+// initSteps opens the repository in the template step and not before, because wk.Open reads the
+// config that the first step writes.
+func initSteps(home, path string, repo gitx.Repo, log io.Writer) []setup.Step {
+	var env *wk.Env
+	return []setup.Step{
+		{Name: "config", Run: func() (string, error) { return setup.KeepOrWrite(path, repo.Name, repo.Primary) }},
+		{Name: "template", Run: func() (done string, err error) {
+			if env, err = wk.Open(home, repo.Primary, log); err != nil {
+				return "", err
+			}
+			return "warm at " + env.TemplateDir(), env.RefreshTemplate()
+		}},
+		{Name: "hooks", Run: func() (string, error) {
+			exe, err := installedExe()
+			if err != nil {
+				return "", err
+			}
+			return oneLine(func(out io.Writer) error { return env.HooksInstall(exe, out) })
+		}},
+		{Name: "schedule", Run: func() (string, error) {
+			l, err := launchd()
+			if err != nil {
+				return "", err
+			}
+			return oneLine(func(out io.Writer) error { return scheduleInstall(env, l, out) })
+		}},
+	}
+}
+
+// oneLine joins what an installer prints, so that its step reports on one line.
+func oneLine(install func(io.Writer) error) (string, error) {
+	var out bytes.Buffer
+	err := install(&out)
+	return strings.ReplaceAll(strings.TrimSpace(out.String()), "\n", "; "), err
 }
 
 // setupPlan reads what setup starts from. The repository is only read for the wizard; the home

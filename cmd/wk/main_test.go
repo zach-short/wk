@@ -370,3 +370,168 @@ func TestSetupNeedsYesOrPrint(t *testing.T) {
 		}
 	}
 }
+
+const initExe = "/opt/wk-selftest/bin/wk"
+
+type initFixture struct {
+	testrepo.Fixture
+	config, plist string
+	launchctl     []string
+	bootstrapErr  error
+}
+
+// newInitFixture stands in for the three things wk init reaches outside the repository: the
+// user's settings under HOME, an installed wk binary and launchd. The fixture also ignores the
+// local settings file, as Claude Code's global ignore does and testrepo.Isolate hides: without
+// that, the hooks leave the template with a changed path and its next refresh refuses it.
+func newInitFixture(t *testing.T) *initFixture {
+	t.Helper()
+	f := &initFixture{Fixture: testrepo.New(t)}
+	t.Setenv("WK_HOME", f.Home)
+	t.Setenv("HOME", t.TempDir())
+	f.Write(t, ".gitignore", "node_modules/\n.env\n.next/\n.claude/worktrees/\n.claude/settings.local.json\n")
+	f.Commit(t, "ignore the local settings")
+	f.config = filepath.Join(f.Home, "demo.toml")
+	agents := filepath.Join(f.Root, "agents")
+	f.plist = filepath.Join(agents, wk.AgentLabel+".plist")
+	savedExe, savedLaunchd := installedExe, launchd
+	installedExe = func() (string, error) { return initExe, nil }
+	launchd = func() (wk.Launchd, error) {
+		return wk.Launchd{AgentsDir: agents, Domain: "gui/0",
+			Control: func(args ...string) error {
+				f.launchctl = append(f.launchctl, args[0])
+				if args[0] == "bootstrap" {
+					return f.bootstrapErr
+				}
+				return nil
+			},
+			Print: func(string) (string, error) { return "last exit code = 0", nil }}, nil
+	}
+	t.Cleanup(func() { installedExe, launchd = savedExe, savedLaunchd })
+	return f
+}
+
+func (f *initFixture) run(t *testing.T) (code int, stdout, stderr string) {
+	t.Helper()
+	var out, log bytes.Buffer
+	code = run([]string{"--repo", f.Repo, "init"}, &out, &log)
+	return code, out.String(), log.String()
+}
+
+func (f *initFixture) settings() string { return filepath.Join(f.Repo, ".claude/settings.local.json") }
+
+func (f *initFixture) templateSettings() string {
+	return filepath.Join(f.Repo, ".claude/worktrees/wk-template/.claude/settings.local.json")
+}
+
+// wantSetUp checks what the four steps leave behind, and their order on stderr.
+func (f *initFixture) wantSetUp(t *testing.T, stderr string) {
+	t.Helper()
+	for _, path := range []string{f.config, f.settings(), f.templateSettings(), f.plist} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("not made: %v", err)
+		}
+	}
+	last := -1
+	for _, step := range []string{"config", "template", "hooks", "schedule"} {
+		line := "wk init: " + step + ": "
+		if at := strings.Index(stderr, line); at <= last || strings.Count(stderr, line) != 1 {
+			t.Errorf("want one %q line, in step order:\n%s", line, stderr)
+		} else {
+			last = at
+		}
+	}
+}
+
+func TestInitSetsUpAFreshRepository(t *testing.T) {
+	f := newInitFixture(t)
+	// The default config of a repository with a lockfile runs the real package manager.
+	f.Git(t, "rm", "--quiet", "bun.lock")
+	f.Commit(t, "no lockfile")
+	if err := os.Remove(f.config); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := f.run(t)
+	if code != exitOK {
+		t.Fatalf("exit %d\n%s", code, stderr)
+	}
+	if want := f.config + "\n"; stdout != want {
+		t.Fatalf("stdout = %q, want exactly %q", stdout, want)
+	}
+	if !strings.Contains(stderr, "wk init: config: wrote "+f.config) {
+		t.Errorf("the config was not reported as written:\n%s", stderr)
+	}
+	f.wantSetUp(t, stderr)
+}
+
+func TestInitKeepsAConfigAndIsSafeToRunAgain(t *testing.T) {
+	f := newInitFixture(t)
+	before, err := os.ReadFile(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for round := 1; round <= 2; round++ {
+		code, stdout, stderr := f.run(t)
+		if code != exitOK || stdout != f.config+"\n" {
+			t.Fatalf("run %d: exit %d, stdout %q\n%s", round, code, stdout, stderr)
+		}
+		if !strings.Contains(stderr, "wk init: config: kept "+f.config) {
+			t.Errorf("run %d did not report the kept config:\n%s", round, stderr)
+		}
+		f.wantSetUp(t, stderr)
+		if round == 2 && !strings.Contains(stderr, f.settings()+": unchanged") {
+			t.Errorf("the second run changed the hooks:\n%s", stderr)
+		}
+	}
+	if after, _ := os.ReadFile(f.config); !bytes.Equal(after, before) {
+		t.Errorf("the config changed:\n%s", after)
+	}
+	if got := strings.Join(f.launchctl, " "); got != "bootout bootstrap" {
+		t.Errorf("launchctl calls = %q, want one load over two runs", got)
+	}
+}
+
+func TestInitStopsAtTheStepThatFails(t *testing.T) {
+	write := func(t *testing.T, path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for step, tc := range map[string]struct {
+		breakIt         func(*testing.T, *initFixture)
+		hooks, schedule bool
+	}{
+		"config":   {breakIt: func(t *testing.T, f *initFixture) { write(t, f.config, "nonsense = [") }},
+		"template": {breakIt: func(t *testing.T, f *initFixture) { write(t, f.config, "[workspace]\nbase = \"gone\"\n") }},
+		"hooks": {breakIt: func(t *testing.T, f *initFixture) {
+			write(t, filepath.Join(f.Home, "demo.slots.toml"), "nonsense = [")
+		}},
+		"schedule": {breakIt: func(_ *testing.T, f *initFixture) { f.bootstrapErr = errors.New("refused") }, hooks: true, schedule: true},
+	} {
+		t.Run(step, func(t *testing.T) {
+			f := newInitFixture(t)
+			tc.breakIt(t, f)
+			code, stdout, stderr := f.run(t)
+			if code != exitError || stdout != "" {
+				t.Fatalf("exit %d, stdout %q\n%s", code, stdout, stderr)
+			}
+			if !strings.Contains(stderr, "wk init: stopped at the "+step+" step: ") || strings.Contains(stderr, "wk init: "+step+": ") {
+				t.Errorf("stderr does not name the %s step:\n%s", step, stderr)
+			}
+			for path, want := range map[string]bool{f.settings(): tc.hooks, f.plist: tc.schedule} {
+				if _, err := os.Stat(path); (err == nil) != want {
+					t.Errorf("%s: exists %v, want %v", path, err == nil, want)
+				}
+			}
+		})
+	}
+}
+
+func TestInitRefusesArguments(t *testing.T) {
+	isolated(t)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"init", "--yes"}, &stdout, &stderr); code != exitUsage || !strings.Contains(stderr.String(), "unexpected arguments to wk init") {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+}
