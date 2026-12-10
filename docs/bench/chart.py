@@ -707,9 +707,9 @@ def chart_d_capacity(summary):
     stats = d_capacity_stats(rows, samples)
     keys = sorted(stats)
     summary.append("## Scenario D, the heavy slot capacity (row 36)\n")
-    summary.append("Cold web builds started together, plain or through `wk run --slot heavy` at each capacity. Free MB is free, inactive and speculative pages from vm_stat, sampled each second; the lowest is over every run of the arm. Swap growth is from each run's start.\n")
-    summary.append("| Machine | Builds | Arm | Runs kept | Wall, median s | Min s | Max s | Build s, median | Failed builds | Lowest free MB | Largest drop MB | Lowest memory_pressure free % | Largest swap growth MB | Stopped | Skipped after a stop |")
-    summary.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    summary.append("Cold web builds started together, plain or through `wk run --slot heavy` at each capacity. Free MB is free, inactive and speculative pages from vm_stat, sampled each second; the lowest is over every run of the arm. Swap growth is from each run's start. The stop rule reads swap used, not its growth, so a run that starts with swap over the limit is stopped at its first sample.\n")
+    summary.append("| Machine | Builds | Arm | Runs kept | Wall, median s | Min s | Max s | Build s, median | Failed builds | Lowest free MB | Largest drop MB | Lowest memory_pressure free % | Largest swap growth MB | Swap at run start, highest MB | Stopped | Skipped after a stop |")
+    summary.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for key in keys:
         for arm in d_arm_order(stats[key]):
             a = stats[key][arm]
@@ -721,7 +721,7 @@ def chart_d_capacity(summary):
             bmed = fmt(statistics.median(a["builds"]), 1) if a["builds"] else ""
             st = "; ".join(f"run {r}: {why}" for r, why in a["stopped"])
             nz = lambda v, nd=0: fmt(v, nd) if v is not None else ""
-            summary.append(f"| {key[0]} | {key[1]} | {arm} | {len(a['walls'])} | {wcells} | {bmed} | {a['fails']} | {nz(a['low_free'])} | {nz(a['max_drop'])} | {nz(a['low_pct'])} | {nz(a['swap_growth'])} | {st} | {a['skipped']} |")
+            summary.append(f"| {key[0]} | {key[1]} | {arm} | {len(a['walls'])} | {wcells} | {bmed} | {a['fails']} | {nz(a['low_free'])} | {nz(a['max_drop'])} | {nz(a['low_pct'])} | {nz(a['swap_growth'])} | {nz(a['swap_start'])} | {st} | {a['skipped']} |")
     summary.append("")
     pw, ph, left, top = 300, 200, 70, 80
     svg = Svg(left + 2 * (pw + 70), top + len(keys) * (ph + 80) + 30)
@@ -762,6 +762,78 @@ def chart_d_capacity(summary):
                 svg.text(bx + (bw - 8) / 2, y0 + ph + 16, "plain" if arm == "plain" else f"heavy {arm[3:]}", 10, MUTED, "middle")
     svg.text(20, svg.h - 12, machine_caption(rows), 10, MUTED)
     return svg.write("D-capacity.svg", title)
+
+
+def c_parallel_verdicts(walls):
+    """{(machine, burst): {mp: "faster" | "slower" | ""}} against 2, by the sign test of METHOD.md."""
+    out = {}
+    for key, by_mp in walls.items():
+        base = by_mp.get(2, {})
+        for mp, ws in by_mp.items():
+            if mp == 2 or not base:
+                continue
+            pairs = [(ws[n], base[n]) for n in ws if n in base]
+            win = sum(1 for a, b in pairs if a < b)
+            lose = sum(1 for a, b in pairs if a > b)
+            v = "faster" if sign_p(win, len(pairs)) < 0.05 else ("slower" if sign_p(lose, len(pairs)) < 0.05 else "")
+            out.setdefault(key, {})[mp] = v
+    return out
+
+
+def recommend_row36(summary):
+    """Apply the two reading rules that METHOD.md (row 36 section) fixed before the run."""
+    crows = read("C-parallel.csv")
+    drows = read("D-capacity.csv")
+    samples = read("D-capacity-samples.csv")
+    if not crows and not drows:
+        return
+    summary.append("## Row 36: the values the fixed rules give\n")
+    summary.append("Computed by `chart.py` with the rules written in `METHOD.md` (row 36 section) before the first timed run.\n")
+    if crows:
+        walls, _ = c_parallel_stats(crows)
+        verdicts = c_parallel_verdicts(walls)
+        summary.append("| Machine | Burst | max_parallel | Against 2 |")
+        summary.append("|---|---|---|---|")
+        for key in sorted(verdicts):
+            for mp in sorted(verdicts[key]):
+                summary.append(f"| {key[0]} | {key[1]} | {mp} | {verdicts[key][mp] or 'no difference'} |")
+        summary.append("")
+        machines = sorted({k[0] for k in walls})
+        slower4 = {mp for k, v in verdicts.items() if k[1] == 4 for mp, s in v.items() if s == "slower"}
+        for m in machines:
+            v10 = verdicts.get((m, 10), {})
+            cands = [mp for mp, s in v10.items() if s == "faster" and mp not in slower4]
+            if not cands:
+                pick, why = 2, "no value is faster than 2 at the burst of 10 without being slower at the burst of 4"
+            else:
+                meds = {mp: statistics.median(walls[(m, 10)][mp].values()) for mp in cands}
+                best = min(meds.values())
+                ties = sorted(mp for mp in cands if meds[mp] <= best * 1.02)
+                pick = ties[0]
+                why = f"faster than 2 at the burst of 10: {', '.join(str(c) for c in sorted(cands))}; lowest median wall {fmt(best, 2)} s; within 2 percent of it: {', '.join(str(t) for t in ties)}"
+            summary.append(f"- {m}: `new.max_parallel = {pick}` ({why}).")
+        summary.append("")
+    if drows and samples:
+        stats = d_capacity_stats(drows, samples)
+        for key in sorted(stats):
+            arms = stats[key]
+            safe = {}
+            for arm, a in arms.items():
+                ok = not a["stopped"] and a["walls"] and a["low_pct"] is not None and a["low_pct"] >= 25 and (a["swap_growth"] or 0) < 1024
+                if ok:
+                    safe[arm] = statistics.median(a["walls"])
+            line = f"- {key[0]}, {key[1]} builds: safe arms {', '.join(d_arm_order(safe)) or 'none'}"
+            caps = [a for a in d_arm_order(safe) if a != "plain"]
+            if safe and caps:
+                best = min(safe.values())
+                within = [a for a in caps if safe[a] <= best * 1.10]
+                if within:
+                    a = arms[within[0]]
+                    line += f"; lowest safe median wall {fmt(best, 1)} s; the smallest capacity within 10 percent of it is {within[0][3:]}, median wall {fmt(safe[within[0]], 1)} s, lowest free {fmt(a['low_free'], 0)} MB, lowest memory_pressure free {fmt(a['low_pct'], 0)} percent. `[slots.heavy] capacity = {within[0][3:]}`."
+                else:
+                    line += f"; lowest safe median wall {fmt(best, 1)} s; no measured capacity is within 10 percent of it."
+            summary.append(line)
+        summary.append("")
 
 
 def chart_e(summary):
@@ -858,6 +930,7 @@ def main():
         r = fn(summary)
         if r:
             made.append(r)
+    recommend_row36(summary)
     summary_f(summary)
     summary_conditions(summary)
     with open(os.path.join(OUT, "SUMMARY.md"), "w") as f:

@@ -85,6 +85,42 @@ The plain runs never came near the stop rule. Free memory (free, inactive and sp
 
 So on a 64 GiB machine at six builds, the slot cap doubled the wall time and protected nothing that was at risk. The README's claim that gates which start together "can exhaust a 16 GB machine" was not tested, because this machine has 64 GiB and the owner capped the test at six builds. A drop of 10,495 to 21,319 MB for six builds makes the claim plausible for 16 GiB, but that is an inference, not a measurement. The README shows this chart, by the owner's answer to question 13 on 2026-11-22.
 
+## Scenarios C and D again, at several caps (row 36)
+
+The runs took place on the Mac mini between 22:58 EST on 2026-12-09 and 00:47 EST on 2026-12-10, with wk 0.3.1 from Homebrew, against a fresh `git clone --no-hardlinks` of ezhomesteading at `f95a3a2a381c` under a scratch `WK_HOME` in `/private/tmp/wk-bench-36`. The mini has no Go toolchain on its `PATH`, so the `wk_commit` column is empty. The owner allowed only a report: this row changes no code default and no `~/.wk` file on either Mac.
+
+The mini was busy. Other Claude Code sessions ran on it the whole time, one of them booted an iOS simulator at about 22:59, and at 23:55 another session started a `llama-server` with a 35B model that held about 34 GB resident until after the runs (read with `ps` at 00:49). The 1-minute load at the start of a run was between 1.79 and 3.96 in scenario C and between 1.84 and 3.71 in scenario D, because `start_run` waited for it to fall, so no row is marked `load_high`. Memory was another matter: the `memory_pressure` free figure at the start of a burst was as low as 20 percent in scenario C and 25 percent in scenario D, against 91 percent when the first burst was queued (`SUMMARY.md`, "Run conditions"). Row 19's runs never started under 86 percent.
+
+### new.max_parallel (`data/C-parallel.csv`)
+
+![Scenario C at several values of new.max_parallel](C-parallel.svg)
+
+Every value above 2 finished a burst sooner than 2. For a burst of 10 the median time to the last workspace was 12.90 s at 2, 11.67 s at 4, 11.74 s at 6 and 11.85 s at 10, and 4, 6 and 10 each beat 2 in at least 9 of 10 paired rounds (sign test p 0.011 or lower). For a burst of 4 the medians were 5.09 s at 2 and 4.40 to 4.49 s above it; 6 beat 2 in 9 of 10 rounds, 4 and 10 in 8 of 10 (p 0.055), and no value was slower than 2 at either size. Each create took longer when more ran at once (a median job time of 7.62 s at 2 against 11.26 s at 10 for the burst of 10), but the last workspace still came sooner, as in row 19.
+
+The rule fixed in `METHOD.md` before the run picks the smallest value whose median at the burst of 10 is within 2 percent of the best among the values faster than 2 there. That is `new.max_parallel = 4` (`SUMMARY.md`, "Row 36: the values the fixed rules give"). The rule also asks that the value is not slower than 2 at the burst of 4 on the MacBook. That part was not measured (see below), so the value holds for the mini.
+
+Three of the 560 creates failed, each on a race inside git, not on a timeout. The first burst on the fresh clone (2, burst of 4, round 1) failed with `could not lock config file .git/config` while wk set `extensions.worktreeConfig` for sparse checkout; once that setting is written it does not race again. Two creates at 6 in bursts of 10 (rounds 5 and 10) failed in `git worktree add` with `failed to read .git/worktrees/<other>/commondir`, because a sibling worktree was half made. wk left each failed workspace for inspection, as it should.
+
+### The heavy slot capacity (`data/D-capacity.csv`)
+
+![Scenario D at several heavy capacities](D-capacity.svg)
+
+This scenario did not give a usable comparison. It ran six cold web builds plain and at heavy capacity 2, 3, 4 and 6, as the item file asks (capacity 1 was not run). It started at 00:36, after the model server had taken about half of the 64 GB, with swap at 0 MB and the `memory_pressure` free figure at 25 percent.
+
+The plain arm was stopped after about 27 s, when that figure fell to 14 percent; swap grew to 4,147 MB in the same seconds as the model server's pages were pushed out. Heavy 2 then completed one run in 109.2 s with no failed build; its lowest free memory was 8,280 MB and its lowest `memory_pressure` free figure 24 percent. Heavy 3 was stopped when swap passed 4,096 MB, after free memory fell to 5,013 MB and the free figure to 15 percent. Every later run (heavy 4, heavy 6 and the second heavy 2) started with swap already at 4,470 to 4,478 MB, which the stop rule reads as over the limit, so it was stopped at its first sample and measures nothing. By the rule, a stopped arm does not run again, so rounds 2 and 3 are all `skipped_after_stop`.
+
+The fixed rule calls an arm safe when no run of it was stopped, its lowest free figure was 25 percent or more and its swap grew by under 1 GiB. No arm meets it, so the rule gives no heavy capacity (`SUMMARY.md`). The nearest is heavy 2, which missed by one point of the free figure and lost its second run to swap that was there before it began.
+
+One fact does come out of these runs. With a large resident process on the mini, six builds through wk at heavy 3 took free memory under the mini's own `min_free_mb = 8192`, because wk reads the floor when a build asks for a place and not while the builds run. So the floor guards the start of a build, not its peak.
+
+### The MacBook
+
+Step 4 of the item file did not run. ezhomesteading was moved off the MacBook on purpose after the owner allowed the MacBook builds on 2026-12-08, so there is no checkout there to clone. The MacBook's caps stay as they are (heavy 1, check 2, db 1) and are not measured by this row.
+
+### What to set
+
+For the mini, the data supports `new.max_parallel = 4` in `~/.wk/ezhomesteading.toml`. It does not support any heavy capacity, because the comparison ran under a memory load that the row did not plan for. A heavy capacity for the mini needs scenario D again while no large model server is resident. Until then the measured facts are row 19's (six plain builds on a quiet mini never went under 27,031 MB free) and this row's (with about 34 GB held by another process, six plain builds went under 15 percent free in about 27 s, and only heavy 2 finished). The check capacity was not measured by either row.
+
 ## Scenario E: what gc removes
 
 ![Scenario E chart](E-gc-verdicts.svg)
@@ -107,6 +143,9 @@ The count is an upper bound, with a limit: the log stamps only each gate's end. 
 - No build-cache gain is possible while the config clones no part of `web/.next`. Row 34 measured the clone on 2026-12-07: 4.9 s off the first build with a cache built at the same commit, none with a cache 29 hours old.
 - The pool arm's slowdown in scenario A did not repeat over 12 rounds (row 35). No row is needed.
 - `wk gc --apply` took about 35 s for 16 workspaces.
+- Row 36: concurrent `wk new` can fail on two git races, a lock on `.git/config` when the first sparse workspace sets `extensions.worktreeConfig`, and a half-made sibling's `commondir` in `git worktree add`. 3 of 560 creates failed this way. A retry of those two errors in `wk new` would remove them.
+- Row 36: `min_free_mb` is read only when a build asks for a place, so builds that already hold places can take free memory under it.
+- Row 36: scenario D needs another run on the mini while no large model server is resident, to choose its heavy capacity. The stop rule reads swap used, so a run that starts with swap over 4 GiB is stopped at once; a rerun should start with swap under the limit.
 - The README's "16 GB machine" sentence in "Cap heavy gates" was written for an older machine. This row corrects it and cites scenario D.
 
 ## What was not measured
@@ -117,4 +156,5 @@ The count is an upper bound, with a limit: the log stamps only each gate's end. 
 - Heavy capacity 1, by the owner's answer to question 9.
 - A cloned `web/.next/cache`, by the owner's answer to question 5. Row 34 measured it on 2026-12-07, in the section above.
 - The true lengths of the Stop-hook gates, because the log has no start time (question 12).
-- Any other machine.
+- Any other machine. Row 36 planned the MacBook, and it did not run, because ezhomesteading is no longer on the MacBook.
+- Row 36: heavy capacity 1 on the mini, and any heavy capacity on a quiet mini.

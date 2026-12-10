@@ -111,6 +111,23 @@ The threshold `max_mb_per_workspace` is 120 MB, which is 114.4 MiB. df -k counts
 
 The threshold is `burst_max_seconds = 60` for `burst_size = 10`.
 
+## Scenario C, new.max_parallel by burst size (row 36)
+
+Pool empty, so every workspace comes from the template. Wall: from the burst start to the last workspace ready. Against 2: the rounds in which this value's wall was lower than the wall at 2 in the same round, and the one-sided sign-test p of that count; the reverse p tests for slower.
+
+| Machine | Burst | max_parallel | Bursts | Wall, median s | Min s | Max s | Job time, median s | Failed jobs | Faster than 2, rounds | p, faster | p, slower |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Apple M5 Pro 64 GiB | 4 | 2 | 10 | 5.09 | 4.93 | 5.20 | 3.60 | 1 |  |  |  |
+| Apple M5 Pro 64 GiB | 4 | 4 | 10 | 4.40 | 4.22 | 12.15 | 4.38 | 0 | 8 of 10 | 0.055 | 0.989 |
+| Apple M5 Pro 64 GiB | 4 | 6 | 10 | 4.45 | 4.25 | 6.76 | 4.38 | 0 | 9 of 10 | 0.011 | 0.999 |
+| Apple M5 Pro 64 GiB | 4 | 10 | 10 | 4.49 | 4.32 | 7.91 | 4.44 | 0 | 8 of 10 | 0.055 | 0.989 |
+| Apple M5 Pro 64 GiB | 10 | 2 | 10 | 12.90 | 12.44 | 18.75 | 7.62 | 0 |  |  |  |
+| Apple M5 Pro 64 GiB | 10 | 4 | 10 | 11.67 | 11.29 | 14.78 | 8.82 | 0 | 9 of 10 | 0.011 | 0.999 |
+| Apple M5 Pro 64 GiB | 10 | 6 | 10 | 11.74 | 11.25 | 16.69 | 8.49 | 2 | 9 of 10 | 0.011 | 0.999 |
+| Apple M5 Pro 64 GiB | 10 | 10 | 10 | 11.85 | 10.74 | 12.70 | 11.26 | 0 | 10 of 10 | 0.001 | 1.000 |
+
+The threshold is `burst_max_seconds = 60` for `burst_size = 10`.
+
 ## Scenario D, six web builds at once
 
 Build seconds run from the request to the end, so a slotted build includes its wait for a place.
@@ -123,6 +140,18 @@ Build seconds run from the request to the end, so a slotted build includes its w
 | slotted | 1 | 122.5 | 80.2 | 0 | 49062 | 38669 | 10393 | 318 | 318 | 88 | 4.92 |  |
 | slotted | 2 | 120.5 | 79.3 | 0 | 46374 | 36783 | 9591 | 318 | 318 | 86 | 7.45 |  |
 | slotted | 3 | 119.6 | 79.4 | 0 | 46366 | 36507 | 9859 | 318 | 318 | 86 | 6.16 |  |
+
+## Scenario D, the heavy slot capacity (row 36)
+
+Cold web builds started together, plain or through `wk run --slot heavy` at each capacity. Free MB is free, inactive and speculative pages from vm_stat, sampled each second; the lowest is over every run of the arm. Swap growth is from each run's start. The stop rule reads swap used, not its growth, so a run that starts with swap over the limit is stopped at its first sample.
+
+| Machine | Builds | Arm | Runs kept | Wall, median s | Min s | Max s | Build s, median | Failed builds | Lowest free MB | Largest drop MB | Lowest memory_pressure free % | Largest swap growth MB | Swap at run start, highest MB | Stopped | Skipped after a stop |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Apple M5 Pro 64 GiB | 6 | plain | 0 |  |  |  |  | 0 | 4904 | 3601 | 14 | 4147 | 0 | run 1: mem_free_under_15 | 2 |
+| Apple M5 Pro 64 GiB | 6 | cap2 | 1 | 109.2 | 109.2 | 109.2 | 72.6 | 0 | 8280 | 5903 | 24 | 0 | 4470 | run 2: swap_over_4096 | 1 |
+| Apple M5 Pro 64 GiB | 6 | cap3 | 0 |  |  |  |  | 0 | 5013 | 8061 | 15 | 956 | 3739 | run 1: swap_over_4096 | 2 |
+| Apple M5 Pro 64 GiB | 6 | cap4 | 0 |  |  |  |  | 0 | 10159 | 411 | 27 | 0 | 4478 | run 1: swap_over_4096 | 2 |
+| Apple M5 Pro 64 GiB | 6 | cap6 | 0 |  |  |  |  | 0 | 9942 | 566 | 27 | 0 | 4470 | run 1: swap_over_4096 | 2 |
 
 ## Scenario E, cleanup verdicts
 
@@ -138,6 +167,23 @@ Build seconds run from the request to the end, so a slotted build includes its w
 `wk gc` --apply: median 34.85 s over 3 runs, lowest 33.18, highest 36.68.
 
 `wk gc` (dry run): median 5.78 s over 3 runs, lowest 4.36, highest 6.02.
+
+## Row 36: the values the fixed rules give
+
+Computed by `chart.py` with the rules written in `METHOD.md` (row 36 section) before the first timed run.
+
+| Machine | Burst | max_parallel | Against 2 |
+|---|---|---|---|
+| Apple M5 Pro 64 GiB | 4 | 4 | no difference |
+| Apple M5 Pro 64 GiB | 4 | 6 | faster |
+| Apple M5 Pro 64 GiB | 4 | 10 | no difference |
+| Apple M5 Pro 64 GiB | 10 | 4 | faster |
+| Apple M5 Pro 64 GiB | 10 | 6 | faster |
+| Apple M5 Pro 64 GiB | 10 | 10 | faster |
+
+- Apple M5 Pro 64 GiB: `new.max_parallel = 4` (faster than 2 at the burst of 10: 4, 6, 10; lowest median wall 11.67 s; within 2 percent of it: 4, 6, 10).
+
+- Apple M5 Pro 64 GiB, 6 builds: safe arms none
 
 ## Scenario F, Stop gates that end close together
 
@@ -162,6 +208,8 @@ Build seconds run from the request to the end, so a slotted build includes its w
 | A-pool | 72 | 72 | 2.46 | 3.91 | 91 | 0 | 0 |
 | B | 18 | 9 | 1.83 | 3.92 | 90 | 0 | 0 |
 | C | 220 | 20 | 2.60 | 4.00 | 90 | 0 | 0 |
+| C-parallel | 640 | 80 | 1.79 | 3.96 | 20 | 0 | 0 |
 | D | 42 | 6 | 2.30 | 3.98 | 86 | 0 | 0 |
+| D-capacity | 51 | 7 | 1.84 | 3.71 | 25 | 0 | 35 |
 | E | 6 | 6 | 2.30 | 3.66 | 86 | 0 | 0 |
 

@@ -68,3 +68,14 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l cmd internal)" && go vet ./... && g
 ```
 
 `docs/bench/run.sh` must regenerate both new CSVs. Commit on your branch. The reply gives the recommended `max_parallel`, the capacities for each Mac, and the exact lines for the owner to put in `~/.wk/machine.toml`.
+
+## Close-out, 2026-12-10
+
+Measured on the Mac mini from 22:58 EST on 2026-12-09 to 00:47 EST on 2026-12-10 with wk 0.3.1, on branch `wk/36`, not merged. Data: `docs/bench/data/C-parallel.csv`, `D-capacity.csv`, `D-capacity-samples.csv`. Result: `docs/bench/ANALYSIS.md`, section "Scenarios C and D again, at several caps (row 36)", and `docs/bench/SUMMARY.md`, section "Row 36: the values the fixed rules give", which `chart.py` now computes from the CSVs by the rules in `METHOD.md`.
+
+- **new.max_parallel.** Scenario C ran as written: 2, 4, 6 and 10, bursts of 4 and 10, 10 rounds, 80 bursts. The fixed rule gives 4 for the mini. No value was slower than 2 at either burst size. 3 of 560 creates failed on two git races (a `.git/config` lock and a half-made sibling's `commondir`); see "Findings for later rows".
+- **Heavy capacity.** Scenario D ran plain and at heavy 2, 3, 4 and 6 (`D_CAPS="2 3 4 6"`, as step 3 names; capacity 1 did not run). Another session started a `llama-server` holding about 34 GB at 23:55, so D began with the free figure at 25 percent. The plain arm and heavy 3 were stopped by the rule, heavy 2 finished one run, and the later runs started with swap over 4 GiB and were stopped at once. No arm is safe by the fixed rule, so the row gives no heavy capacity. Scenario D needs another run on a mini with no large model resident.
+- **MacBook.** Step 4 did not run: ezhomesteading is no longer on the MacBook. Its caps are not measured.
+- **Not done by the owner's answer.** Step 6 (code default) and every `~/.wk` file on both Macs are unchanged.
+- **Mini clean-up.** No scratch clone or scratch `WK_HOME` from the first session's smoke test was on the mini (it rebooted since; `/private/tmp` held no bench directory). This session's `/private/tmp/wk-bench-36`, `wk-bench-36-src` and `wk-bench-36-out` were removed.
+- **Gate.** Green in the worktree on 2026-12-10.

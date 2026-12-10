@@ -229,6 +229,8 @@ The rule for reading C-parallel, fixed before the run. For each machine and burs
 
 The rule for reading D-capacity, fixed before the run. A capacity, or the plain arm, is safe on a machine when no run of it was stopped, its lowest `memory_pressure` free percent was 25 or more, and its largest swap growth was under 1 GiB. The recommended heavy capacity is the smallest safe capacity whose median wall is within 10 percent of the lowest median wall among the safe arms, the plain arm included. On the MacBook two builds show only whether capacity 2 is safe for two builds; they say nothing about three or more, and the write-up says so.
 
+What ran, 2026-12-09 and 2026-12-10. The mini part ran as written, except that `D_CAPS="2 3 4 6"`, the capacities that step 3 of the item file names, so heavy capacity 1 did not run. The MacBook part did not run: ezhomesteading was moved off the MacBook. `ANALYSIS.md` gives the result.
+
 The check capacity is not measured by this row: no scenario runs `tsc` or the other check spellings at once. The write-up gives the check value each Mac has today and marks it unmeasured.
 
 ```sh
