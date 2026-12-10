@@ -18,6 +18,10 @@
 # D_RUNS     rounds (default: 3)
 # D_SWAP_MAX_MB   stop a run when swap used passes this (default: 4096)
 # D_SWAP_GROW_MB  stop a run when swap used grows by more than this from the run's start (default: none)
+# Row 43 preflight (D-capacity only): refuse to start, before the first run, when
+# D_PRE_SWAP_MAX_MB   swap used is over this (default: 1024)
+# D_PRE_FREE_MIN_PCT  the memory_pressure free percent is under this (default: 50)
+# D_PRE_PROC_MAX_MB   one process holds more than this resident (default: 8192)
 #
 # The gate commands below run inside this script on purpose: the owner allowed it on
 # 2026-11-21 for the benchmark only, so the live PreToolUse hook does not wrap them in the
@@ -758,12 +762,29 @@ sampler_cap() {
 
 swap_mb() { sysctl -n vm.swapusage | awk '{for (i=1;i<=NF;i++) if ($i=="used") {v=$(i+2); sub("M","",v); print v}}'; }
 
+# preflight_cap: row 43. Reads swap used, the memory_pressure free percent and the largest
+# resident process, prints the three numbers on stderr, and exits 1 with one line on stderr when
+# a limit is passed. The row 36 run was lost to a state that was visible before it began.
+preflight_cap() {
+	pf_sw=$(swap_mb); pf_mp=$(memfree)
+	pf_line=$(ps -axo rss=,comm= | sort -rn | head -1)
+	pf_rss=$(echo "$pf_line" | awk '{print int($1/1024)}')
+	pf_name=$(echo "$pf_line" | awk '{$1=""; sub(/^ /,""); print}')
+	echo "run.sh: preflight swap_used_mb=$pf_sw mem_free_pct=$pf_mp largest_process_mb=$pf_rss ($pf_name)" >&2
+	pf_why=""
+	[ "$(echo "$pf_sw > ${D_PRE_SWAP_MAX_MB:-1024}" | bc -l)" = 1 ] && pf_why="swap used $pf_sw MB is over ${D_PRE_SWAP_MAX_MB:-1024} MB"
+	[ "${pf_mp:-0}" -lt "${D_PRE_FREE_MIN_PCT:-50}" ] && pf_why="${pf_why:+$pf_why; }memory free ${pf_mp}% is under ${D_PRE_FREE_MIN_PCT:-50}%"
+	[ "$pf_rss" -gt "${D_PRE_PROC_MAX_MB:-8192}" ] && pf_why="${pf_why:+$pf_why; }process $pf_name holds $pf_rss MB resident, over ${D_PRE_PROC_MAX_MB:-8192} MB"
+	[ -z "$pf_why" ] || { echo "run.sh: preflight refused: $pf_why" >&2; exit 1; }
+}
+
 # Row 36. D_BUILDS cold web builds started together: plain, and through wk run --slot heavy at
 # each capacity of D_CAPS. The arms run in an order turned one place each round. An arm that
 # the stop rule stopped does not run again; its later rounds get one row marked skipped.
 scenario_D_capacity() {
 	NB=${D_BUILDS:-6}
 	[ "$NB" -le 6 ] || { echo "run.sh: D_BUILDS is $NB; never more than 6" >&2; exit 1; }
+	preflight_cap
 	ensure_template; prepare_way wk_template; clean
 	MACH=$(machine_label)
 	EXTRA_HEAD="machine,builds,heavy_capacity"

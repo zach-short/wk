@@ -121,6 +121,26 @@ Step 4 of the item file did not run. ezhomesteading was moved off the MacBook on
 
 For the mini, the data supports `new.max_parallel = 4` in `~/.wk/ezhomesteading.toml`. It does not support any heavy capacity, because the comparison ran under a memory load that the row did not plan for. A heavy capacity for the mini needs scenario D again while no large model server is resident. Until then the measured facts are row 19's (six plain builds on a quiet mini never went under 27,031 MB free) and this row's (with about 34 GB held by another process, six plain builds went under 15 percent free in about 27 s, and only heavy 2 finished). The check capacity was not measured by either row.
 
+## Scenario D again on a quiet mini (row 43)
+
+The run did not start. On 2026-12-10 the new preflight in `run.sh` read the mini's state before any build:
+
+| Number | Value | Limit |
+|---|---|---|
+| Swap used | 2068.5 MB | 1024 MB |
+| `memory_pressure` free percent | 79 to 80 | 50 |
+| Largest resident process | 35,362,944 KB (about 33.7 GB), `llama-server` with `Qwen3.6-35B-A3B-Q8_0.gguf` on port 8080, pid 24283 | 8192 MB |
+
+Swap used and the largest process are over their limits, so the preflight refuses. A second `llama-server` (`gemma4-e4b`, about 3.1 GB) also ran. The free percent is above its limit, so only the other two numbers refuse. The model server is the same kind of load that spoiled row 36.
+
+No process on the mini was stopped, and no scratch folder was made there. There is no heavy capacity recommendation from this row: the rule gave none because no arm ran. The owner chooses when the mini is quiet, then runs:
+
+```sh
+ssh mini 'zsh -lc "cd <wk checkout> && BENCH_DIR=/private/tmp/wk-bench-43 BENCH_DATA=<out> sh docs/bench/run.sh --scenario D-capacity --fresh"'
+```
+
+The live `machine.toml` is unchanged, with heavy 6.
+
 ## Scenario E: what gc removes
 
 ![Scenario E chart](E-gc-verdicts.svg)
@@ -157,4 +177,4 @@ The count is an upper bound, with a limit: the log stamps only each gate's end. 
 - A cloned `web/.next/cache`, by the owner's answer to question 5. Row 34 measured it on 2026-12-07, in the section above.
 - The true lengths of the Stop-hook gates, because the log has no start time (question 12).
 - Any other machine. Row 36 planned the MacBook, and it did not run, because ezhomesteading is no longer on the MacBook.
-- Row 36: heavy capacity 1 on the mini, and any heavy capacity on a quiet mini.
+- Row 36: heavy capacity 1 on the mini, and any heavy capacity on a quiet mini. Row 43 did not measure it either: its preflight refused on 2026-12-10 (see its section).

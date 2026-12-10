@@ -231,6 +231,8 @@ The rule for reading D-capacity, fixed before the run. A capacity, or the plain 
 
 What ran, 2026-12-09 and 2026-12-10. The mini part ran as written, except that `D_CAPS="2 3 4 6"`, the capacities that step 3 of the item file names, so heavy capacity 1 did not run. The MacBook part did not run: ezhomesteading was moved off the MacBook. `ANALYSIS.md` gives the result.
 
+What ran, row 43, 2026-12-10. Scenario D-capacity did not run. The preflight added to `run.sh` (swap used over 1024 MB, `memory_pressure` free percent under 50, or one process over 8192 MB resident, each limit set by `D_PRE_SWAP_MAX_MB`, `D_PRE_FREE_MIN_PCT` and `D_PRE_PROC_MAX_MB`) refused on the mini. `ANALYSIS.md` gives the three numbers.
+
 The check capacity is not measured by this row: no scenario runs `tsc` or the other check spellings at once. The write-up gives the check value each Mac has today and marks it unmeasured.
 
 ```sh
