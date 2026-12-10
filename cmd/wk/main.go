@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -32,11 +33,13 @@ const usage = `usage:
   wk version
   wk [--repo <absolute dir>]
   wk [--repo <absolute dir>] setup --yes [--print]
+  wk [--repo <absolute dir>] init
   wk [--repo <absolute dir>] template refresh
   wk [--repo <absolute dir>] new <row> [--sparse|--full]
   wk [--repo <absolute dir>] gc [--apply|--json]
   wk [--repo <absolute dir>] gc schedule install|uninstall
   wk gc scheduled
+  wk doctor [--json]
   wk [--repo <absolute dir>] viz [--addr <host:port>]
   wk [--repo <absolute dir>] hive
   wk [--repo <absolute dir>] pool fill|status
@@ -61,6 +64,11 @@ wk setup --yes is that setup with no terminal and no questions: it writes the co
 option the guided setup starts on, and nothing else. It prints the config's path on stdout and
 each choice it made on stderr, and exits 1 without writing when the config exists. --print writes
 nothing and prints the config on stdout. It builds no template and installs no hook or schedule.
+wk init sets a repository up in one command, in four steps: the config of wk setup --yes, which
+is kept as it is when it exists, then wk template refresh, wk hooks install and wk gc schedule
+install. It is safe to run again. Each step's result is one line on stderr, the first step that
+fails stops the command with its name, and the config's path is the only line on stdout, printed
+when all four succeed.
 
 The repository is the one holding --repo, or the current directory. Config is read from
 $WK_HOME/<repo>.toml, where WK_HOME defaults to ~/.wk. wk new prints the workspace's absolute
@@ -73,8 +81,15 @@ prints the worktree verdicts as one JSON document for tools. wk gc also prints o
 the launchd agent is loaded and its last exit code is not 0.
 wk gc schedule install adds the repository to the one launchd agent, which runs wk gc scheduled
 every gc.apply_interval_minutes (the shortest of the repositories'); wk gc scheduled runs
-gc --apply in each of them. uninstall takes the repository out, and deletes the agent with the
-last one.
+gc --apply in each of them. A repository whose folder has been gone for 7 days of passes loses
+its scheduled file; its config and state stay. uninstall takes the repository out, and deletes
+the agent with the last one; --repo may name a folder that is gone.
+
+wk doctor prints one row for each $WK_HOME/<repo>.toml: the main checkout, whether that folder
+exists, whether the four hooks are installed, whether it is scheduled, the template's last
+refresh, the last hook call and whether a slots file exists. Then it names the fix for each
+repository that needs one. It only reads, runs no fix, and exits 1 when any needs one. --json
+prints the same as one JSON document.
 
 wk viz serves the hive page on --addr (default 127.0.0.1:8787). The page reads the live
 verdicts on every load. Its remove button removes one dead worktree, judged again first, and
@@ -181,6 +196,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runSetup(home, repoDir, stderr)
 	case rest[0] == "setup":
 		return runSetupYes(home, repoDir, rest[1:], stdout, stderr)
+	case rest[0] == "init":
+		return runInit(home, repoDir, rest[1:], stdout, stderr)
 	case len(rest) == 2 && rest[0] == "template" && rest[1] == "refresh":
 		env, err := wk.Open(home, repoDir, stderr)
 		if err != nil {
@@ -205,6 +222,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case rest[0] == "gc":
 		return runGC(home, repoDir, rest[1:], stdout, stderr)
+	case rest[0] == "doctor":
+		return runDoctor(home, rest[1:], stdout, stderr)
 	case rest[0] == "viz":
 		return runViz(home, repoDir, rest[1:], stderr)
 	case rest[0] == "hive":
@@ -417,16 +436,20 @@ func slotExe() string {
 	return exe
 }
 
-// runConfigShow prints the effective config, or why the file cannot be read (D26).
+// runConfigShow prints the effective config, or why the file cannot be read (D26). It is the one
+// place that reports retired keys: a person runs it, and no hook does.
 func runConfigShow(home, repoDir string, stdout, stderr io.Writer) int {
 	repo, err := gitx.Resolve(repoDir)
 	if err != nil {
 		return fail(stderr, err, exitError)
 	}
 	path := filepath.Join(home, repo.Name+".toml")
-	cfg, found, err := config.Load(path)
+	cfg, found, retired, err := config.LoadRetired(path)
 	if err != nil {
 		return fail(stderr, err, exitError)
+	}
+	if len(retired) > 0 {
+		_, _ = fmt.Fprintf(stderr, "wk: %s: retired keys do nothing and can be deleted: %s\n", path, strings.Join(retired, ", "))
 	}
 	return fail(stderr, config.Show(stdout, cfg, path, found), exitError)
 }
@@ -547,6 +570,32 @@ func runSlots(home string, args []string, stdout, stderr io.Writer) int {
 	return fail(stderr, enc.Encode(st), exitError)
 }
 
+// runDoctor exits 1 when a repository needs action, so that a scheduled check can use it.
+func runDoctor(home string, args []string, stdout, stderr io.Writer) int {
+	asJSON := len(args) == 1 && args[0] == "--json"
+	if len(args) > 0 && !asJSON {
+		return fail(stderr, fmt.Errorf("unexpected arguments to wk doctor: %q", strings.Join(args, " ")), exitUsage)
+	}
+	d, err := wk.ReadDoctor(home)
+	if err != nil {
+		return fail(stderr, err, exitError)
+	}
+	if !asJSON {
+		_, _ = fmt.Fprint(stdout, d.Text())
+	} else {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(d); err != nil {
+			return fail(stderr, err, exitError)
+		}
+	}
+	if d.NeedsAction() {
+		return exitError
+	}
+	return exitOK
+}
+
 func runStats(home string, args []string, stdout, stderr io.Writer) int {
 	r, asJSON, err := parseStats(args)
 	if err != nil {
@@ -633,7 +682,11 @@ func spawnFill(env *wk.Env) func() {
 	}
 }
 
-func installedExe() (string, error) {
+// installedExe is swapped by the self-test: a test binary is a go-build binary, which every
+// installer refuses.
+var installedExe = realInstalledExe
+
+func realInstalledExe() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
@@ -679,10 +732,13 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	switch what {
 	case "scheduled":
 		// The agent's own run: it covers every scheduled repository, so it opens none here.
-		return fail(stderr, wk.GCScheduled(home, stdout), exitError)
+		return fail(stderr, wk.GCScheduled(home, time.Now(), stdout), exitError)
 	case "", "--apply", "--json", "schedule install", "schedule uninstall":
 	default:
 		return fail(stderr, fmt.Errorf("unexpected arguments to wk gc: %q", what), exitUsage)
+	}
+	if _, err := os.Stat(repoDir); what == "schedule uninstall" && errors.Is(err, fs.ErrNotExist) {
+		return uninstallGone(home, repoDir, stdout, stderr)
 	}
 	env, err := wk.Open(home, repoDir, stderr)
 	if err != nil {
@@ -712,6 +768,16 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, env.ScheduleUninstall(l, stdout), exitError)
 	}
 	return fail(stderr, scheduleInstall(env, l, stdout), exitError)
+}
+
+// uninstallGone takes out a repository whose folder was removed, which wk.Open cannot resolve, so
+// that the owner need not wait for the agent to forget it.
+func uninstallGone(home, dir string, stdout, stderr io.Writer) int {
+	l, err := launchd()
+	if err != nil {
+		return fail(stderr, err, exitError)
+	}
+	return fail(stderr, wk.ScheduleUninstallGone(home, dir, l, stdout), exitError)
 }
 
 func scheduleInstall(env *wk.Env, l wk.Launchd, out io.Writer) error {
@@ -818,6 +884,62 @@ func parseSetup(args []string) (printOnly bool, err error) {
 		return false, fmt.Errorf("wk setup needs --yes or --print; the guided setup is a bare wk")
 	}
 	return printOnly, nil
+}
+
+// runInit is every step that sets a repository up on this Mac, safe to run again on one that is
+// already set up. The template comes before the hooks, because the hooks also go into the
+// template's settings file. The config's path is the only line on stdout, as with wk setup --yes,
+// and only a finished setup prints it.
+func runInit(home, repoDir string, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 0 {
+		return fail(stderr, fmt.Errorf("unexpected arguments to wk init: %q", strings.Join(args, " ")), exitUsage)
+	}
+	repo, err := gitx.Resolve(repoDir)
+	if err != nil {
+		return fail(stderr, err, exitError)
+	}
+	path := filepath.Join(home, repo.Name+".toml")
+	if err := setup.RunSteps(initSteps(home, path, repo, stderr), stderr); err != nil {
+		return exitError
+	}
+	_, _ = fmt.Fprintln(stdout, path)
+	return exitOK
+}
+
+// initSteps opens the repository in the template step and not before, because wk.Open reads the
+// config that the first step writes.
+func initSteps(home, path string, repo gitx.Repo, log io.Writer) []setup.Step {
+	var env *wk.Env
+	return []setup.Step{
+		{Name: "config", Run: func() (string, error) { return setup.KeepOrWrite(path, repo.Name, repo.Primary) }},
+		{Name: "template", Run: func() (done string, err error) {
+			if env, err = wk.Open(home, repo.Primary, log); err != nil {
+				return "", err
+			}
+			return "warm at " + env.TemplateDir(), env.RefreshTemplate()
+		}},
+		{Name: "hooks", Run: func() (string, error) {
+			exe, err := installedExe()
+			if err != nil {
+				return "", err
+			}
+			return oneLine(func(out io.Writer) error { return env.HooksInstall(exe, out) })
+		}},
+		{Name: "schedule", Run: func() (string, error) {
+			l, err := launchd()
+			if err != nil {
+				return "", err
+			}
+			return oneLine(func(out io.Writer) error { return scheduleInstall(env, l, out) })
+		}},
+	}
+}
+
+// oneLine joins what an installer prints, so that its step reports on one line.
+func oneLine(install func(io.Writer) error) (string, error) {
+	var out bytes.Buffer
+	err := install(&out)
+	return strings.ReplaceAll(strings.TrimSpace(out.String()), "\n", "; "), err
 }
 
 // setupPlan reads what setup starts from. The repository is only read for the wizard; the home

@@ -27,7 +27,7 @@ The probe script (`probe/probe.sh`) logs its pid and process group, traps SIGTER
 | Claim | Verified state | Citation |
 |---|---|---|
 | Permission rules are matched against the rewritten command | With the allow rule `Bash(echo PROBE_ORIGINAL:*)` and a hook that rewrote the call to `/bin/echo PROBE_REWRITTEN main`, the call was refused with "This command requires approval"; with `Bash(/bin/echo PROBE_REWRITTEN:*)` it ran. Same on 2.1.301 and 2.1.299 | four headless runs in the scratch project, 2026-10-16 at 16:03 to 16:04 |
-| The allow rules that cover gates today | `Bash(bun *)` and `Bash(bunx *)` in `~/.claude/settings.json`; `Bash(go test *)`, `Bash(go vet *)`, `Bash(go build *)` and `Bash(npx tsc *)` in the main checkout's `.claude/settings.local.json` (87 allow and 3 deny rules). A wrapped gate matches none of them | the three settings files, read with `json.load` |
+| The allow rules that cover gates on 2026-10-16 | `Bash(bun *)` and `Bash(bunx *)` in `~/.claude/settings.json`; `Bash(go test *)`, `Bash(go vet *)`, `Bash(go build *)` and `Bash(npx tsc *)` in the main checkout's `.claude/settings.local.json` (87 allow and 3 deny rules). A wrapped gate matches none of them | the three settings files, read with `json.load` |
 | What sessions do with a command no rule matches | Desktop sessions run with `--permission-mode=auto`, so it goes to the auto-mode classifier: an extra model call per wrapped gate, and a possible refusal. A session in the default mode would prompt | `ps` of the desktop `claude` processes |
 | Models notice a rewrite whose output differs from the command they wrote | Both headless runs said so ("Something altered the output before it reached me") | `t3-cli-301.out`, `t3-299.out` |
 | The `PreToolUse` input | `session_id`, `transcript_path`, `cwd`, `scratchpad_dir`, `prompt_id`, `permission_mode`, `effort`, `hook_event_name`, `tool_name`, `tool_input` (`command`, `description`, and `timeout` or `run_in_background` when set), `tool_use_id`; plus `agent_id` and `agent_type` in a subagent's call | `hooktest-hook.jsonl` |
@@ -326,7 +326,7 @@ The read-only `fts` plus `getattrlist(ATTR_CMNEXT_PRIVATESIZE)` walker (`<scratc
 
 ### Open points for later
 
-- The 200 audit's finding 1: a covering `deny` or `ask` rule whose body does not begin with the spelling (a `VAR=`-led or compound body) gets no twin and no message. No such rule covers a gate in the three settings files today; the one non-twinned rule that holds a spelling word is `Bash(npx tsc *)`, and `npx tsc` is not a spelling.
+- The 200 audit's finding 1: a covering `deny` or `ask` rule whose body does not begin with the spelling (a `VAR=`-led or compound body) gets no twin and no message. No such rule covers a gate in the three settings files on 2026-10-17; the one non-twinned rule that holds a spelling word is `Bash(npx tsc *)`, and `npx tsc` is not a spelling.
 - Twins lag the slots file and the rule files until the next `wk hooks install`; rerun it after any change to either.
 - Reinstall from wk `main` once row 3 lands, and keep the shared `~/.wk/<repo>.toml` and the binary in step: any binary without the `leases` keys breaks warm workspace creation while the table is there.
 - Spellings that run gates unslotted with no log line: `node node_modules/.bin/tsc`, `node node_modules/.bin/eslint`, and a package lint started without the words `bun run lint`.

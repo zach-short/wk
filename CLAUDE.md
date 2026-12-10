@@ -1,4 +1,4 @@
-<!-- personal-config v0.8.0 · 2026-10-16 · config d645852c · standard v2.1.0 · adapted -->
+<!-- personal-config v0.8.0 · 2026-10-16 · config d645852c · standard v2.2.0 · adapted -->
 # wk
 
 > **Code standard:** `docs/conventions-go.md`. Open it before you write or edit code.

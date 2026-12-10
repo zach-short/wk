@@ -1,9 +1,12 @@
 package setup
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/zach-short/wk/internal/testrepo"
@@ -59,6 +62,50 @@ func TestDefaultBaseFallsBack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if got := defaultBase(tc.branches); got != tc.want {
 				t.Errorf("base = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunStepsRunsInOrderAndStopsAtTheFirstFailure(t *testing.T) {
+	var ran []string
+	step := func(name string, err error) Step {
+		return Step{Name: name, Run: func() (string, error) { ran = append(ran, name); return "done", err }}
+	}
+	broke := errors.New("broke")
+	var log bytes.Buffer
+	if err := RunSteps([]Step{step("one", nil), step("two", broke), step("three", nil)}, &log); !errors.Is(err, broke) {
+		t.Fatalf("err = %v, want %v", err, broke)
+	}
+	if want := []string{"one", "two"}; !reflect.DeepEqual(ran, want) {
+		t.Errorf("ran %v, want %v", ran, want)
+	}
+	if want := "wk init: one: done\nwk init: stopped at the two step: broke\n"; log.String() != want {
+		t.Errorf("log = %q, want %q", log.String(), want)
+	}
+}
+
+func TestKeepOrWrite(t *testing.T) {
+	f := testrepo.New(t)
+	path := filepath.Join(t.TempDir(), "demo.toml")
+	done, err := KeepOrWrite(path, "demo", f.Repo)
+	if err != nil || !strings.HasPrefix(done, "wrote "+path+" (base main, ") {
+		t.Fatalf("done %q, err %v", done, err)
+	}
+	const mine = "# mine\n[workspace]\nbase = \"trunk\"\n"
+	for name, tc := range map[string]struct {
+		text string
+		ok   bool
+	}{"kept": {mine, true}, "broken": {"nonsense = [", false}} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tc.text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := KeepOrWrite(path, "demo", f.Repo); (err == nil) != tc.ok {
+				t.Fatalf("err = %v, want ok %v", err, tc.ok)
+			}
+			if got, _ := os.ReadFile(path); string(got) != tc.text {
+				t.Fatalf("the config changed:\n%s", got)
 			}
 		})
 	}

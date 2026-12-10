@@ -9,7 +9,7 @@ Two tools, two languages, one lifecycle. wk (Go) is the lifecycle engine: it own
 | Component | Owner | Store | Interface | Decision it keeps, amends or reverses |
 |---|---|---|---|---|
 | Claims and path leases | wk | `~/.wk/<repo>/leases.json`, written under an exclusive `flock` on `~/.wk/<repo>/leases.lock` by temp file and rename; readers read without the lock | `wk claim <row>`, `wk claim --none`, `wk lease add <path>...`, `wk release`, `wk status --json` (`schema: 1`); exit 0 done, 1 error, 2 refused by policy (overlap, no claim) | Keeps D10 to D13. Decision 3 chooses files over the daemon (the kill test: 0 lost and 0 stale for both, 100 of 100 restarts and 100 of 100 denied hook calls for the daemon only). Decision 15: leases live in files, never in git refs. Row 3. |
-| The workspace record | wk | `~/.wk/<repo>/workspaces.json`, same lock as the leases: root, row, branch, session, created | Written by `wk new <row>`, `wk claim`, the `WorktreeCreate` hook; read by `wk status`, gc and the lease hook (the worktree list the hook needs without a git call, PD-2) | New; it replaces the binding that lives today only in the branch and directory names. Row 3. |
+| The workspace record | wk | `~/.wk/<repo>/workspaces.json`, same lock as the leases: root, row, branch, session, created | Written by `wk new <row>`, `wk claim`, the `WorktreeCreate` hook; read by `wk status`, gc and the lease hook (the worktree list the hook needs without a git call, PD-2) | New; it replaces the binding that lives on 2026-10-16 only in the branch and directory names. Row 3. |
 | The edit-time lease hook | wk | reads `leases.json` and `workspaces.json` directly; no socket, no process to be down | `wk hook lease --repo <primary>` on `PreToolUse` for the edit tools and `Bash`; installed only when `leases.enabled = true`; `onFailure: "block"` on the edit-tool entries; every verb recovers from a panic; a command whose first word is the wk binary is always allowed | Keeps D11 and D12's fail-closed judgment; drops D12's "deny when the socket does not answer", which has no equivalent with files. Decision 4: shipped disabled. Row 3. |
 | The Bash word walk | wk | none | `leases.bash_guard`; the walk is an allowlist: a command with any character outside a safe set is refused as "cannot tell" | Row 7, relaunched by the lead at 22:26 EDT under the owner's rule (loud over silent). A later row may replace the walk with a parser (`mvdan.cc/sh`, PD-4's reversal) once row 200 is on `main`. |
 | Submit, the queue, the landing ref | wk | `~/.wk/<repo>/queue.jsonl` (append only, PD-8); `refs/heads/wk/landing` | `wk submit -m <msg> [--row <n>]` prints the id; `wk land` (dry run), `wk land --apply --expect <hash>`, `wk sync`; `wk status --json` lists every changeset | Keeps D14, D15, PD-6 to PD-8. Row 4. |
@@ -51,7 +51,7 @@ In order, with the row that owns each piece and the model by the routing rule. "
 
 Each phase has a reversal and a parity test. Nothing in flight stops.
 
-Phase A, personal-config alone (row 121, done this week). Claims are serialized by the lock and written by rename. Parity: the race harness (two `passoff claim` at once, 30 runs, two shapes) at 0 double claims and 0 lost updates; before the change it was 30 and 30 of 30. Reversal: revert the commit; the board format is unchanged.
+Phase A, personal-config alone (row 121, done by 2026-10-16). Claims are serialized by the lock and written by rename. Parity: the race harness (two `passoff claim` at once, 30 runs, two shapes) at 0 double claims and 0 lost updates; before the change it was 30 and 30 of 30. Reversal: revert the commit; the board format is unchanged.
 
 Phase B, wk P2 in the wk repository, then ezhomesteading, with leases disabled (rows 7, 3). `wk claim` writes `leases.json` and `workspaces.json`; `personal-config passoff claim` keeps writing the board; the two coexist, and the `claims` reconcile rule reports a mismatch with the engine winning. Parity: the claim race harness run against `wk claim` (0 of 30 double claims); `passoff next` output on copies of the three live boards byte-compared before and after the rows land. Reversal: `leases.enabled = false` (already the default) and the skills call `passoff claim` alone.
 
@@ -95,7 +95,7 @@ Silent failures that remain, each with the signal that reveals it.
 | A stamped file that a person edited is overwritten by a re-run | the stamp guard | the preview shows the diff; the backup and `undo` are there | Record guard (`replace: never` on the seeds), unchanged by this plan |
 | The daemon's memory ahead of disk after a failed save | `internal/daemon` | probe D of the kill test | Decision 3: no resident daemon |
 | `tests/fold-migrate-ranges` depends on `readdir` order | personal-config CI | Linux job red | Fixed 2026-10-16 (`2136562`); CI's Linux job stays the proof |
-| A wrong repository found from a worktree by `cwd` | `repo-config.ts`, `passoff.ts` | none today | Row 122, Fable 5.1 review |
+| A wrong repository found from a worktree by `cwd` | `repo-config.ts`, `passoff.ts` | none on 2026-10-16 | Row 122, Fable 5.1 review |
 
 ## 6. Decisions this session took under the standing rule
 

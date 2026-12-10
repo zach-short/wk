@@ -1,9 +1,50 @@
 package setup
 
 import (
+	"fmt"
+	"io"
 	"slices"
 	"strings"
+
+	"github.com/zach-short/wk/internal/config"
 )
+
+// Step is one stage of wk init. Run returns what it did, in a few words.
+type Step struct {
+	Name string
+	Run  func() (string, error)
+}
+
+// RunSteps runs the steps in order and writes one result line for each to log. It stops at the
+// first that fails and names it, so a half-finished setup says where it stopped.
+func RunSteps(steps []Step, log io.Writer) error {
+	for _, s := range steps {
+		done, err := s.Run()
+		if err != nil {
+			_, _ = fmt.Fprintf(log, "wk init: stopped at the %s step: %v\n", s.Name, err)
+			return err
+		}
+		_, _ = fmt.Fprintf(log, "wk init: %s: %s\n", s.Name, done)
+	}
+	return nil
+}
+
+// KeepOrWrite leaves a config that loads as it is, and otherwise writes the one wk setup --yes
+// writes. A config that does not load is an error, never a reason to replace it.
+func KeepOrWrite(path, repo, primary string) (string, error) {
+	_, found, err := config.Load(path)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		return "kept " + path, nil
+	}
+	choices := Defaults(Detect(primary))
+	if err := Write(path, Render(repo, choices)); err != nil {
+		return "", err
+	}
+	return "wrote " + path + " (" + strings.Join(Describe(choices), ", ") + ")", nil
+}
 
 // Defaults is what the wizard offers with no key pressed: every option that starts on, and
 // nothing that asks for a standing change. Schedule and Warm stay false, because the rollout

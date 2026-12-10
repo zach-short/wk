@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/zach-short/wk/internal/config"
+	"github.com/zach-short/wk/internal/gitx"
 )
 
 // Launchd is where the gc agent goes and how launchctl is reached. The command line fills it
@@ -32,6 +35,14 @@ const AgentLabel = "com.github.zach-short.wk.gc"
 // scheduledFile, in a repository's state directory, holds its main checkout's path. Its presence
 // is what puts the repository in the agent's run.
 const scheduledFile = "scheduled"
+
+// goneFile, in a repository's state directory, holds the time of the first agent pass that found
+// its main checkout gone, so that the count survives a restart of the Mac.
+const goneFile = "gone"
+
+// forgetAfter is the owner's answer of 2026-12-08. A missing folder can be an external volume that
+// is not mounted or a clone in progress, so one pass that finds it gone is not enough.
+const forgetAfter = 7 * 24 * time.Hour
 
 // legacyLabel is the per-repository agent of wk 0.1.x. install and uninstall remove it.
 func (e *Env) legacyLabel() string { return AgentLabel + "." + e.Repo.Name }
@@ -54,6 +65,11 @@ func (e *Env) ScheduleInstall(exe string, l Launchd, out io.Writer) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(e.State, scheduledFile), []byte(e.Repo.Primary+"\n"), 0o644); err != nil {
+		return err
+	}
+	// A record left from an earlier absence would forget the repository on the next pass that
+	// finds the folder gone, with no 7 days between.
+	if err := removeIfThere(filepath.Join(e.State, goneFile)); err != nil {
 		return err
 	}
 	if err := e.removeAgent(l, e.legacyLabel()); err != nil {
@@ -125,24 +141,54 @@ func (e *Env) removeAgent(l Launchd, label string) error {
 // ScheduleUninstall takes this repository out of the scheduled ones. The shared agent goes with
 // the last of them.
 func (e *Env) ScheduleUninstall(l Launchd, out io.Writer) error {
-	if err := os.Remove(filepath.Join(e.State, scheduledFile)); err != nil && !os.IsNotExist(err) {
+	return unschedule(e.home, e.Repo.Name, l, out)
+}
+
+// ScheduleUninstallGone is ScheduleUninstall for a main checkout that no longer exists, which Open
+// cannot resolve: the repository is found by the path its scheduled file holds.
+func ScheduleUninstallGone(home, dir string, l Launchd, out io.Writer) error {
+	repos, err := scheduledRepos(home)
+	if err != nil {
 		return err
 	}
+	for _, r := range repos {
+		if filepath.Clean(r.primary) == filepath.Clean(dir) {
+			return unschedule(home, r.name, l, out)
+		}
+	}
+	return fmt.Errorf("%s does not exist, and no scheduled repository has it as its main checkout", dir)
+}
+
+func unschedule(home, name string, l Launchd, out io.Writer) error {
+	state := filepath.Join(home, name)
+	for _, f := range []string{scheduledFile, goneFile} {
+		if err := removeIfThere(filepath.Join(state, f)); err != nil {
+			return err
+		}
+	}
+	e := &Env{Repo: gitx.Repo{Name: name}, home: home}
 	if err := e.removeAgent(l, e.legacyLabel()); err != nil {
 		return err
 	}
-	repos, err := scheduledRepos(e.home)
+	repos, err := scheduledRepos(home)
 	if err != nil {
 		return err
 	}
 	if len(repos) > 0 {
-		_, _ = fmt.Fprintf(out, "%s: no longer scheduled; the agent stays for %d repositories\n", e.Repo.Name, len(repos))
+		_, _ = fmt.Fprintf(out, "%s: no longer scheduled; the agent stays for %d repositories\n", name, len(repos))
 		return nil
 	}
 	if err := e.removeAgent(l, AgentLabel); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "%s: removed\n", l.plistPath(AgentLabel))
+	return nil
+}
+
+func removeIfThere(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	return nil
 }
 
@@ -172,10 +218,14 @@ func scheduledRepos(home string) ([]scheduledRepo, error) {
 }
 
 // scheduleInterval is the shortest gc.apply_interval_minutes of the repositories, so that none is
-// cleaned less often than it asks. A config that cannot be read counts as the default.
+// cleaned less often than it asks. A config that cannot be read counts as the default. A
+// repository whose folder is gone has nothing to clean, so it does not set the interval.
 func scheduleInterval(home string, repos []scheduledRepo) int {
 	minutes := 0
 	for _, r := range repos {
+		if checkoutGone(r.primary) {
+			continue
+		}
 		cfg, _, err := config.Load(filepath.Join(home, r.name+".toml"))
 		if err != nil {
 			cfg = config.Defaults()
@@ -191,28 +241,97 @@ func scheduleInterval(home string, repos []scheduledRepo) int {
 }
 
 // GCScheduled is the agent's run: gc --apply in each scheduled repository, each writing to its
-// own gc.log. One repository's failure does not stop the others. A repository whose directory is
-// gone is skipped.
-func GCScheduled(home string, out io.Writer) error {
+// own gc.log. One repository's failure does not stop the others. A repository whose folder is
+// gone is skipped, and forgotten once it has been gone for forgetAfter (see passGone).
+func GCScheduled(home string, now time.Time, out io.Writer) error {
 	repos, err := scheduledRepos(home)
 	if err != nil {
 		return err
 	}
-	failed := 0
+	failed, forgot := 0, 0
 	for _, r := range repos {
-		if _, err := os.Stat(r.primary); os.IsNotExist(err) {
-			_, _ = fmt.Fprintf(out, "%s: skipped, %s is gone\n", r.name, r.primary)
+		err := passOne(home, r, now, out)
+		if errors.Is(err, errForgotten) {
+			forgot++
 			continue
 		}
-		if err := gcOne(home, r); err != nil {
+		if err != nil {
 			failed++
 			_, _ = fmt.Fprintf(out, "%s: %v\n", r.name, err)
 		}
+	}
+	if forgot > 0 && forgot == len(repos) {
+		// Unloading the agent from inside its own run would kill this process before it exits.
+		_, _ = fmt.Fprintf(out, "no repository is scheduled now; the agent stays and does nothing until wk init schedules one, or wk gc schedule uninstall in any checkout removes it\n")
 	}
 	if failed > 0 {
 		return fmt.Errorf("scheduled gc failed in %d of %d repositories", failed, len(repos))
 	}
 	return nil
+}
+
+var errForgotten = errors.New("forgotten")
+
+// passOne clears the gone record only on a stat that succeeds. Any other stat error is not a
+// folder that is gone: gc runs, fails and reports it, and the count neither grows nor resets.
+func passOne(home string, r scheduledRepo, now time.Time, out io.Writer) error {
+	_, err := os.Stat(r.primary)
+	if errors.Is(err, fs.ErrNotExist) {
+		return passGone(home, r, now, out)
+	}
+	if err == nil {
+		if err := removeIfThere(filepath.Join(home, r.name, goneFile)); err != nil {
+			return err
+		}
+	}
+	return gcOne(home, r)
+}
+
+// passGone forgets a repository only on a pass at least forgetAfter after an earlier pass that
+// found it gone. The time comes from the passes and not from the folder, so a Mac that was off
+// for longer than forgetAfter still keeps the repository on its first pass after it starts.
+func passGone(home string, r scheduledRepo, now time.Time, out io.Writer) error {
+	record := filepath.Join(home, r.name, goneFile)
+	first, seen, err := readGone(record)
+	if err != nil {
+		return err
+	}
+	if !seen {
+		if err := os.WriteFile(record, []byte(now.UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	if !seen || now.Sub(first) < forgetAfter {
+		_, _ = fmt.Fprintf(out, "%s: skipped, %s is gone\n", r.name, r.primary)
+		return nil
+	}
+	for _, f := range []string{scheduledFile, goneFile} {
+		if err := removeIfThere(filepath.Join(home, r.name, f)); err != nil {
+			return err
+		}
+	}
+	_, _ = fmt.Fprintf(out, "%s: no longer scheduled, %s has been gone since %s; its config and state stay, and wk --repo %s init (or wk gc schedule install) in a checkout there schedules it again\n",
+		r.name, r.primary, first.UTC().Format(time.DateOnly), shellWord(r.primary))
+	return errForgotten
+}
+
+// readGone reads a record that does not parse as no record, so the pass writes it again and the
+// count starts over rather than forgetting on a time wk did not write.
+func readGone(path string) (time.Time, bool, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	first, err := time.Parse(time.RFC3339, strings.TrimSpace(string(b)))
+	return first, err == nil, nil
+}
+
+func checkoutGone(path string) bool {
+	_, err := os.Stat(path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func gcOne(home string, r scheduledRepo) (err error) {

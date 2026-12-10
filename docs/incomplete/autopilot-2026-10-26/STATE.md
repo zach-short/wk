@@ -13,7 +13,10 @@ Answers, 2026-10-26, word for word where typed:
 - Budget: "no time limit". No end time, no row cap, usage not measured.
 - Agents in flight: "Default: 6, 4 builders". Heavy build pattern `'[g]o test -race'` (heavy-build cap applies only under more: not in force).
 - Unattended: "Ready".
-- Models: "there is no fable. opus 5.5 is as high as you can go so use it for deep and default work". Deep = Opus 5.5, Default = Opus 5.5, Mechanical = Sonnet 5.5, Light = Haiku 5.5.
+- Models, in the owner's words:
+  > there is no fable. opus 5.5 is as high as you can go so use it for deep and default work
+
+  Deep = Opus 5.5, Default = Opus 5.5, Mechanical = Sonnet 5.5, Light = Haiku 5.5.
 - Fix rounds per row 2; wake while agents run 1800 s; wake while holding 3300 s.
 
 ## Audit
@@ -86,7 +89,8 @@ Empty. Row 19 left out. Follow-up to write after row 22 lands: the hook writes t
 - Before count under load (10 yes, load avg 60-68, -race -count=20): WhileWaiting 4/20 failed, AfterTakingAPlace 6/20 failed. Log: scratchpad before.log.
 - Cause: gate.runFor's wall-clock time.AfterFunc (internal/gate/run.go:137-149) kills before two /bin/sh startups print "starting"; production correct, test races the clock. No test-only seam.
 - Question: widen the row to internal/gate/run.go, internal/wk/gateplan.go (maybe env.go) for an injectable kill timer. Alternative rejected: longer timeout plus retry (still flaky).
-- Close-out text: "2026-10-26, row-23-build: stopped, no edit. Under load (10 yes, load average about 65), -count=20 -race: WhileWaiting failed 4/20, AfterTakingAPlace failed 6/20. Every failure is a case that needs the fake wk run's 'starting' line written within the 1 s wall-clock time.AfterFunc in gate.runFor. Two /bin/sh startups miss it under load. There is no test-only seam (int TimeoutSeconds, timer local to package gate). Owed: an injectable kill timer on gate.Gate, set through an unexported Env field, so the test fires the timeout on a ready signal from the fake. That widens the row to internal/gate/run.go and internal/wk/gateplan.go."
+- Close-out text:
+  > 2026-10-26, row-23-build: stopped, no edit. Under load (10 yes, load average about 65), -count=20 -race: WhileWaiting failed 4/20, AfterTakingAPlace failed 6/20. Every failure is a case that needs the fake wk run's 'starting' line written within the 1 s wall-clock time.AfterFunc in gate.runFor. Two /bin/sh startups miss it under load. There is no test-only seam (int TimeoutSeconds, timer local to package gate). Owed: an injectable kill timer on gate.Gate, set through an unexported Env field, so the test fires the timeout on a ready signal from the fake. That widens the row to internal/gate/run.go and internal/wk/gateplan.go.
 
 ### Row 21, builder a542831c0a9a9ea05 (fix round 1), report arrived 2026-10-26 02:47 EDT
 

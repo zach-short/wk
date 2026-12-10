@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -889,7 +890,7 @@ func TestScheduleInstallWritesAndLoadsTheAgent(t *testing.T) {
 func TestScheduleIntervalIsTheShortest(t *testing.T) {
 	home := t.TempDir()
 	write(t, filepath.Join(home, "fast.toml"), "[gc]\napply_interval_minutes = 15\n")
-	got := scheduleInterval(home, []scheduledRepo{{name: "slow"}, {name: "fast"}})
+	got := scheduleInterval(home, []scheduledRepo{{name: "slow", primary: home}, {name: "fast", primary: home}})
 	if got != 15 {
 		t.Fatalf("interval = %d, want 15", got)
 	}
@@ -904,7 +905,7 @@ func TestGCScheduledRunsEachRepository(t *testing.T) {
 	write(t, filepath.Join(broken, "x"), "")
 	write(t, filepath.Join(f.Home, "broken", "scheduled"), broken+"\n")
 	var out bytes.Buffer
-	err := GCScheduled(f.Home, &out)
+	err := GCScheduled(f.Home, time.Now(), &out)
 	if err == nil || !strings.Contains(err.Error(), "1 of 3") {
 		t.Fatalf("err = %v\n%s", err, out.String())
 	}
@@ -913,6 +914,221 @@ func TestGCScheduledRunsEachRepository(t *testing.T) {
 	}
 	if log := read(t, filepath.Join(f.Home, "demo", "gc.log")); !strings.Contains(log, "removed") {
 		t.Fatalf("demo gc.log:\n%s", log)
+	}
+}
+
+// A removed repository has nothing to clean, so its short interval must not run the agent more
+// often than a present repository asks.
+func TestScheduleIntervalIgnoresAGoneRepository(t *testing.T) {
+	home := t.TempDir()
+	write(t, filepath.Join(home, "removed.toml"), "[gc]\napply_interval_minutes = 15\n")
+	write(t, filepath.Join(home, "here.toml"), "[gc]\napply_interval_minutes = 30\n")
+	repos := []scheduledRepo{{name: "removed", primary: filepath.Join(home, "nowhere")}, {name: "here", primary: home}}
+	if got := scheduleInterval(home, repos); got != 30 {
+		t.Fatalf("interval = %d, want 30", got)
+	}
+	if got := scheduleInterval(home, repos[:1]); got != 60 {
+		t.Fatalf("interval with only a gone repository = %d, want the default 60", got)
+	}
+}
+
+var day0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+func days(n float64) time.Time { return day0.Add(time.Duration(n * 24 * float64(time.Hour))) }
+
+// goneHome is a home with one scheduled repository, removed, whose folder never existed here. Its
+// config and gc.log stand for the state that forgetting must leave.
+func goneHome(t *testing.T) (home, primary string) {
+	home = t.TempDir()
+	primary = filepath.Join(home, "checkouts", "removed")
+	write(t, filepath.Join(home, "removed", "scheduled"), primary+"\n")
+	write(t, filepath.Join(home, "removed.toml"), "[gc]\nquiet_minutes = 5\n")
+	write(t, filepath.Join(home, "removed", "gc.log"), "an old pass\n")
+	return home, primary
+}
+
+func pass(t *testing.T, home string, at time.Time) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := GCScheduled(home, at, &out); err != nil {
+		t.Fatalf("pass at %s: %v\n%s", at, err, out.String())
+	}
+	t.Logf("pass at %s: %q", at.Format(time.RFC3339), out.String())
+	return out.String()
+}
+
+func scheduled(home, name string) bool {
+	_, err := os.Stat(filepath.Join(home, name, "scheduled"))
+	return err == nil
+}
+
+func TestGCScheduledKeepsARepositoryGoneFor6Days(t *testing.T) {
+	home, primary := goneHome(t)
+	skip := "removed: skipped, " + primary + " is gone\n"
+	for _, at := range []time.Time{days(0), days(3), days(6), day0.Add(forgetAfter - time.Second)} {
+		if out := pass(t, home, at); out != skip {
+			t.Fatalf("pass at %s printed %q, want %q", at, out, skip)
+		}
+	}
+	if !scheduled(home, "removed") {
+		t.Fatal("a repository gone for less than 7 days lost its scheduled file")
+	}
+	if got := strings.TrimSpace(read(t, filepath.Join(home, "removed", "gone"))); got != day0.Format(time.RFC3339) {
+		t.Fatalf("gone record = %q, want the first pass %s", got, day0.Format(time.RFC3339))
+	}
+}
+
+func TestGCScheduledForgetsARepositoryGoneFor7Days(t *testing.T) {
+	home, primary := goneHome(t)
+	write(t, filepath.Join(home, "other", "scheduled"), filepath.Join(home, "checkouts", "other")+"\n")
+	write(t, filepath.Join(home, "other", "gone"), days(5).Format(time.RFC3339)+"\n")
+	pass(t, home, days(0))
+	out := pass(t, home, days(7))
+	want := "removed: no longer scheduled, " + primary + " has been gone since 2026-12-01; its config and state stay, and wk --repo " + primary + " init (or wk gc schedule install) in a checkout there schedules it again\n"
+	if !strings.Contains(out, want) {
+		t.Fatalf("day 7 printed:\n%s\nwant the line %q", out, want)
+	}
+	if strings.Contains(out, "removed: skipped") || strings.Contains(out, "no repository is scheduled now") {
+		t.Fatalf("day 7 printed:\n%s", out)
+	}
+	if scheduled(home, "removed") || exists(filepath.Join(home, "removed", "gone")) {
+		t.Fatal("the forgotten repository kept its scheduled file or its gone record")
+	}
+	for _, kept := range []string{"removed.toml", "removed/gc.log"} {
+		if !exists(filepath.Join(home, kept)) {
+			t.Fatalf("forgetting deleted %s", kept)
+		}
+	}
+	if out := pass(t, home, days(8)); strings.Contains(out, "removed") {
+		t.Fatalf("a pass after forgetting still names the repository:\n%s", out)
+	}
+}
+
+// The 7 days run between passes, so the first pass after a Mac was off for longer only starts
+// the count. A later pass 7 days after a recorded one is the second pass the rule asks for.
+func TestGCScheduledNeedsTwoPassesThatFoundItGone(t *testing.T) {
+	home, _ := goneHome(t)
+	if out := pass(t, home, days(30)); !strings.Contains(out, "removed: skipped") || !scheduled(home, "removed") {
+		t.Fatalf("the first pass that found the folder gone forgot it:\n%s", out)
+	}
+	pass(t, home, days(36.9))
+	if !scheduled(home, "removed") {
+		t.Fatal("forgotten 6.9 days after the first pass that found it gone")
+	}
+	if out := pass(t, home, days(37)); !strings.Contains(out, "no longer scheduled") {
+		t.Fatalf("day 37 printed:\n%s", out)
+	}
+}
+
+func TestGCScheduledResetsTheCountWhenTheFolderReturns(t *testing.T) {
+	f := testrepo.New(t)
+	write(t, filepath.Join(f.Home, "demo", "scheduled"), f.Repo+"\n")
+	record := filepath.Join(f.Home, "demo", "gone")
+	away := f.Repo + ".away"
+	move := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move(f.Repo, away)
+	pass(t, f.Home, days(0))
+	move(away, f.Repo)
+	if out := pass(t, f.Home, days(3)); out != "" || exists(record) {
+		t.Fatalf("day 3, folder back: printed %q, gone record left %v", out, exists(record))
+	}
+	move(f.Repo, away)
+	pass(t, f.Home, days(8))
+	if out := pass(t, f.Home, days(14)); !strings.Contains(out, "demo: skipped") || !scheduled(f.Home, "demo") {
+		t.Fatalf("day 14, gone again since day 8, printed:\n%s", out)
+	}
+	if out := pass(t, f.Home, days(15)); !strings.Contains(out, "has been gone since 2026-12-09") {
+		t.Fatalf("day 15 printed:\n%s", out)
+	}
+	move(away, f.Repo)
+}
+
+// A folder that stat cannot read, such as one under a directory without search permission, is
+// not gone: gc runs and fails there, and the count neither starts nor resets.
+func TestGCScheduledCountsOnlyNotExistAsGone(t *testing.T) {
+	home := t.TempDir()
+	locked := filepath.Join(t.TempDir(), "locked")
+	primary := filepath.Join(locked, "repo")
+	write(t, filepath.Join(primary, "x"), "")
+	write(t, filepath.Join(home, "demo", "scheduled"), primary+"\n")
+	record := filepath.Join(home, "demo", "gone")
+	write(t, record, day0.Format(time.RFC3339)+"\n")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	if _, err := os.Stat(primary); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Skipf("stat under a mode 0 directory returned %v; the test needs another error (running as root?)", err)
+	}
+	for _, at := range []time.Time{days(8), days(20)} {
+		var out bytes.Buffer
+		err := GCScheduled(home, at, &out)
+		t.Logf("pass at %s: %q, err %v", at.Format(time.RFC3339), out.String(), err)
+		if err == nil || strings.Contains(out.String(), "skipped") || strings.Contains(out.String(), "no longer scheduled") {
+			t.Fatalf("pass at %s: err %v, printed:\n%s", at, err, out.String())
+		}
+	}
+	if !scheduled(home, "demo") {
+		t.Fatal("a permission error counted as gone")
+	}
+	if got := strings.TrimSpace(read(t, record)); got != day0.Format(time.RFC3339) {
+		t.Fatalf("gone record = %q, want it unchanged", got)
+	}
+}
+
+// The agent cannot unload itself from inside its own run, so with the last repository forgotten
+// it stays loaded and its later passes print nothing.
+func TestGCScheduledLeavesTheAgentWhenItForgetsTheLast(t *testing.T) {
+	home, _ := goneHome(t)
+	pass(t, home, days(0))
+	out := pass(t, home, days(7))
+	want := "no repository is scheduled now; the agent stays and does nothing until wk init schedules one, or wk gc schedule uninstall in any checkout removes it\n"
+	if !strings.HasSuffix(out, want) {
+		t.Fatalf("day 7 printed:\n%s\nwant it to end with %q", out, want)
+	}
+	if out := pass(t, home, days(8)); out != "" {
+		t.Fatalf("a pass with nothing scheduled printed %q", out)
+	}
+}
+
+func TestScheduleUninstallGoneMatchesTheRegistry(t *testing.T) {
+	home, primary := goneHome(t)
+	write(t, filepath.Join(home, "removed", "gone"), day0.Format(time.RFC3339)+"\n")
+	r := &recorder{}
+	l := Launchd{AgentsDir: filepath.Join(home, "LaunchAgents"), Domain: "gui/501", Control: r.control}
+	plist := filepath.Join(l.AgentsDir, AgentLabel+".plist")
+	write(t, plist, "agent")
+	if err := ScheduleUninstallGone(home, filepath.Join(home, "checkouts", "elsewhere"), l, io.Discard); err == nil {
+		t.Fatal("a path no scheduled repository holds was accepted")
+	}
+	var out bytes.Buffer
+	if err := ScheduleUninstallGone(home, primary+"/", l, &out); err != nil {
+		t.Fatal(err)
+	}
+	if scheduled(home, "removed") || exists(filepath.Join(home, "removed", "gone")) || !exists(filepath.Join(home, "removed.toml")) {
+		t.Fatal("uninstall did not take out only the scheduled file and the gone record")
+	}
+	if exists(plist) || strings.Join(r.calls, "\n") != "bootout gui/501/"+AgentLabel {
+		t.Fatalf("the last uninstall left the agent: calls %q", r.calls)
+	}
+}
+
+func TestScheduleInstallClearsAnOldGoneRecord(t *testing.T) {
+	f := testrepo.New(t)
+	e := open(t, f, io.Discard)
+	record := filepath.Join(e.State, "gone")
+	write(t, record, day0.Format(time.RFC3339)+"\n")
+	l := Launchd{AgentsDir: filepath.Join(f.Root, "LaunchAgents"), Domain: "gui/501", Control: (&recorder{}).control}
+	if err := e.ScheduleInstall("/opt/wk/bin/wk", l, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if exists(record) {
+		t.Fatal("install kept a gone record from an earlier absence")
 	}
 }
 

@@ -11,7 +11,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -94,14 +94,9 @@ type GC struct {
 
 // New holds MaxParallel, the number of workspaces that clone and check out at once; the rest
 // queue. APFS runs concurrent clones and file writes on one volume one after another, so more
-// at once only makes every one of them finish late. The other fields are proof thresholds
-// for PLAN.md, never timeouts.
+// at once only makes every one of them finish late.
 type New struct {
-	MaxParallel       int     `toml:"max_parallel"`
-	MaxSecondsCold    float64 `toml:"max_seconds_cold"`
-	MaxMBPerWorkspace int     `toml:"max_mb_per_workspace"`
-	BurstSize         int     `toml:"burst_size"`
-	BurstMaxSeconds   float64 `toml:"burst_max_seconds"`
+	MaxParallel int `toml:"max_parallel"`
 }
 
 // Pool is the warm workspaces made ahead under neutral names. Size counts the full ones and
@@ -180,7 +175,7 @@ func Defaults() Config {
 			Branch: "worktree-" + NamePlaceholder,
 		},
 		GC:      GC{QuietMinutes: 60, StoppedQuietMinutes: 15, UnmarkedAgentQuietHours: 24, ApplyIntervalMinutes: 60, BranchPatterns: []string{}},
-		New:     New{MaxParallel: 2, MaxSecondsCold: 10, MaxMBPerWorkspace: 120, BurstSize: 10, BurstMaxSeconds: 60},
+		New:     New{MaxParallel: 2},
 		Pool:    Pool{Dir: ".claude/worktrees/wk-pool-" + SlotPlaceholder},
 		Leases:  Leases{Board: "PASSOFF.md", SingleWriter: []string{}, BashGuard: true},
 		Landing: Landing{Ref: "refs/heads/wk/landing", Remote: "origin", Push: true, FFMain: true},
@@ -189,27 +184,52 @@ func Defaults() Config {
 
 // Load reads path over the defaults. A missing file is not an error: found is false and the
 // defaults come back. An unknown key is an error, so a typo never silently keeps a default.
+// A retired key is not unknown: its value is ignored.
 func Load(path string) (cfg Config, found bool, err error) {
+	cfg, found, _, err = LoadRetired(path)
+	return cfg, found, err
+}
+
+// LoadRetired is Load that also names the retired keys the file still holds, sorted and as
+// written. Only a command a person runs reports them: the hooks load the config on each tool
+// call, and their stderr can reach an agent.
+func LoadRetired(path string) (cfg Config, found bool, retired []string, err error) {
 	cfg = Defaults()
 	md, err := toml.DecodeFile(path, &cfg)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Defaults(), false, nil
+		return Defaults(), false, nil, nil
 	}
 	if err != nil {
-		return Config{}, true, fmt.Errorf("%s: %w", path, err)
+		return Config{}, true, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if undecoded := md.Undecoded(); len(undecoded) > 0 {
-		keys := make([]string, len(undecoded))
-		for i, k := range undecoded {
-			keys[i] = k.String()
-		}
-		sort.Strings(keys)
-		return Config{}, true, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(keys, ", "))
+	retired, unknown := sortUndecoded(md.Undecoded())
+	if len(unknown) > 0 {
+		return Config{}, true, nil, fmt.Errorf("%s: unknown keys: %s", path, strings.Join(unknown, ", "))
 	}
 	if err := cfg.validate(); err != nil {
-		return Config{}, true, fmt.Errorf("%s: %w", path, err)
+		return Config{}, true, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return cfg, true, nil
+	return cfg, true, retired, nil
+}
+
+// retiredKeys changed nothing while they existed. They stay readable because refusing one would
+// stop a live config from loading, and the worktree hook would then fall back to a plain
+// worktree without a word.
+var retiredKeys = []string{"new.max_seconds_cold", "new.max_mb_per_workspace", "new.burst_size", "new.burst_max_seconds"}
+
+func sortUndecoded(undecoded []toml.Key) (retired, unknown []string) {
+	for _, k := range undecoded {
+		name := k.String()
+		// The decoder matches keys to fields without regard to case, so these do too.
+		if slices.ContainsFunc(retiredKeys, func(r string) bool { return strings.EqualFold(r, name) }) {
+			retired = append(retired, name)
+		} else {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(retired)
+	slices.Sort(unknown)
+	return retired, unknown
 }
 
 func (c Config) validate() error {

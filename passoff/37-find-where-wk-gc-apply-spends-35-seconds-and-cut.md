@@ -1,5 +1,13 @@
 # 37. Find where wk gc --apply spends 35 seconds, and cut it
 
+> **`SETTLED AS NO`, 2026-12-08. Do not propose this again without new evidence.**
+
+## Why this is settled as no
+
+The owner answered question 1 on 2026-12-08: this is not worth a row. The reason on record is the benchmark's own reading: 34.85 s for 16 workspaces with six removals is acceptable for a pass that a launchd agent runs in the background (`docs/bench/ANALYSIS.md`, scenario E). The cost of the change is in the removal path, where a cut that skips a check deletes work, so the row needed a Deep review for a gain nobody waits on.
+
+What would reopen it: a measured case where a person or an agent waits on the pass, for example `wk new` held behind the template lock during a gc pass for a time that matters. One fact is banked for that day: each removal takes a new survey of every worktree, and the survey reads `lsof` (`rejudge`, `internal/wk/gc.go:527`).
+
 *Opened 2026-12-07 from the row 19 benchmark. In scenario E, `wk gc --apply` took a median of 34.85 s for 16 workspaces with six removals, and the dry run took 5.78 s. The owner asked on 2026-12-07 for a board row for each speed finding that had none.*
 
 **Model: Opus 5.5 builds, then one independent Fable 5.2 review of the removal path only. Lane Q. Waits on the owner's answer to question 1 below. Work in a plain worktree outside the repository, as rows 31 and 32 did. Files it owns: `internal/wk/gc.go`, `internal/wk/gc_branches.go`, `internal/wk/gc_test.go`, `internal/gitx/gitx.go`, `internal/gitx/gitx_test.go`.**
@@ -29,7 +37,7 @@ Read these before changing anything, and do not relitigate them.
 
 1. Measure first, in a fixture or a scratch clone with a scratch `WK_HOME`: time each phase of one `--apply` pass over 16 workspaces with six removable (the judgment, each re-judge, each `deleteHeld`, each `git worktree remove`, each branch delete, the branch pass). Write the split into this file's close-out. Without the split, any change is a guess.
 2. If `git worktree remove` itself holds most of the time, stop and report. Its file deletion is git's own work, and the only faster route is to delete the directory another way, which is question 2 below.
-3. If the repeated judgment holds the time, cut only the work that is repeated without need. A re-judge needs a fresh answer for the one worktree it is about to remove; it does not need a fresh survey of every other worktree. Keep the re-judge's answer as fresh as it is today for the worktree that is removed: its dirty state, its processes, its branch and its held files are all read again at removal.
+3. If the repeated judgment holds the time, cut only the work that is repeated without need. A re-judge needs a fresh answer for the one worktree it is about to remove; it does not need a fresh survey of every other worktree. Keep the re-judge's answer as fresh as it is on 2026-12-07 for the worktree that is removed: its dirty state, its processes, its branch and its held files are all read again at removal.
 4. Add a test for each cut that fails when the second check is removed with it. Rows 31 and 32 proved each fix by reverting it in place, and the same proof applies here.
 5. Rerun scenario E's 48 verdicts through `docs/bench/run.sh` with a branch binary built by `go build -o` to a scratch path, and compare the removable list of a dry run in ezhomesteading against `main`'s, as row 32 did.
 6. Hand the diff of the removal path to a Fable 5.2 reviewer in its own worktree, with the code and without your conclusion.

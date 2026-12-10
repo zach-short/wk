@@ -56,11 +56,38 @@ go install ./cmd/wk
 
 ## Set up a repository
 
+```bash
+wk init
+```
+
+Run this inside a repository, once on each Mac, and again when a repository comes back after it was removed. `wk init` takes the repository from the current directory or `--repo`, asks nothing and runs four steps in this order, which are also commands of their own:
+
+```bash
+wk setup --yes
+wk template refresh
+wk hooks install
+wk gc schedule install
+```
+
+The one difference is the first step: where `wk setup --yes` refuses a config that exists, `wk init` keeps it and runs the other three, so a second run is safe where git ignores `.claude/settings.local.json`. Where it does not, the hooks leave the template with a changed path, and the next template refresh refuses it. A config that does not load stops the command and is left as it is. Each step reports its result in one line on stderr, below any progress of the template build. The first step that fails stops the command with exit 1 and a line that names it, and the later steps do not run. The config's path is the only line on stdout, and it is printed when all four steps succeed. `wk hooks install` reads the slots file to write its permission twins (see "Install order" below), so run `wk init` again after you add or change that file.
+
+### Guided setup
+
 Run `wk` with no arguments inside a repository, in a terminal. The first time, it opens a guided setup. It reads the repository for package manifests, lockfiles, `.env` files and local branches, then asks which to use. It looks at file names only, so a `.env` file is listed and never opened. After the review step it writes the config to `~/.wk/<repo>.toml`. Two last choices are to build the template at once and, on macOS, to install the scheduled cleanup.
 
 Setup never overwrites a config, because a config can hold hand-written notes. Once the file exists, a bare `wk` opens a home screen that shows the settings in use and offers to open the hive. Piped or run without a terminal, a bare `wk` prints the usage text.
 
 An agent without a terminal runs `wk setup --yes` instead. It writes `~/.wk/<repo>.toml` with every choice the guided setup starts on: each clone directory, each untracked `.env` file, `.claude/settings.local.json` when present, the first install found, and a base of `main` (else `master`, else the checked-out branch). It prints the path of the file on stdout and each choice on stderr, refuses with exit 1 when the file exists, and builds no template and installs no hook or schedule. `wk setup --print` writes nothing and prints the config on stdout. Read the result back with `wk config show`.
+
+## Check every repository
+
+```bash
+wk doctor
+```
+
+`wk doctor` runs from any directory and prints one row for each `<repo>.toml` in `~/.wk`: the name, the path of the main checkout, whether that folder exists, whether the four hooks are installed, whether the repository is scheduled, the last refresh of the template, the last hook call, and whether a slots file exists. Only a scheduled repository has a known path, because the schedule is what records it. Below the table there is one line for each repository that needs action, with the command that fixes it. A repository with no hook call or no slots file needs none.
+
+The command only reads. It names a fix and never runs it. The exit code is 0 when every repository is whole and 1 when any needs action, so a scheduled check can use it. `wk doctor --json` prints the same fields, with `null` for a value wk cannot tell.
 
 ## Make a workspace
 
@@ -414,7 +441,11 @@ wk gc schedule install
 wk gc schedule uninstall
 ```
 
-`install` adds the repository to `com.github.zach-short.wk.gc`, the one launchd agent, by writing its path to `~/.wk/<repo>/scheduled`. The agent runs `wk gc scheduled`, which runs `gc --apply` in each repository added this way, one after another. Its interval is the shortest `gc.apply_interval_minutes` (60 by default) among them. Each repository's log is `~/.wk/<repo>/gc.log`, and a failure of the run itself is in `~/.wk/gc.log`. One repository's failure does not stop the others. `uninstall` takes the repository out, and deletes the agent with the last one. The dry run `wk gc` reads the agent with `launchctl print` and, when it is loaded and its last exit code is not 0, prints a line such as `gc agent com.github.zach-short.wk.gc: last exit code 78: EX_CONFIG, so scheduled gc is not running; fix: wk gc schedule install`. A missing agent prints nothing.
+`install` adds the repository to `com.github.zach-short.wk.gc`, the one launchd agent, by writing its path to `~/.wk/<repo>/scheduled`. The agent runs `wk gc scheduled`, which runs `gc --apply` in each repository added this way, one after another. Its interval is the shortest `gc.apply_interval_minutes` (60 by default) among them. Each repository's log is `~/.wk/<repo>/gc.log`, and a failure of the run itself is in `~/.wk/gc.log`. One repository's failure does not stop the others. `uninstall` takes the repository out, and deletes the agent with the last one.
+
+A scheduled repository whose folder is gone is not cleaned, and the agent prints `<repo>: skipped, <path> is gone` for it on each pass. A folder can be missing for a short time, because an external volume is not mounted or a clone is in progress, so the agent does not forget the repository at once. The first pass that finds the folder gone writes the time to `~/.wk/<repo>/gone`. A pass at least 7 days after that one deletes `~/.wk/<repo>/scheduled` and the `gone` record, and prints one line that names the repository and says that `wk --repo <path> init` (or `wk gc schedule install`) schedules it again. The config `~/.wk/<repo>.toml` and the rest of the state folder stay. The 7 days are measured between two passes, so a Mac that was off for longer than that only starts the count on its first pass. A pass that finds the folder again deletes the `gone` record, and the count starts over at the next absence. Only a folder that does not exist counts as gone: any other error from the file system, such as a permission error, lets gc run and report its failure, and the count does not change. A gone repository does not set the agent's interval. When the agent forgets the last scheduled repository, it stays loaded, because it cannot unload itself during its own run; its later passes do nothing, and `wk gc schedule uninstall` in any checkout deletes it. To take out a removed repository at once, run `wk --repo <path> gc schedule uninstall` with the path it had: wk finds it by that path in `~/.wk/*/scheduled`.
+
+The dry run `wk gc` reads the agent with `launchctl print` and, when it is loaded and its last exit code is not 0, prints a line such as `gc agent com.github.zach-short.wk.gc: last exit code 78: EX_CONFIG, so scheduled gc is not running; fix: wk gc schedule install`. A missing agent prints nothing.
 
 ## See the hive
 
@@ -515,7 +546,7 @@ require_review = false             # refuse to land a changeset submitted withou
 ff_main = true                     # fast-forward main after a green batch; needs [[gates.run]]
 ```
 
-Both `workspace.dir` and `workspace.branch` must contain `{row}`, both `hook` paths `{name}`, and `pool.dir` `{slot}`. The values shown, except `refresh_on`, `copy_files`, the commands, `[gates.env]` and the `[[gates.run]]` entry, are the defaults. `gates.trial_dir` must be a relative path other than the main checkout itself, `gates.batch_max` at least 1, and each `[[gates.run]]` needs a `name` no other gate has, a non-empty `run`, `needs_env` entries that are variable names, and a `timeout_seconds` that is not negative. `wk config show` prints the effective config as TOML, with the file it read and whether that file was found. Each `gc.branch_patterns` entry must be a non-empty glob that `path.Match` accepts, where `*` does not match `/`. The `gc` windows, the interval and `new.max_parallel` must be at least 1, because a quiet window of zero could let `wk gc` remove a worktree that a session made a second ago. The `[new]` table also holds four proof thresholds that wk never enforces: `max_seconds_cold`, `max_mb_per_workspace`, `burst_size` and `burst_max_seconds`.
+Both `workspace.dir` and `workspace.branch` must contain `{row}`, both `hook` paths `{name}`, and `pool.dir` `{slot}`. The values shown, except `refresh_on`, `copy_files`, the commands, `[gates.env]` and the `[[gates.run]]` entry, are the defaults. `gates.trial_dir` must be a relative path other than the main checkout itself, `gates.batch_max` at least 1, and each `[[gates.run]]` needs a `name` no other gate has, a non-empty `run`, `needs_env` entries that are variable names, and a `timeout_seconds` that is not negative. `wk config show` prints the effective config as TOML, with the file it read and whether that file was found. Each `gc.branch_patterns` entry must be a non-empty glob that `path.Match` accepts, where `*` does not match `/`. The `gc` windows, the interval and `new.max_parallel` must be at least 1, because a quiet window of zero could let `wk gc` remove a worktree that a session made a second ago. A config written for an earlier wk may also hold `max_seconds_cold`, `max_mb_per_workspace`, `burst_size` or `burst_max_seconds` under `[new]`. wk never enforced them, and it now ignores their values, so such a file loads as before. `wk config show` names the ones it finds in one line on stderr, and you can delete them.
 
 ## Disk use
 
