@@ -131,7 +131,9 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -rac
 
 Then commit, push `wk/44`, and report the branch and the hash. The owner sees the new wait line on stderr when a build is held, and can check it with `wk run --slot heavy -- sleep 1` on a machine under the floor.
 
-## Close out (2026-12-10)
+## Close-out, 2026-12-10
+
+Closed on 2026-12-10 by Opus 5.5 on branch `wk/44`: steps 1 to 3 at `7b6994b`, step 5 at `f2cf5a4`, fast-forwarded onto `main` and pushed. The question this row asked is answered: `slots.min_free_mb` alone guards the start of a build and not its peak (step 1 reproduces it in `TestQueueTheFloorGuardsAStartNotAPeak`), and the owner chose to make the floor count the growth of young holders.
 
 **Owner's answer (2026-12-10):** build option C, Reserve, with the README change of A.
 
@@ -141,9 +143,13 @@ Then commit, push `wk/44`, and report the branch and the hash. The owner sees th
 
 **Older binary.** The installed wk 0.3.2 refuses a `machine.toml` that holds `reserve_mb` and runs every `wk run --slot` unslotted, with all caps gone. Release this build and run `brew upgrade wk` on both Macs before `reserve_mb` goes into either `machine.toml`.
 
-**Not done here, for the owner:** the release, and the value. The measured value for a web build on the mini is about 3000 MB (`reserve_mb = 3000` under `[slots.heavy]`). The check classes were not measured.
+**Released and set (2026-12-10).** The gate ran green on `f2cf5a4`. Tag `v0.3.3` on `f2cf5a4`, `scripts/release.sh 0.3.3` on the MacBook, release https://github.com/zach-short/wk/releases/tag/v0.3.3, tap commit `eed6542`. `brew upgrade wk` gave `wk 0.3.3` on the MacBook and the mini. With a scratch `WK_HOME`, the installed 0.3.3 reads a `machine.toml` with `reserve_mb` and takes a place. On the owner's word, the mini's `~/.wk/machine.toml` got `reserve_mb = 3000` under `[slots.heavy]` (capacity 6), with a dated comment; the old file is `~/.wk/machine.toml.bak-2026-12-10` on the mini. `wk slots` reads the new file, and `wk run --slot heavy -- echo ran` took a place and exited 0.
 
-**Owner check, after the upgrade.** On the mini, with `min_free_mb = 8192` and `[slots.heavy] reserve_mb = 3000`, start one heavy build, and within 60 s run this while free memory is under 11,192 MB:
+**Verified:** the gate, the release, the version on both Macs, and that both binaries read the new key. **Not verified:** a reserve wait on the mini. No heavy build ran there while the reserve applied, so the line below has not been seen on a real machine.
+
+**Left owed.** The owner check below. A `reserve_mb` for the `check` class and the automachy classes (not measured). The MacBook's `machine.toml` has no reserve (heavy capacity 1, so a reserve there never applies). The value 3000 rests on one loaded run (row 36); row 43, when the mini is quiet, may refine it.
+
+**Owner check.** On the mini, with `min_free_mb = 8192` and `[slots.heavy] reserve_mb = 3000`, start one heavy build, and within 60 s run this while free memory is under 11,192 MB:
 
 ```bash
 wk run --slot heavy -- sleep 1
