@@ -142,7 +142,7 @@ setup() {
 		sed "s|^dir = .*|dir = \"$H/slots\"|" "$HOME/.wk/machine.toml" > "$H/machine.toml"
 		cp "$H/ezh-bench.base.toml" "$H/ezh-bench.toml"
 	fi
-	"$WK" --repo "$B" config show 2>&1 | grep -q '^# .* (found)$' || { echo "run.sh: wk config not found under $H" >&2; exit 1; }
+	"$WK" --repo "$B" config show 2>/dev/null | head -1 | grep -q '(found)' || { echo "run.sh: wk config not found under $H" >&2; exit 1; }
 	WKV=$(wkv); WKC=$(wkc); EZHC=$(git -C "$B" rev-parse --short=12 HEAD)
 	if [ -f "$H/version" ]; then
 		[ "$(cat "$H/version")" = "$WKV $WKC" ] || { echo "run.sh: wk changed from $(cat "$H/version") to $WKV $WKC; refusing" >&2; exit 1; }
@@ -266,7 +266,7 @@ cache_cfg() {
 		"$H/ezh-bench.base.toml" | awk -v f="$3" '{print} /^path = / && f == 1 {print "follow_base = true"}' > "$1/ezh-bench.toml"
 	printf '\n[new]\nmax_parallel = 2\n\n[[template.build]]\ndir = "web"\nrun = ["bun", "run", "build"]\n' >> "$1/ezh-bench.toml"
 	grep -q '"web/.next/cache"\]$' "$1/ezh-bench.toml" || { echo "run.sh: clone_dirs edit failed in $1" >&2; exit 1; }
-	WK_HOME="$1" "$WK" --repo "$B" config show 2>&1 | grep -q '^# .* (found)$' || { echo "run.sh: wk config not found under $1" >&2; exit 1; }
+	WK_HOME="$1" "$WK" --repo "$B" config show 2>/dev/null | head -1 | grep -q '(found)' || { echo "run.sh: wk config not found under $1" >&2; exit 1; }
 }
 
 # stale_commit: the newest first-parent commit at least 24 hours older than HEAD whose
@@ -891,7 +891,7 @@ g_cfg() {
 			-e 's/^size = .*/size = 0/' \
 			-e '1s|.*|# Bench config for row 47: the mini config with no template build and no cloned web/.next/cache.|' > "$G_HOME/ezh-bench.toml"
 	! grep -v '^ *#' "$G_HOME/ezh-bench.toml" | grep -q 'template\.build\|web/\.next/cache' || { echo "run.sh: template build edit failed in $G_HOME" >&2; exit 1; }
-	WK_HOME="$G_HOME" "$WK" --repo "$B" config show 2>&1 | grep -q '^# .* (found)$' || { echo "run.sh: wk config not found under $G_HOME" >&2; exit 1; }
+	WK_HOME="$G_HOME" "$WK" --repo "$B" config show 2>/dev/null | head -1 | grep -q '(found)' || { echo "run.sh: wk config not found under $G_HOME" >&2; exit 1; }
 	if ! worktrees | grep -q '/wk-template-g$'; then
 		WK_HOME="$G_HOME" "$WK" --repo "$B" template refresh >"$LOGS/template-g.log" 2>&1 || { echo "run.sh: G template failed, see $LOGS/template-g.log" >&2; exit 1; }
 	fi
