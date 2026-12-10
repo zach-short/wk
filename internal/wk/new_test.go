@@ -31,22 +31,27 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-const adminWaitLine = "waiting: another wk process is writing the shared git directory"
-
 // raceHeld holds the admin lock, as a concurrent wk process would, while the shared git
 // directory is in the state that process leaves mid-write. It starts call, waits until call says
 // it is waiting for the lock, then repairs the state and lets the lock go. A call that does not
 // wait meets the half-written state and fails, which is what row 42's two races did.
 func raceHeld(t *testing.T, e *Env, log *lockedBuffer, call func() error, repair func()) error {
 	t.Helper()
-	lock, err := flock.Take(e.adminLockPath(), true, nil)
+	return raceHeldAt(t, e.adminLockPath(), log, call, repair)
+}
+
+// raceHeldAt is raceHeld for a caller with no Env: the hook fallback finds the lock from the
+// state directory alone.
+func raceHeldAt(t *testing.T, lockPath string, log *lockedBuffer, call func() error, repair func()) error {
+	t.Helper()
+	lock, err := flock.Take(lockPath, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- call() }()
 	deadline := time.After(20 * time.Second)
-	for !strings.Contains(log.String(), adminWaitLine) {
+	for !strings.Contains(log.String(), adminWaitNotice) {
 		select {
 		case err := <-done:
 			_ = lock.Release()
@@ -198,7 +203,7 @@ func TestLaterSparseCheckoutDoesNotWaitForTheAdminLock(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the sparse checkout is still waiting for the admin lock")
 	}
-	if strings.Contains(log.String(), adminWaitLine) {
+	if strings.Contains(log.String(), adminWaitNotice) {
 		t.Fatal("a sparse checkout waited for the admin lock after extensions.worktreeConfig was on")
 	}
 }

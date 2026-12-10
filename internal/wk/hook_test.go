@@ -9,7 +9,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/zach-short/wk/internal/flock"
+	"github.com/zach-short/wk/internal/gitx"
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
@@ -197,5 +200,102 @@ func TestHookReuseClearsTheStopMarker(t *testing.T) {
 	}
 	if log := hookLog(t, f); !strings.Contains(log, "reused "+first) {
 		t.Fatalf("hook.log:\n%s", log)
+	}
+}
+
+// hookAdminLock is the admin lock the fallback takes: the one wk new takes in the same repository.
+func hookAdminLock(t *testing.T, f testrepo.Fixture) string {
+	t.Helper()
+	return open(t, f, io.Discard).adminLockPath()
+}
+
+// Row 45: the fallback's plain add waits for a wk add in another process, so it neither dies on
+// nor leaves a half-written sibling.
+func TestHookFallbackWaitsForAHalfMadeSibling(t *testing.T) {
+	f := testrepo.New(t)
+	t.Setenv(HookFailEnv, "1")
+	stderr := &lockedBuffer{}
+	lockPath := hookAdminLock(t, f)
+	finish := halfMadeSibling(t, f)
+	var path string
+	err := raceHeldAt(t, lockPath, stderr, func() error {
+		var err error
+		path, err = WorktreeCreate(f.Home, hookInput(t, "wait-fox-ab12", f.Repo), stderr, nil)
+		return err
+	}, finish)
+	if err != nil {
+		t.Fatalf("fallback beside a half-made sibling: %v", err)
+	}
+	if log := hookLog(t, f); !strings.Contains(log, "plain fallback "+path) {
+		t.Fatalf("hook.log has no plain fallback line:\n%s", log)
+	}
+}
+
+// Row 45: a lock that stays held must not keep a session from its worktree. The fallback adds
+// without it once hookAdminWait has passed.
+func TestHookFallbackAddsWhenTheLockStaysHeld(t *testing.T) {
+	f := testrepo.New(t)
+	t.Setenv(HookFailEnv, "1")
+	saved := hookAdminWait
+	hookAdminWait = 200 * time.Millisecond
+	t.Cleanup(func() { hookAdminWait = saved })
+	lock, err := flock.Take(hookAdminLock(t, f), true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Release() }()
+
+	var stderr bytes.Buffer
+	path, err := WorktreeCreate(f.Home, hookInput(t, "stuck-owl-cd34", f.Repo), &stderr, nil)
+	if err != nil {
+		t.Fatalf("fallback with the admin lock held: %v", err)
+	}
+	if !isWorktree(f.Repo, path) {
+		t.Fatalf("%s is not a worktree", path)
+	}
+	if !strings.Contains(stderr.String(), adminWaitNotice) {
+		t.Fatalf("stderr does not say the fallback waited:\n%s", stderr.String())
+	}
+	if log := hookLog(t, f); !strings.Contains(log, "running git without it") {
+		t.Fatalf("hook.log does not say the add ran without the lock:\n%s", log)
+	}
+}
+
+// Row 45: a lock file that cannot be opened is no reason to fail the fallback.
+func TestHookFallbackAddsWhenTheLockCannotBeOpened(t *testing.T) {
+	f := testrepo.New(t)
+	t.Setenv(HookFailEnv, "1")
+	if err := os.MkdirAll(hookAdminLock(t, f), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path, err := WorktreeCreate(f.Home, hookInput(t, "dir-lock-ef56", f.Repo), &bytes.Buffer{}, nil)
+	if err != nil {
+		t.Fatalf("fallback with an unopenable admin lock: %v", err)
+	}
+	if !isWorktree(f.Repo, path) {
+		t.Fatalf("%s is not a worktree", path)
+	}
+	if log := hookLog(t, f); !strings.Contains(log, "admin lock not taken") {
+		t.Fatalf("hook.log does not say the lock was not taken:\n%s", log)
+	}
+}
+
+// Row 45: the fallback's own add, met by a half-made sibling after the repository was resolved.
+func TestHookPlainAddWaitsForAHalfMadeSibling(t *testing.T) {
+	f := testrepo.New(t)
+	repo, err := gitx.Resolve(f.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr := &lockedBuffer{}
+	h := hookRun{repo: repo, name: "late-elk", base: f.Git(t, "rev-parse", "main"), log: io.Discard, stderr: stderr,
+		dir: filepath.Join(f.Repo, ".claude/worktrees/late-elk"), branch: "worktree-late-elk"}
+	lockPath := hookAdminLock(t, f)
+	finish := halfMadeSibling(t, f)
+	if err := raceHeldAt(t, lockPath, stderr, func() error { return h.plain(f.Home) }, finish); err != nil {
+		t.Fatalf("plain add beside a half-made sibling: %v", err)
+	}
+	if !isWorktree(f.Repo, h.dir) {
+		t.Fatalf("%s is not a worktree", h.dir)
 	}
 }

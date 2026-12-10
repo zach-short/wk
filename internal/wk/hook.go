@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zach-short/wk/internal/config"
+	"github.com/zach-short/wk/internal/flock"
 	"github.com/zach-short/wk/internal/gitx"
 )
 
@@ -41,7 +42,17 @@ func WorktreeCreate(home string, in io.Reader, stderr io.Writer, configure func(
 	if !hookName.MatchString(input.Name) || strings.Contains(input.Name, "..") {
 		return "", fmt.Errorf("WorktreeCreate name %q cannot be a directory name", input.Name)
 	}
-	repo, err := gitx.Resolve(input.Cwd)
+	if !filepath.IsAbs(input.Cwd) {
+		return "", fmt.Errorf("%q is relative; wk takes absolute paths only", input.Cwd)
+	}
+	name, err := gitx.Run(input.Cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	name = filepath.Base(filepath.Dir(name))
+	log, closeLog := openHookLog(home, name)
+	defer closeLog()
+	repo, err := resolveLocked(filepath.Join(home, name), input.Cwd, stderr, log)
 	if err != nil {
 		return "", err
 	}
@@ -49,8 +60,6 @@ func WorktreeCreate(home string, in io.Reader, stderr io.Writer, configure func(
 	if err != nil {
 		return "", fmt.Errorf("HEAD of %s: %w", input.Cwd, err)
 	}
-	log, closeLog := openHookLog(home, repo.Name)
-	defer closeLog()
 	start := time.Now()
 	_, _ = fmt.Fprintf(log, "%s WorktreeCreate name=%s cwd=%s base=%.10s\n", start.Format(time.RFC3339), input.Name, input.Cwd, base)
 
@@ -114,7 +123,7 @@ func (h *hookRun) create(home string, configure func(*Env)) (path, how string, e
 	if isWorktree(h.repo.Primary, h.dir) {
 		return h.dir, "cold after a partial warm failure", nil
 	}
-	if err := h.plain(); err != nil {
+	if err := h.plain(home); err != nil {
 		return "", "", fmt.Errorf("the plain worktree fallback failed too: %w", err)
 	}
 	return h.dir, "plain fallback", nil
@@ -136,7 +145,7 @@ func (h *hookRun) clearStopMarker() {
 // plain is the worktree Claude Code makes when no hook is set: git alone, no clones and no
 // copied files. A branch left over from an earlier worktree of the same name is checked out
 // again instead of refused, which a new branch could not do.
-func (h *hookRun) plain() error {
+func (h *hookRun) plain(home string) error {
 	if err := os.MkdirAll(filepath.Dir(h.dir), 0o755); err != nil {
 		return err
 	}
@@ -144,8 +153,58 @@ func (h *hookRun) plain() error {
 	if gitx.BranchExists(h.repo.Primary, h.branch) {
 		args = []string{"worktree", "add", "--quiet", h.dir, h.branch}
 	}
+	lock := takeAdminLockBounded(filepath.Join(home, h.repo.Name), h.stderr, h.log)
 	_, err := gitx.Run(h.repo.Primary, args...)
+	release(lock)
 	return err
+}
+
+// resolveLocked is gitx.Resolve under the admin lock. Its `git worktree list` dies on a sibling
+// that a wk add has half written, and the hook has no fallback before it knows the repository,
+// so a session would get no worktree at all (row 45). state is the directory Open would use.
+func resolveLocked(state, cwd string, stderr, log io.Writer) (gitx.Repo, error) {
+	lock := takeAdminLockBounded(state, stderr, log)
+	defer release(lock)
+	return gitx.Resolve(cwd)
+}
+
+func release(lock *flock.Lock) {
+	if lock != nil {
+		_ = lock.Release()
+	}
+}
+
+// hookAdminWait bounds how long the fallback waits for the admin lock. A holder keeps it for one
+// git call, so a longer wait means a stuck holder, and the fallback must still make a worktree.
+var hookAdminWait = 5 * time.Second
+
+// takeAdminLockBounded takes the admin lock of the state directory for one git call of the hook
+// (row 45), so the call neither dies on nor leaves a half-written sibling of a wk add. It returns
+// nil, and the call runs without the lock, when the lock cannot be opened or is not free within
+// hookAdminWait: the hook is the last way a session gets a worktree, so it never fails or hangs
+// on a lock. A wait notice goes to stderr, never to stdout, which holds only the path.
+func takeAdminLockBounded(state string, stderr, log io.Writer) *flock.Lock {
+	said := false
+	deadline := time.Now().Add(hookAdminWait)
+	for {
+		lock, ok, err := flock.TryTake(adminLockFile(state), true)
+		if err != nil {
+			_, _ = fmt.Fprintf(log, "admin lock not taken: %v; running git without it\n", err)
+			return nil
+		}
+		if ok {
+			return lock
+		}
+		if !said {
+			_, _ = fmt.Fprintf(stderr, "wk hook: %s\n", adminWaitNotice)
+			said = true
+		}
+		if time.Now().After(deadline) {
+			_, _ = fmt.Fprintf(log, "admin lock still held after %s; running git without it\n", hookAdminWait)
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func isWorktree(primary, dir string) bool {
