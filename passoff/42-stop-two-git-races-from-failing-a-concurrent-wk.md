@@ -22,7 +22,7 @@ The session rules, in full:
 
 ## Why this exists
 
-wk exists so that many agents can each get a warm worktree at the same moment. A create that fails at random under exactly that load breaks the one promise the tool makes. Today the failure is loud (`wk new` exits non-zero and leaves the workspace for inspection), so an agent loses its worktree and a person must clean up. Row 36 also recommends `new.max_parallel = 4` for the mini, and a higher value gives the second race more chances.
+wk exists so that many agents can each get a warm worktree at the same moment. A create that fails at random under exactly that load breaks the one promise the tool makes. As of 2026-12-10 the failure is loud (`wk new` exits non-zero and leaves the workspace for inspection), so an agent loses its worktree and a person must clean up. Row 36 also recommends `new.max_parallel = 4` for the mini, and a higher value gives the second race more chances.
 
 ## What is fixed
 
