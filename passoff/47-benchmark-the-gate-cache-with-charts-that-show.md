@@ -6,6 +6,10 @@
 
 The tier is Default: the row designs a scenario and its pictures. A scenario that flatters the cache, or a chart with a cut axis, passes every gate and misleads every reader.
 
+## Owner's answer, 2026-12-10
+
+The owner runs every timed measurement himself, when a machine is quiet. This row builds only: the scenario, the chart code, the method and a smoke run. Step 5 becomes a smoke run with `RUNS=1` in a scratch folder, to prove that the script and the charts work; its data is not committed. Steps 6 and 7 wait for the owner's data: write the `ANALYSIS.md` and README text as a template with the numbers left to `chart.py`, and say in the close-out which command the owner runs and which command draws the result. The MacBook has a scratch source at `/private/tmp/wk-bench-src/ezhomesteading` and reads its config with `BENCH_CFG_DIR=~/.wk/archive/2026-12-08`; make scenario G work there too (check capacity 2).
+
 ## Orientation
 
 You add one scenario to an existing benchmark and draw its result. Read in this order: `CLAUDE.md`, then the README section "Cap heavy gates" from the `[cache]` table to "Fail open", then the top of `internal/slot/cache.go`, then `docs/bench/METHOD.md` (the general rules and one scenario, C-parallel), then `docs/bench/chart.py` (the `Svg` class and `chart_a_cache`), then the README section "Measured".
