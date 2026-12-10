@@ -308,6 +308,11 @@ func (r *runner) record() record {
 }
 
 func (r *runner) sayWaiting(q queue, st waitState) {
+	if st.memLow && st.reserveMB > 0 {
+		r.say("waiting for a %s place: %d MB free less a %d MB reserve for %s under %d s old, under slots.min_free_mb %d",
+			q.class, st.memMB, st.reserveMB, plural(st.young, q.class+" run"), int(reserveYoung.Seconds()), q.minFreeMB)
+		return
+	}
 	if st.memLow {
 		r.say("waiting for a %s place: %d MB free, under slots.min_free_mb %d", q.class, st.memMB, q.minFreeMB)
 		return

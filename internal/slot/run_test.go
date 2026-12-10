@@ -448,3 +448,29 @@ func TestRunSaysStartWhenAsked(t *testing.T) {
 		}
 	}
 }
+
+func TestRunReserveLine(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, "[slots]\nmin_free_mb = 500\n\n[slots.heavy]\ncapacity = 2\nreserve_mb = 300\n")
+	mem := f.path("mem")
+	writeFile(t, mem, "700\n")
+	hs := f.spec("heavy")
+	hs.MemFile = mem
+	started, release := f.path("holder.started"), f.path("holder.release")
+	h := start(t, hs, holdCmd(started, release)...)
+	eventually(t, "the holder to take its place", func() bool { return exists(started) })
+	s := f.spec("heavy")
+	s.MemFile = mem
+	w := start(t, s, "touch", f.path("ran"))
+	eventually(t, "the reserve line", func() bool {
+		return strings.Contains(w.stderrText(),
+			"waiting for a heavy place: 700 MB free less a 300 MB reserve for 1 heavy run under 60 s old, under slots.min_free_mb 500")
+	})
+	if exists(f.path("ran")) {
+		t.Fatal("the command ran inside the reserve")
+	}
+	writeFile(t, mem, "900\n")
+	w.waitCode(0)
+	writeFile(t, release, "")
+	h.waitCode(0)
+}

@@ -33,8 +33,15 @@ type queue struct {
 	capacity  int
 	fifo      bool
 	minFreeMB int
+	reserveMB int
 	memFree   func() (int, error)
 }
+
+// reserveYoung is how long a holder counts against the floor with its class's reserve_mb. A web
+// build reaches its peak about 30 s into a 36 s run (docs/bench/data/D-capacity-samples.csv);
+// after this window its growth is already in the vm_stat reading, and counting it again would
+// count it twice.
+const reserveYoung = time.Minute
 
 type ticket struct {
 	lock *flock.Lock
@@ -49,11 +56,13 @@ type place struct {
 
 // waitState is what one pass saw, for the line a waiter prints and for its next poll.
 type waitState struct {
-	ahead   int
-	holders []record
-	memLow  bool
-	memMB   int
-	memErr  error
+	ahead     int
+	holders   []record
+	memLow    bool
+	memMB     int
+	memErr    error
+	young     int // holders younger than reserveYoung, when the reserve made the wait
+	reserveMB int // young x the class's reserve_mb
 }
 
 type queuedTicket struct {
@@ -70,6 +79,7 @@ func newQueue(m Machine, class string, memFree func() (int, error)) queue {
 		capacity:  m.Classes[class].Capacity,
 		fifo:      m.Order == orderFIFO,
 		minFreeMB: m.MinFreeMB,
+		reserveMB: m.Classes[class].ReserveMB,
 		memFree:   memFree,
 	}
 }
@@ -230,11 +240,31 @@ func (q queue) admits(free int, st *waitState) bool {
 		st.memErr = err
 		return true
 	}
-	if mb < q.minFreeMB {
+	young := q.youngHolders(st.holders, time.Now())
+	if mb-young*q.reserveMB < q.minFreeMB {
 		st.memLow, st.memMB = true, mb
+		if young > 0 && q.reserveMB > 0 {
+			st.young, st.reserveMB = young, young*q.reserveMB
+		}
 		return false
 	}
 	return true
+}
+
+// youngHolders counts the holders whose growth the vm_stat reading may not show yet. A holder
+// whose record cannot be read has no start time and is not counted: its place file is written
+// under admit.lock, so that happens only when the file is damaged.
+func (q queue) youngHolders(holders []record, now time.Time) int {
+	if q.reserveMB <= 0 {
+		return 0
+	}
+	n := 0
+	for _, h := range holders {
+		if !h.Start.IsZero() && now.Sub(h.Start) < reserveYoung {
+			n++
+		}
+	}
+	return n
 }
 
 // hold writes the holder's record while admit.lock is still held, so a status probe never reads
