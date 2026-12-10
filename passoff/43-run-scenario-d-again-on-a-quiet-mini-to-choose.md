@@ -67,3 +67,7 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -rac
 ```
 
 Also `sh -n docs/bench/run.sh`. Then commit, push `wk/43`, and report the branch, the hash, the recommended heavy capacity with its config line, and the preflight numbers. The owner reads the "What to set" lines and edits `~/.wk/machine.toml` on the mini.
+
+## Close-out (2026-12-10)
+
+Done: the preflight in `docs/bench/run.sh` (`preflight_cap`, limits `D_PRE_SWAP_MAX_MB`, `D_PRE_FREE_MIN_PCT`, `D_PRE_PROC_MAX_MB`), checked here against a pass, and a refusal forced with a low limit. Not done: the run. On the mini the preflight would refuse: swap used 2068.5 MB (limit 1024), free 79 to 80 percent (limit 50, met), largest process `llama-server` (Qwen3.6-35B-A3B) at about 33.7 GB resident (limit 8 GB). Per this item, I did not wait, did not stop the process and made no scratch folder on the mini. `ANALYSIS.md` and `METHOD.md` record it. No data files changed, no `SUMMARY.md` change, no recommended capacity. The preflight itself was not run on the mini, because the script is not there; the three numbers were read on the mini with the same commands. The owner reruns when the model server is gone.
