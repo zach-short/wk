@@ -7,6 +7,8 @@
 # RUNS       run every scenario this many times instead (a smoke test)
 # BENCH_DIR  scratch directory for the clone and WK_HOME (made on first use; --fresh remakes it)
 # SRC        the repository to clone (default: the ezhomesteading main checkout)
+# BENCH_CFG_DIR  where ezhomesteading.toml and ezhomesteading.slots.toml are read from (default: ~/.wk).
+#            For a Mac with no live ezhomesteading config, such as the MacBook: its archive folder.
 # WK         the installed wk binary (default: /opt/homebrew/opt/wk/bin/wk)
 #
 # Row 36 (C-parallel, D-capacity) reads these; the defaults are the mini's run:
@@ -57,6 +59,7 @@ DATA=${BENCH_DATA:-$HERE/data}
 BENCH_DIR=${BENCH_DIR:-/private/tmp/wk-bench}
 SRC=${SRC:-/Users/zachshort/Developer/dan-short/ezhomesteading}
 WK=${WK:-/opt/homebrew/opt/wk/bin/wk}
+CFG_DIR=${BENCH_CFG_DIR:-$HOME/.wk}
 B="$BENCH_DIR/ezh-bench"
 H="$BENCH_DIR/wkhome"
 # Row 34: one scratch WK_HOME per cache arm, each with its own template and template.json.
@@ -121,8 +124,8 @@ setup() {
 	fi
 	if [ ! -f "$H/ezh-bench.base.toml" ]; then
 		mkdir -p "$H/slots"
-		sed '1s|.*|# Bench copy of ~/.wk/ezhomesteading.toml. Values unchanged.|' "$HOME/.wk/ezhomesteading.toml" > "$H/ezh-bench.base.toml"
-		cp "$HOME/.wk/ezhomesteading.slots.toml" "$H/ezh-bench.slots.toml"
+		sed '1s|.*|# Bench copy of ~/.wk/ezhomesteading.toml. Values unchanged.|' "$CFG_DIR/ezhomesteading.toml" > "$H/ezh-bench.base.toml"
+		cp "$CFG_DIR/ezhomesteading.slots.toml" "$H/ezh-bench.slots.toml"
 		sed "s|^dir = .*|dir = \"$H/slots\"|" "$HOME/.wk/machine.toml" > "$H/machine.toml"
 		cp "$H/ezh-bench.base.toml" "$H/ezh-bench.toml"
 	fi
