@@ -66,3 +66,62 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -rac
 ```
 
 Also run the new race test 20 times (`go test -race -count=20 -run <name> ./internal/wk/`) and give the result. Then commit, push `wk/42`, and report the branch and the hash. The owner sees no change on a good day; the proof is the test and the count of failed creates in a later benchmark run.
+
+## Close-out (2026-12-10)
+
+Built on the MacBook with git 2.56.0 (Homebrew), in worktree `wk-42` on branch `wk/42`.
+
+### What reproduced
+
+- **Race 2 reproduced.** Bursts of 10 sparse `wk new` calls on `testrepo` fixtures, each fixture warmed by one full create, failed with `fatal: failed to read .git/worktrees/<other>/commondir: Undefined error: 0`: 3 of 300 creates at `max_parallel` 10, then 18 of 2,000 (200 fresh fixtures, one burst of 10 each). The errno 0 says that git read an empty file: the sibling had opened `commondir` and not yet written it. A sibling with no `commondir` at all does not fail, because git then falls back to the admin directory itself.
+- **Race 1 did not reproduce.** 200 fresh fixtures with a burst of 4 and 200 with a burst of 10 (2,800 creates, each burst the first sparse checkout of its repository) gave no `could not lock config file`. 40 rounds of 8 concurrent `git sparse-checkout set` in bare git gave none either. The likely reason: git 2.56 waits about 1.2 s for `.git/config.lock` before it fails (`git config x.y 1` with the lock held exits after 1.21 s), so a second writer fails only when the first holds the lock longer than that. The mini was under heavy memory pressure in row 36, or its git is older. The test for race 1 therefore holds `.git/config.lock` itself.
+
+### What a failed attempt leaves
+
+Read in a scratch repository with a sibling admin directory whose `commondir` was empty.
+
+- **`git worktree add -b <branch>` (wk new):** exit 128, no workspace directory, no admin directory, but **the branch is left**. git makes the branch before it lists the worktrees. A second attempt then fails with `a branch named '<branch>' already exists`. A retry would have to delete that branch first.
+- **`git worktree add --detach` (pool fill):** exit 128 and nothing left. A second attempt after the sibling finished succeeded.
+- **`git sparse-checkout set` with the shared config locked:** exit 1 with `could not lock config file`, `failed to set extensions.worktreeConfig setting`. The admin directory holds no `config.worktree` and no `info/sparse-checkout`, and the shared config is unchanged. A second attempt succeeded.
+
+No case needs a force to clean.
+
+### The design: a lock, not a retry
+
+`underAdminLock` in `internal/wk/new.go` holds an exclusive `flock` on `<state>/git-admin.lock` around the `git worktree add` of `wk new`, the `git worktree add` of the pool fill (`startSlot` in `pool.go`), and `git sparse-checkout set` while `extensions.worktreeConfig` is not yet on. A later sparse checkout reads that setting first and takes no lock, because git then writes only the worktree's own `config.worktree`. The slow `read-tree` and every clone stay outside the lock. The lock is the innermost one: it is taken under the create slot and the shared template lock, and nothing else is taken while it is held. A waiter says `waiting: another wk process is writing the shared git directory` on stderr.
+
+Why the lock:
+
+1. A retry of the `wk new` add is not a retry of one call. The failed add leaves its branch, so the second attempt must first delete a ref, and must be sure that the ref is the one it made and not a concurrent `wk new` of the same row.
+2. A retry matches stderr text. The text of race 1 never appeared on this machine, and both texts can change with the git version. A lock does not depend on what git prints, so a real config or worktree error still fails at once, with nothing in between.
+3. The two calls are short. With the lock they run one at a time, and the cost is their own run time, not a delay chosen by guess.
+
+What the lock does not cover: a `git worktree add` that wk does not run (a person, or another tool), the template refresh's own `git worktree add` (`template.go`), the plain fallback of `wk hook worktree-create` (`hook.go`, `plain`), and git calls that only list worktrees. The last group can meet a half-made sibling too: in the same scratch repository, `git worktree list`, `git worktree move`, `git worktree remove` and `git branch --list` each died on the empty `commondir`. In wk that means the pool claim (`slots` and `worktree move` in `takeSlot`) and `wk gc`. None of these failed in a benchmark. They are findings for a later row, not fixed here.
+
+### Tests
+
+`internal/wk/new_test.go`. Each test holds the admin lock as a concurrent wk process would, puts the shared git directory in the half-written state, waits until the call under test says it is waiting, then finishes the state and lets the lock go.
+
+- `TestNewWaitsForAHalfMadeSibling`: `wk new` beside a sibling with an empty `commondir`.
+- `TestPoolSlotWaitsForAHalfMadeSibling`: the pool fill's add beside the same sibling.
+- `TestSparseCheckoutWaitsForTheSharedConfig`: the first sparse checkout while `.git/config.lock` is held.
+- `TestLaterSparseCheckoutDoesNotWaitForTheAdminLock`: once `extensions.worktreeConfig` is on, a sparse checkout does not wait for a held admin lock.
+
+Without the fix, the first three fail with the exact messages: `failed to read .git/worktrees/half/commondir: Undefined error: 0` (twice) and `could not lock config file .../.git/config: File exists`. With the fix all four pass, and `go test -race -count=20` on them gave 80 passes of 80.
+
+### Create time
+
+A burst of 10 sparse creates on a `testrepo` fixture, timed from the first start to the last return, with test binaries built from the code before and after the fix and run in turn (20 fixtures, 3 bursts each, 60 bursts an arm, load average about 3.7):
+
+| max_parallel | before: median wall | after: median wall | before: median create | after: median create |
+|---|---|---|---|---|
+| 4 | 0.286 s, 0.288 s | 0.326 s, 0.366 s | 0.189 s, 0.191 s | 0.193 s, 0.206 s |
+| 10 | 0.140 s, 0.132 s | 0.268 s, 0.267 s | 0.135 s, 0.128 s | 0.215 s, 0.212 s |
+
+(Two runs per arm. One before run at 10 had 3 `commondir` failures; no after run had a failure.) A first version that also locked every sparse checkout cost more (0.481 s at 4, 0.297 s at 10), so the sparse lock was narrowed to the first one.
+
+The fixture makes the cost look large, because a fixture create takes about 0.13 s and the locked add is a tenth of it. The cost is the sum of the locked calls when every create queues at once: 10 adds of about 13 ms each in the fixture. In a scratch repository with 20,000 files, 2,000 branches and 30 worktrees, `git worktree add --no-checkout -b` took a median of 20 ms (largest 52 ms) and a later `git sparse-checkout set` 7 ms. So a burst of 10 can lose at most about 0.2 s, against the 11.67 s median wall of a burst of 10 at `max_parallel` 4 on the mini (`docs/bench/SUMMARY.md`), and less when the creates do not all reach the add at the same moment. At `max_parallel` 4 they do not. The proof on the mini is the next benchmark run: the count of failed creates, and the burst-of-10 wall against 11.67 s.
+
+### Gate
+
+The whole gate line was green in the worktree on 2026-12-10 (`0 issues.` from golangci-lint, `internal/wk` 69.6 s).

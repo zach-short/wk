@@ -109,8 +109,10 @@ func (e *Env) createCold(dir, branch, commit string, sparse bool) (string, error
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return err
 		}
-		_, err := gitx.Run(e.Repo.Primary, worktreeAdd(dir, branch, commit)...)
-		return err
+		return e.underAdminLock(func() error {
+			_, err := gitx.Run(e.Repo.Primary, worktreeAdd(dir, branch, commit)...)
+			return err
+		})
 	})
 	if err == nil {
 		err = e.fill(dir, sparse)
@@ -146,6 +148,23 @@ func (e *Env) postClone(dir, commit, clonedAt string) error {
 		return nil
 	}
 	return e.runCommands(dir, e.Cfg.Template.PostClone, nil)
+}
+
+func (e *Env) adminLockPath() string { return filepath.Join(e.State, "git-admin.lock") }
+
+// underAdminLock runs one short git call that writes the repository's shared git directory
+// while no other wk process runs one. Two such calls race inside git (row 42): a `git worktree
+// add` dies on a sibling's commondir that the sibling has opened but not yet written, after it
+// has made its branch, and the first `git sparse-checkout set` writes extensions.worktreeConfig
+// to the shared config under a lock that a second one cannot take. A lock prevents both, where a
+// retry would first have to delete the branch the failed add left. Hold it around the git call
+// only, never around a checkout or a clone, and take no other lock while it is held.
+func (e *Env) underAdminLock(run func() error) error {
+	lock, err := flock.Take(e.adminLockPath(), true, func() { e.say("waiting: another wk process is writing the shared git directory") })
+	if err != nil {
+		return err
+	}
+	return errors.Join(run(), lock.Release())
 }
 
 // takeCreateSlot holds one of new.max_parallel slots while a workspace clones and checks out.
@@ -228,14 +247,28 @@ func (e *Env) checkout(dir string, sparse bool) error {
 	}
 	return e.timed(step, func() error {
 		if sparse {
-			args := append([]string{"sparse-checkout", "set", "--no-cone", "/*"}, sparseExcludes(e.Cfg.Workspace.SparseExclude)...)
-			if _, err := gitx.Run(dir, args...); err != nil {
+			if err := e.sparseSet(dir); err != nil {
 				return err
 			}
 		}
 		_, err := gitx.Run(dir, "read-tree", "-m", "-u", "HEAD")
 		return err
 	})
+}
+
+// sparseSet runs `git sparse-checkout set`. Only the first one in a repository writes the shared
+// config (extensions.worktreeConfig), so only while that setting is off does it wait for the
+// admin lock; a later one writes the worktree's own config.worktree and races with nobody.
+func (e *Env) sparseSet(dir string) error {
+	args := append([]string{"sparse-checkout", "set", "--no-cone", "/*"}, sparseExcludes(e.Cfg.Workspace.SparseExclude)...)
+	set := func() error {
+		_, err := gitx.Run(dir, args...)
+		return err
+	}
+	if on, err := gitx.Run(dir, "config", "--type=bool", "--get", "extensions.worktreeConfig"); err == nil && on == "true" {
+		return set()
+	}
+	return e.underAdminLock(set)
 }
 
 // sparseExcludes turns workspace.sparse_exclude into negated non-cone patterns: a directory

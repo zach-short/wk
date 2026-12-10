@@ -316,8 +316,10 @@ func (e *Env) startSlot(dir string, sparse bool) (poolSlot, string, error) {
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			return err
 		}
-		_, err := gitx.Run(e.Repo.Primary, "worktree", "add", "--quiet", "--no-checkout", "--detach", dir, commit)
-		return err
+		return e.underAdminLock(func() error {
+			_, err := gitx.Run(e.Repo.Primary, "worktree", "add", "--quiet", "--no-checkout", "--detach", dir, commit)
+			return err
+		})
 	})
 	if err != nil {
 		return poolSlot{}, "", err
