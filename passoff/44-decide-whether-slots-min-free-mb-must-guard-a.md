@@ -70,14 +70,14 @@ So the written text is accurate: it says a waiter waits, and it does not say tha
 
 **A. Document only.** Change the README row to say that the floor delays the start of a build and does not bound its peak, and that builds admitted within a few seconds of each other all pass the same reading. Add one sentence under "Cap heavy gates" with the row 36 numbers.
 
-- Code: none. No new key, so an older binary reads `machine.toml` as it does today.
+- Code: none. No new key, so an older binary reads `machine.toml` as it did on 2026-12-10.
 - Wait cost: none.
 - What it leaves: the measured case stays as it is. At heavy 3 on a loaded mini, free memory goes to about 5,000 MB under a floor of 8,192. The owner must pick a heavy capacity that is safe at the worst load, which is the job of row 43.
 
 **B. Stagger.** In `admits`, when free memory is under `floor + margin` and a holder of the same class started less than `settle` ago, the waiter waits. The holder's start time is already in its place file (`record.Start`), so no new state is needed. I propose `settle = 10 s` and `margin = floor`, both compiled in as constants of the rule and not as class knowledge.
 
 - Code: about 20 lines in `queue.go`, one new wait line in `run.go`, tests in `queue_test.go`.
-- New key: none. An older binary reads `machine.toml` as it does today.
+- New key: none. An older binary reads `machine.toml` as it did on 2026-12-10.
 - Cost on a quiet machine: none. The quiet mini never went under 27,031 MB free (row 19), which is over `8,192 + 8,192 = 16,384`, so the rule never applies. With capacity 1 (the MacBook) a free place means no holder, so it never applies there either.
 - Cost on a loaded machine: the second build of a class starts up to 10 s late and the third up to 20 s late. With a 36 s build, three builds take about 56 s instead of 36 s when memory would in fact have held.
 - What it buys is weak. A build takes about 30 s to reach its peak, so a 10 s settle sees about a third of one build's growth. The rule spreads the peaks apart in time, but it does not compare any estimate with the floor, so it cannot say that the floor holds. A settle long enough to see the peak (30 s) makes the class run almost one at a time whenever memory is near the floor, which is the wait the owner raised the capacity to cut.
@@ -85,11 +85,11 @@ So the written text is accurate: it says a waiter waits, and it does not say tha
 **C. Reserve.** Each class gets an estimate of one build's peak, `reserve_mb`. An admit needs `free - reserve_mb x (holders of this class younger than the young window) >= floor`. A holder counts as young for its first 60 s; after that its growth is already in the `vm_stat` reading, and counting it again would count it twice. With no holders the sum is 0, so the first waiter is admitted by the plain floor and the class can never wait for nothing.
 
 - Code: about 30 lines in `queue.go` and `machine.go`, a new wait line in `run.go` that names the reserve, tests in `queue_test.go`, `machine_test.go` and `run_test.go`.
-- Where the estimate comes from: a key the owner sets per class, `[slots.heavy] reserve_mb = 3000`, from the measured 2,700 to 2,950 MB of one web build. Default 0, which is the behaviour of today. A learned estimate is not proposed: when several builds run at once, a drop in `vm_stat` cannot be split among them, and learning it would mean reading memory while a build runs.
+- Where the estimate comes from: a key the owner sets per class, `[slots.heavy] reserve_mb = 3000`, from the measured 2,700 to 2,950 MB of one web build. Default 0, which is the behaviour on 2026-12-10. A learned estimate is not proposed: when several builds run at once, a drop in `vm_stat` cannot be split among them, and learning it would mean reading memory while a build runs.
 - In the measured case it holds the floor. At 13,074 MB free, the first build starts (no holders), the second needs `13,074 - 3,000 = 10,074`, over 8,192, and starts, and the third needs `13,074 - 6,000 = 7,074`, under 8,192, and waits. That is heavy 2, and heavy 2 measured a lowest free memory of 8,280 MB, over the floor.
 - Cost on a quiet machine: none. At 27,031 MB free, `27,031 - 2 x 3,000 = 21,031` is far over 8,192.
 - Cost on a loaded machine: the class runs as many builds at once as the memory over the floor can hold, and no more. That is the intended wait, and it is the same wait that heavy 2 gives on a loaded mini.
-- A wrong estimate. Too low: the floor is passed as it is today, by a smaller amount. Too high: builds wait while memory would in fact have held; at worst, when `free - reserve_mb` is under the floor, the class runs one build at a time until free memory rises. It cannot deadlock and it cannot stop a running build.
+- A wrong estimate. Too low: the floor is passed as it was on 2026-12-10, by a smaller amount. Too high: builds wait while memory would in fact have held; at worst, when `free - reserve_mb` is under the floor, the class runs one build at a time until free memory rises. It cannot deadlock and it cannot stop a running build.
 
 ### The older binary and a new key
 
