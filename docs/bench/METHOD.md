@@ -284,6 +284,85 @@ Proposed count: pairs of stops from different folders whose end stamps are withi
 
 Runs: 1. Estimated wall time: under a minute. It does not need a quiet machine.
 
+## Scenario G, the gate cache (row 47)
+
+Written on 2026-12-10 for board row 47 (`passoff/47-benchmark-the-gate-cache-with-charts-that-show.md`), before any timed run of it. The reading rule and the chart design below are fixed now and do not change after the data is seen. The owner runs every timed measurement himself, on a quiet machine. This row built the scenarios, the charts and this design, and proved them with a smoke run whose data is not committed.
+
+What the cache is, in brief (README, "Skip a gate that already passed"). `wk run` hashes the tree that `git add --all` would commit, the absolute directory, the exact argv, `PATH` and each `cache.env` variable. A pass on that key is stored for `cache.ttl_hours`. A later run with the same key starts nothing, takes no place in a slot, and writes a `runs.log` line with `cached=1`. A failure is never stored. So a hit needs the same workspace directory: one agent's pass never serves another agent. A tree that goes back to an earlier state has the earlier key, so an edit and its revert is a hit. A miss pays for the tree hash.
+
+The bench config. Scenarios G and G-queue use their own scratch `WK_HOME`, `wkhome-g` under `BENCH_DIR`, with its own `gate-cache`, `runs.log` and template `wk-template-g`. Its config is the bench copy of the live ezhomesteading config with three changes: no `[[template.build]]`, no `web/.next/cache` in `clone_dirs`, and an empty pool. So no step starts a web build, which keeps the MacBook (16 GB) out of the build path, and every workspace comes from the template. Its slots file is the live one unchanged, so the cached spellings are the live ones (every check spelling since 2026-12-07). Its `machine.toml` is the live one with the slots directory moved, and with the check capacity set to `G_CHECK_CAP` when that is given.
+
+The gates. `G_GATES` lists the gates of one step as `dir|command` pairs separated by `;`. The default is `web|bunx tsc --noEmit;web|bun run lint`, the two check spellings that ran most in the mini's `runs.log` (1,163 and 1,372 lines from 2026-11-11), and the two that the README's gate line runs in `web`. Each gate runs as the hook would rewrite it: `wk run --slot check -- <command>` in `<workspace>/<dir>`. `web/tsconfig.tsbuildinfo` is ignored by git, so the incremental type check changes no tree that the key reads.
+
+### G, one agent's session (`--scenario G`)
+
+Each arm of each round makes a new workspace with `wk new`, so each first step is a true first run in its directory. Then four steps, each running every gate of `G_GATES` one after another:
+
+1. `cold`: the first run in the workspace.
+2. `repeat`: the same gates again, with no change.
+3. `edit`: append the line `// wk bench edit` to `G_EDIT` (default `web/app/layout.tsx`, a tracked file both gates read), then run.
+4. `revert`: `git checkout -- G_EDIT`, then run. The tree is the tree of steps 1 and 2 again.
+
+Two arms: `cache_on`, and `cache_off` with `WK_RUN_NO_CACHE=1`, which skips the lookup, the hash and the store. They run interleaved in one round, and the arm that goes first is turned each round. 8 rounds (`G_RUNS`). Each gate run writes one row to `data/G.csv`: the scenario columns, then `machine`, `agents` (1), `agent` (1), `gate`, `start_offset_s` (empty), `cached` (from the `runs.log` line), `log_wait_s`, `log_run_s` (the wait and run time that line gives) and `check_capacity`. The expected shape: with the cache, steps 2 and 4 are hits and steps 1 and 3 cost a little more than the plain run.
+
+### G-queue, several agents at once (`--scenario G-queue`)
+
+N workspaces are made first, outside the clock. Then N agents start the session of scenario G at the same moment, each in its own workspace, through the check slot of the scratch `machine.toml`. N is 4 and 8 (`G_QUEUE_N`), 3 rounds each (`G_QUEUE_RUNS`), the two arms interleaved and turned as in G. Each gate run writes one row to `data/G-queue.csv` with its agent and its start from the common start, and each burst writes one `wall` row: from the common start to the last gate done. The reason for the scenario: a hit takes no place, so the cache should also cut the wait of the agents that miss.
+
+The check capacity is the live one unless `G_CHECK_CAP` is set. On 2026-12-10 the mini has check 8 and the MacBook check 2. With 8 places, 4 or 8 agents never wait, so on the mini G-queue shows only what the hits do to the CPU that the misses share. A wait appears only where N is over the capacity, as on the MacBook. The run records the capacity in every row, and the chart prints it in its title.
+
+### G-real, what real use repeats (`--scenario G-real`)
+
+The real `runs.log` (`G_REAL_LOG`, default `~/.wk/slots/runs.log`) is copied under `BENCH_DIR` and only the copy is read. Nothing is written under `~/.wk`. For each day from 2026-11-11 (`G_REAL_FROM`) to the day of the read, by the date of each line's own timestamp:
+
+- Runs: lines whose directory is in the repository (`G_REAL_REPO`, default `ezhomesteading`, matched as a folder name in the path) and whose command matches a spelling with `cache = true` in the slots file under `BENCH_CFG_DIR`, by the longest matching spelling and its class, as `wk run` matches it. A line with `cached=1` ran nothing; it is counted apart, as a hit.
+- Repeats: among those runs, a pass that was issued (its timestamp minus its run and wait) within 10 minutes of the end of the previous run of the same command in the same directory, where that previous run was a pass, and not while it still ran. This is the repeat rule of `wk stats`, with both runs required to pass.
+- For the comparison with the README baseline, the same repeat count over every line of every repository and spelling, in the columns `all_runs`, `all_repeat_runs`, `all_repeat_s`.
+
+`data/G-real.csv` is written anew on each run, one row per day, days with no runs included as zero.
+
+### The reading rule
+
+Fixed before the first timed run.
+
+- Rounds. Round 1 of each scenario is marked `first_run`. The claims use rounds 2 onward when there are two or more rounds, and all rounds otherwise. Every row stays in the CSV.
+- A step's time is the sum of the wall times of its gates in one round. The value per step and arm is the median of that over the rounds. The session time drawn and put in the title is the sum of the four step medians.
+- The saving of G is the session time without the cache minus with it, paired by round, as a median with its lowest and highest. The cache arm is faster when that is above 0 in enough rounds for a one-sided sign test p under 0.05: all 7 of rounds 2 to 8 (6 of 7 gives p 0.0625). The reverse test reports a loss with the same weight. A median saving with a sign test that does not pass is reported as not shown.
+- The cost of a miss. `runs.log` gives the run time to 0.1 s, so this cost is read to about 0.1 s, and the median over rounds is what makes it usable. wk's own time in a gate run is its wall minus the run and wait that `runs.log` gives: process start, the slot, and with the cache the tree hash and the store. The cost of a miss for steps 1 and 3 is the median over rounds of wk's own time with the cache minus without it, both summed over the step's gates. It is drawn and reported as its own value. If the cost of the misses in a session is more than the time the hits save, that is the first finding of the write-up, and it is not softened.
+- Hits are checked, not assumed. The write-up gives the hits of steps 2 and 4 against their runs, and any hit in steps 1 and 3. A miss where a hit was expected is reported with its cause.
+- G-queue. Per N and arm: the median wall, and the median over rounds of the summed wait of every run and of the runs that missed. The cache cuts the wait of the misses when that last value is lower with the cache.
+- G-real is an upper limit, never a saving. A repeat on a changed tree is a miss, and the log does not hold the tree. The write-up compares it with the README baseline of 2026-12-06 (963 of 4,793 runs passed again after a pass of the same command in the same directory within 10 minutes, 1.95 h of run time, every repository and spelling, 2026-11-11 to 2026-12-06): first it gives the same count from its copy of the log, to show that the two counts agree, then the share that falls on the cached check spellings of ezhomesteading. The real hits since 2026-12-07 are given as a count, with the words "too few to read" while they are under 30.
+- Where the cache does not help is a section of the write-up with the same weight as the gain: a first run, a changed tree, a failing gate, a heavy build (not cached), a gate that reads ignored files (not in the key), another agent's workspace, and any measured case where the cost of a miss is larger than the saving.
+
+### The chart design
+
+Fixed before the first timed run. Each chart must carry its meaning without the text around it. `chart.py` draws all three with the `Svg` helper and the palette it already has, at 900 px wide, which is the width the README shows them at.
+
+- Common rules. The title is the finding with its number, from the template below. Bars and lines that are compared share one axis. Each time axis starts at 0 and says so. Each value is printed on its mark, with its unit; a segment too narrow for its value gets the value under it on a leader line. The four steps have one color each in every chart: 1 blue, 2 green, 3 purple, 4 amber; the cost of a miss is red.
+- `G-session.svg`. Title template: "One agent's gates, four steps: <x> s without the cache, <y> s with it". One horizontal stacked bar per arm on one axis in seconds, the arm without the cache on top. One segment per step, in step order. In the cache arm, steps 1 and 3 are each split into the gate and a thin red segment for the cost of a miss, so the cost is visible and not hidden in a step. Steps 2 and 4 of the cache arm are as wide as they measured, a sliver for a hit, so the missing width is the picture. The total is printed at the end of each bar, and the difference between the bars, in green when the cache arm is shorter and in red when it is longer.
+- `G-queue.svg`. Title template: "<N> agents through <c> check places: all gates done at <x> s without the cache, <y> s with it", for the largest N. One panel per N. In each panel, one row per agent, time from the common start left to right, the arm without the cache above the arm with it. A gate run is a solid bar in its step color, its run time printed on it when it fits. A wait for a place is a dashed outline before it. A hit is a black diamond. Each row ends with the agent's done time, and each arm with its wall and its summed wait. One axis for every panel. The round drawn is fixed by rule: the round whose wall without the cache is the median of that arm, and the same round with the cache.
+- `G-real.svg`. Title template: "<r> h of <t> h of check gates repeated a pass in the same folder within 10 minutes", with the second line "An upper limit on what the cache could skip, not a saving", both on the chart itself. One bar per day on one axis in minutes from 0: the gate run time that day in blue, and the part that repeated a pass in orange, drawn inside the same bar from the same baseline. The total is printed over each bar, and the repeated minutes in a row under the dates, in orange. A dashed line marks 2026-12-07, when the cache was turned on, with the count of real hits since and the words "too few to read". The repeated part is never drawn as a saving or scaled apart from the total.
+- `SUMMARY.md` gets one section per scenario with every number, and a block of README text whose numbers `chart.py` fills from the CSVs.
+
+### Commands
+
+The owner runs these when the machine is quiet. Each one appends to the CSVs under `BENCH_DATA`. On the mini, against a fresh clone of the live checkout:
+
+```sh
+zsh -lc "BENCH_DIR=/private/tmp/wk-bench-47 sh docs/bench/run.sh --scenario G --fresh"
+zsh -lc "BENCH_DIR=/private/tmp/wk-bench-47 sh docs/bench/run.sh --scenario G-queue"
+zsh -lc "BENCH_DIR=/private/tmp/wk-bench-47 sh docs/bench/run.sh --scenario G-real"
+```
+
+On the MacBook, from the scratch source and the archived config, into its own data folder, so no CSV holds two machines (`chart.py` draws the first machine of a CSV only, and says so in `SUMMARY.md`):
+
+```sh
+zsh -lc "SRC=/private/tmp/wk-bench-src/ezhomesteading BENCH_CFG_DIR=$HOME/.wk/archive/2026-12-08 BENCH_DIR=/private/tmp/wk-bench-47 BENCH_DATA=docs/bench/data/macbook sh docs/bench/run.sh --scenario G --fresh"
+zsh -lc "SRC=/private/tmp/wk-bench-src/ezhomesteading BENCH_CFG_DIR=$HOME/.wk/archive/2026-12-08 BENCH_DIR=/private/tmp/wk-bench-47 BENCH_DATA=docs/bench/data/macbook sh docs/bench/run.sh --scenario G-queue"
+```
+
+Then `python3 docs/bench/chart.py` draws the mini's charts and `SUMMARY.md`, and `BENCH_DATA=docs/bench/data/macbook BENCH_OUT=docs/bench/macbook python3 docs/bench/chart.py` draws the MacBook's into `docs/bench/macbook/` (make the folder first).
+
 ## Data and reproduction
 
 Every run appends rows to `docs/bench/data/<scenario>.csv` with these columns: `scenario`, `way`, `run`, `step`, `seconds`, `df_free_kb_before`, `df_free_kb_after`, `exit`, `started_at` (ISO 8601 with the offset), `load1`, `load5`, `mem_free_pct`, `wk_version`, `wk_commit`, `ezh_commit`, `flag`. Scenario D's sampler writes `docs/bench/data/D-samples.csv` (`way`, `run`, `t`, `free_mb`, `swap_mb`, `mem_free_pct`, `load1`). Scenario E writes `docs/bench/data/E-verdicts.csv`.

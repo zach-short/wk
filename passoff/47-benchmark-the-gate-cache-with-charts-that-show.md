@@ -89,3 +89,42 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -rac
 ```
 
 Also `sh -n docs/bench/run.sh` and `python3 docs/bench/chart.py`. Then commit, push `wk/47`, and report the branch, the hash, the three chart titles with their numbers, and the cases where the cache did not help. The owner opens the README on GitHub, branch `wk/47`, and reads the three charts without the text.
+
+## Close-out (2026-12-10)
+
+Built on branch `wk/47`. This row built and did not measure, by the owner's answer of 2026-12-10. No timed run happened, no CSV under `docs/bench/data/` changed, and no SVG or `SUMMARY.md` changed. The README is unchanged: its gate cache text needs the owner's numbers, so `chart.py` writes it into `SUMMARY.md`, section "README text for the gate cache (row 47)", ready to paste under "Measured".
+
+What changed:
+
+- `docs/bench/run.sh`: `--scenario G`, `G-queue` and `G-real`, in the pattern of `scenario_C_parallel` (the scenario columns plus `machine`, `agents`, `agent`, `gate`, `start_offset_s`, `cached`, `log_wait_s`, `log_run_s`, `check_capacity`; `start_run`, `first_run`, `load_high`). G and G-queue use their own scratch `WK_HOME` (`wkhome-g`) whose config has no `[[template.build]]` and no cloned `web/.next/cache`, so no step starts a web build. One fix to code that was already there: the three `wk config show` checks read only the first line, and the MacBook's archived config prints a "retired keys" warning first, so `setup` refused on the MacBook. They now look for the `(found)` line anywhere.
+- `docs/bench/chart.py`: `G-session.svg`, `G-queue.svg` and `G-real.svg`, their `SUMMARY.md` sections and the README block. Each returns at once when its CSV is absent, and two machines in one CSV are never drawn together. With no G data, every existing SVG and `SUMMARY.md` comes out byte for byte as before.
+- `docs/bench/METHOD.md`, section "Scenario G, the gate cache (row 47)": the design, the reading rule and the chart design, fixed before any timed run, and the commands.
+- `docs/bench/ANALYSIS.md`, section "The gate cache (row 47)": a template to fill from `SUMMARY.md`, with "Where the cache does not help" written from how the cache works.
+
+The smoke run, on the MacBook from `/private/tmp/wk-bench-src/ezhomesteading` with `BENCH_CFG_DIR=~/.wk/archive/2026-12-08`, `BENCH_DIR=/private/tmp/wk-bench-47`, `RUNS=1` and the one gate `packages/core|bunx tsc --noEmit` with `G_EDIT=packages/core/src/index.ts`. G: one round, both arms, exit 0 everywhere; with the cache, steps 2 and 4 were hits (0.09 s each) and steps 1 and 3 were not. G-queue: 2 agents with `G_CHECK_CAP=1`; the waits and the four hits showed in the CSV and the chart. G-real: read a copy of the MacBook's `runs.log`; it holds 1 cached check run and 1 hit from 2026-11-11 on. Its data was not committed. All three charts were checked in a browser at 900 px. `/private/tmp/wk-bench-47` and my preview folders were removed and `ls` confirmed it on both Macs; `/private/tmp/wk-bench-src` stays. Nothing was made on the mini.
+
+Not tested: the scenarios on the mini, with its live config at `~/.wk`, and the default gates in `web`. The guard in `g_cfg` refuses if the mini's config still names a template build after the edit.
+
+The owner's commands. On the mini, from a checkout of `wk/47`, when it is quiet (G about 30 minutes, G-queue about 40, G-real seconds):
+
+```sh
+zsh -lc "BENCH_DIR=/private/tmp/wk-bench-47 sh docs/bench/run.sh --scenario G --fresh"
+zsh -lc "BENCH_DIR=/private/tmp/wk-bench-47 sh docs/bench/run.sh --scenario G-queue"
+zsh -lc "BENCH_DIR=/private/tmp/wk-bench-47 sh docs/bench/run.sh --scenario G-real"
+```
+
+The mini has check capacity 8, so 4 or 8 agents never wait there. To see the wait part on the mini too, add a run with `G_CHECK_CAP=2`; it writes its capacity in every row. On the MacBook (check capacity 2), into its own data folder:
+
+```sh
+zsh -lc "SRC=/private/tmp/wk-bench-src/ezhomesteading BENCH_CFG_DIR=$HOME/.wk/archive/2026-12-08 BENCH_DIR=/private/tmp/wk-bench-47 BENCH_DATA=docs/bench/data/macbook sh docs/bench/run.sh --scenario G --fresh"
+zsh -lc "SRC=/private/tmp/wk-bench-src/ezhomesteading BENCH_CFG_DIR=$HOME/.wk/archive/2026-12-08 BENCH_DIR=/private/tmp/wk-bench-47 BENCH_DATA=docs/bench/data/macbook sh docs/bench/run.sh --scenario G-queue"
+```
+
+Then, to draw the result:
+
+```sh
+python3 docs/bench/chart.py
+mkdir -p docs/bench/macbook && BENCH_DATA=docs/bench/data/macbook BENCH_OUT=docs/bench/macbook python3 docs/bench/chart.py
+```
+
+Then remove `/private/tmp/wk-bench-47` on each Mac, fill the `ANALYSIS.md` section from `SUMMARY.md`, and paste the README block.

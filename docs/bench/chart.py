@@ -1,4 +1,4 @@
-"""Draw the row 19 charts and SUMMARY.md from the CSVs in docs/bench/data/.
+"""Draw the row 19 charts (and the row 47 gate cache charts) and SUMMARY.md from the CSVs in docs/bench/data/.
 
 Python 3 standard library only. Every number in a chart or in SUMMARY.md comes from a CSV
 row; nothing is typed here except labels. Run: python3 docs/bench/chart.py
@@ -910,7 +910,7 @@ def summary_conditions(summary):
     summary.append("## Run conditions\n")
     summary.append("| Scenario | Rows | Start stamps | load1 at start, lowest | highest | Memory free %, lowest | Rows marked load_high | Rows marked stopped |")
     summary.append("|---|---|---|---|---|---|---|---|")
-    for sc in ("A", "A-cache", "A-pool", "B", "C", "C-parallel", "D", "D-capacity", "E"):
+    for sc in ("A", "A-cache", "A-pool", "B", "C", "C-parallel", "D", "D-capacity", "E", "G", "G-queue"):
         rows = read(f"{sc}.csv")
         if not rows:
             continue
@@ -923,15 +923,378 @@ def summary_conditions(summary):
     summary.append("")
 
 
+# Row 47, the gate cache. METHOD.md, "Scenario G", fixed the reading rule and the chart design
+# before the first timed run. Each chart below follows it; the titles are its templates.
+G_STEPS = ("cold", "repeat", "edit", "revert")
+G_STEP_COLORS = {"cold": "#0969da", "repeat": "#1a7f37", "edit": "#8250df", "revert": "#9a6700", "overhead": "#cf222e"}
+G_STEP_NAMES = {
+    "cold": "1 first run",
+    "repeat": "2 run again, no change",
+    "edit": "3 edit one file, run",
+    "revert": "4 undo the edit, run",
+    "overhead": "cache cost on a miss",
+}
+G_ARM_NAMES = {"cache_off": "Without the cache (WK_RUN_NO_CACHE=1)", "cache_on": "With the cache"}
+G_ARMS = ("cache_off", "cache_on")
+G_WAIT = "#afb8c1"
+README_LINES = []
+
+
+def g_dur(sec):
+    """A total in the largest unit that keeps it over 1: hours, minutes or seconds."""
+    if sec >= 3600:
+        return f"{fmt(sec / 3600)} h"
+    if sec >= 60:
+        return f"{fmt(sec / 60)} min"
+    return f"{fmt(sec)} s"
+
+
+def plural(n, word, many=None):
+    return f"{n} {word if n == 1 else (many or word + 's')}"
+
+
+def g_one_machine(rows, summary, name):
+    """The rows of the first machine in the CSV. Two machines never share one chart."""
+    if not rows:
+        return rows
+    first = rows[0]["machine"]
+    keep = [r for r in rows if r["machine"] == first]
+    if len(keep) != len(rows):
+        summary.append(f"`{name}` holds more than one machine. Only {first} is drawn; give each machine its own BENCH_DATA.\n")
+    return keep
+
+
+def g_rounds(rows):
+    """Rounds the claims use: round 2 onward when there are two or more, else all."""
+    rounds = sorted({int(r["run"]) for r in rows})
+    return [n for n in rounds if n > 1] if len(rounds) > 1 else rounds
+
+
+def g_wk_time(r):
+    """wk's own time in one gate run: the wall minus the run time and the wait it logged."""
+    return fnum(r["seconds"]) - (fnum(r["log_run_s"]) or 0) - (fnum(r["log_wait_s"]) or 0)
+
+
+def g_label(x, y, s, color, svg, levels, size=10):
+    """A value under its mark, in one row that slides right past the last label, with a leader
+    line from the mark to it. levels holds the right edge of the last label."""
+    w = len(s) * size * 0.56
+    cx = max(x, (levels[0] + 8 + w / 2) if levels else x)
+    levels[:] = [cx + w / 2]
+    ty = y + 22
+    svg.line(x, y + 1, cx, ty - 10, color)
+    svg.text(cx, ty, s, size, color, "middle")
+
+
+def g_session_stats(rows):
+    use = g_rounds(rows)
+    rows = [r for r in rows if r["step"] in G_STEPS and int(r["run"]) in use]
+    per = {}  # (arm, run, step) -> [wall sum, wk time sum, hits, runs, failures]
+    for r in rows:
+        p = per.setdefault((r["way"], int(r["run"]), r["step"]), [0.0, 0.0, 0, 0, 0])
+        p[0] += fnum(r["seconds"])
+        p[1] += g_wk_time(r)
+        p[2] += r["cached"] == "1"
+        p[3] += 1
+        p[4] += r["exit"] != "0"
+    med = {(a, s): statistics.median(v[0] for (a2, _, s2), v in per.items() if a2 == a and s2 == s) for a in G_ARMS for s in G_STEPS if any(k[0] == a and k[2] == s for k in per)}
+    over = {}
+    for s in ("cold", "edit"):
+        diffs = [per[("cache_on", n, s)][1] - per[("cache_off", n, s)][1] for n in use if ("cache_on", n, s) in per and ("cache_off", n, s) in per]
+        if diffs:
+            over[s] = statistics.median(diffs)
+    totals = {}
+    for a in G_ARMS:
+        for n in use:
+            t = [per[(a, n, s)][0] for s in G_STEPS if (a, n, s) in per]
+            if len(t) == len(G_STEPS):
+                totals.setdefault(a, {})[n] = sum(t)
+    return use, rows, per, med, over, totals
+
+
+def chart_g_session(summary):
+    rows = read("G.csv")
+    if not rows:
+        return
+    rows = g_one_machine(rows, summary, "G.csv")
+    use, used, per, med, over, totals = g_session_stats(rows)
+    if not all((a, s) in med for a in G_ARMS for s in G_STEPS):
+        return
+    gates = sorted({r["gate"] for r in used})
+    tot = {a: sum(med[(a, s)] for s in G_STEPS) for a in G_ARMS}
+    pairs = [(totals["cache_off"][n], totals["cache_on"][n]) for n in use if n in totals.get("cache_off", {}) and n in totals.get("cache_on", {})]
+    saved = [a - b for a, b in pairs]
+    wins = sum(1 for d in saved if d > 0)
+    losses = sum(1 for d in saved if d < 0)
+    hit_rows = [r for r in used if r["way"] == "cache_on" and r["step"] in ("repeat", "revert")]
+    hits = sum(1 for r in hit_rows if r["cached"] == "1")
+    miss_rows = [r for r in used if r["way"] == "cache_on" and r["step"] in ("cold", "edit")]
+    stray = sum(1 for r in miss_rows if r["cached"] == "1")
+    fails = sum(1 for r in used if r["exit"] != "0")
+    summary.append("## Scenario G, one agent's session with and without the gate cache (row 47)\n")
+    summary.append(f"Gates in each step: {', '.join(f'`{g}`' for g in gates)}. Rounds used: {', '.join(map(str, use))}. Each value is the median over those rounds of the step's wall time, all its gates together. wk's own time is the wall minus the run and wait that `runs.log` gives.\n")
+    summary.append("| Step | Without the cache, s | With the cache, s | Hits with the cache | Non-zero exits |")
+    summary.append("|---|---|---|---|---|")
+    for s in G_STEPS:
+        h = sum(per[k][2] for k in per if k[0] == "cache_on" and k[2] == s)
+        n = sum(per[k][3] for k in per if k[0] == "cache_on" and k[2] == s)
+        f = sum(per[k][4] for k in per if k[2] == s)
+        summary.append(f"| {G_STEP_NAMES[s]} | {fmt(med[('cache_off', s)], 2)} | {fmt(med[('cache_on', s)], 2)} | {h} of {n} | {f} |")
+    summary.append(f"| Whole session, sum of the step medians | {fmt(tot['cache_off'], 2)} | {fmt(tot['cache_on'], 2)} | | {fails} |")
+    summary.append("")
+    if saved:
+        m, lo, hi = spread(saved)
+        summary.append(f"Paired by round, the session took {fmt(m, 2)} s less with the cache (median; lowest {fmt(lo, 2)}, highest {fmt(hi, 2)}). The cache arm was faster in {wins} of {len(saved)} rounds (one-sided sign test p {fmt(sign_p(wins, len(saved)), 3)}) and slower in {losses} (p {fmt(sign_p(losses, len(saved)), 3)}).\n")
+    for s, v in over.items():
+        summary.append(f"Cache cost on a miss, step {G_STEP_NAMES[s]}: {fmt(v, 2)} s, the median over rounds of wk's own time with the cache minus without it.\n")
+    summary.append(f"Steps 2 and 4 with the cache: {hits} hits of {len(hit_rows)} runs. Steps 1 and 3 with the cache: {stray} hits of {len(miss_rows)} runs, where none should be.\n")
+    # The picture.
+    W, left, pw = 900, 170, 590
+    bh, ytop, gap = 36, 112, 48
+    bar_y = {"cache_off": ytop, "cache_on": ytop + bh + gap}
+    axis_y = bar_y["cache_on"] + bh + 52
+    svg = Svg(W, axis_y + 80)
+    off, on = tot["cache_off"], tot["cache_on"]
+    title = f"One agent's gates, four steps: {fmt(off)} s without the cache, {fmt(on)} s with it"
+    svg.text(20, 30, title, 17, weight="bold")
+    svg.text(20, 50, f"Median of {plural(len(use), 'round')} per step. Each step runs {len(gates)} gate{'s' if len(gates) != 1 else ''}: {'; '.join(gates)}. One new workspace per arm and round.", 11, MUTED)
+    lx = 20
+    for k in G_STEPS + ("overhead",):
+        svg.rect(lx, 66, 11, 11, G_STEP_COLORS[k])
+        svg.text(lx + 15, 76, G_STEP_NAMES[k], 11)
+        lx += 15 + len(G_STEP_NAMES[k]) * 6.2 + 16
+    vmax, tick = nice_max(max(off, on))
+    x_of = lambda v: left + v / vmax * pw
+    t = 0
+    while t <= vmax + 1e-9:
+        svg.line(x_of(t), ytop - 10, x_of(t), axis_y, GRID)
+        svg.text(x_of(t), axis_y + 14, fmt(t, 0 if tick >= 1 else 1), 10, MUTED, "middle")
+        t += tick
+    svg.line(left, axis_y, left + pw, axis_y, BORDER)
+    svg.text(left + pw / 2, axis_y + 30, "seconds for the whole session; the axis starts at 0", 10, MUTED, "middle")
+    for a in G_ARMS:
+        y = bar_y[a]
+        name, _, note = G_ARM_NAMES[a].partition(" (")
+        svg.text(left - 10, y + bh / 2 + (0 if note else 4), name, 12, INK, "end", "bold")
+        if note:
+            svg.text(left - 10, y + bh / 2 + 14, note.rstrip(")"), 10, MUTED, "end")
+        segs = []
+        for s in G_STEPS:
+            v = med[(a, s)]
+            if a == "cache_on" and s in over:
+                o = max(over[s], 0)
+                segs.append((s, max(v - o, 0), v))
+                segs.append(("overhead", o, over[s]))
+            else:
+                segs.append((s, v, v))
+        x, levels = left, []
+        for k, width_v, shown in segs:
+            w = width_v / vmax * pw
+            svg.rect(x, y, w, bh, G_STEP_COLORS[k])
+            label = f"{fmt(shown)} s"
+            if w >= len(label) * 6.2 + 8:
+                svg.text(x + w / 2, y + bh / 2 + 4, label, 11, "#ffffff", "middle", "bold")
+            else:
+                name = "cost" if k == "overhead" else ("hit" if a == "cache_on" and k in ("repeat", "revert") else k)
+                g_label(x + w / 2, y + bh, f"{name} {label}", G_STEP_COLORS[k], svg, levels)
+            x += w
+        svg.text(x + 8, y + bh / 2 + 5, f"{fmt(tot[a])} s", 13, INK, "start", "bold")
+        if a == "cache_on":
+            d = off - on
+            svg.text(x + 8, y + bh / 2 + 21, f"{fmt(abs(d))} s {'less' if d >= 0 else 'more'}", 12, "#1a7f37" if d >= 0 else "#cf222e", "start", "bold")
+    svg.text(20, svg.h - 30, "Steps 2 and 4 are hits when the tree is the one that passed before. Steps 1 and 3 run in full and pay the cache's tree hash.", 10, MUTED)
+    svg.text(20, svg.h - 14, machine_caption(used, f" {used[0]['machine']}, check capacity {used[0]['check_capacity']}."), 10, MUTED)
+    README_LINES.append(f"One agent's session of four gate steps took {fmt(off)} s without the cache and {fmt(on)} s with it (median of {plural(len(use), 'round')}). A first run cost {fmt(over.get('cold', 0), 2)} s more with the cache, for its tree hash and store.\n\n![{title}](docs/bench/G-session.svg)\n")
+    return svg.write("G-session.svg", title)
+
+
+def chart_g_queue(summary):
+    rows = read("G-queue.csv")
+    if not rows:
+        return
+    rows = g_one_machine(rows, summary, "G-queue.csv")
+    use = g_rounds(rows)
+    ns = sorted({int(r["agents"]) for r in rows})
+    cap = rows[0]["check_capacity"]
+    summary.append("## Scenario G-queue, several agents through the check slot (row 47)\n")
+    summary.append(f"Check capacity {cap}. Rounds used: {', '.join(map(str, use))}. Wall: from the common start to the last gate done. Summed wait: the sum over every gate run of the wait that `runs.log` gives. A hit never waits, so all of it is the wait of the runs that missed.\n")
+    summary.append("| Agents | Arm | Rounds | Wall, median s | Min s | Max s | Summed wait, median s | Hits | Non-zero exits |")
+    summary.append("|---|---|---|---|---|---|---|---|---|")
+    panels = []
+    for n in ns:
+        rs = [r for r in rows if int(r["agents"]) == n and int(r["run"]) in use]
+        walls = {a: {int(r["run"]): fnum(r["seconds"]) for r in rs if r["way"] == a and r["step"] == "wall"} for a in G_ARMS}
+        for a in G_ARMS:
+            if not walls[a]:
+                continue
+            gr = [r for r in rs if r["way"] == a and r["step"] != "wall"]
+            waits = [sum(fnum(r["log_wait_s"]) or 0 for r in gr if int(r["run"]) == k) for k in walls[a]]
+            m, lo, hi = spread(list(walls[a].values()))
+            summary.append(f"| {n} | {a} | {len(walls[a])} | {fmt(m, 2)} | {fmt(lo, 2)} | {fmt(hi, 2)} | {fmt(statistics.median(waits), 2)} | {sum(1 for r in gr if r['cached'] == '1')} | {sum(1 for r in gr if r['exit'] != '0')} |")
+        if not walls["cache_off"] or not walls["cache_on"]:
+            continue
+        order = sorted(walls["cache_off"], key=lambda k: (walls["cache_off"][k], k))
+        pick = order[(len(order) - 1) // 2]
+        if pick not in walls["cache_on"]:
+            pick = sorted(walls["cache_on"])[0]
+        panels.append((n, pick, {a: walls[a][pick] for a in G_ARMS}, [r for r in rs if int(r["run"]) == pick and r["step"] != "wall"]))
+    summary.append("")
+    if not panels:
+        return
+    W, left, pw, rh = 900, 150, 650, 17
+    height = 96
+    for n, *_ in panels:
+        height += 34 + 2 * (24 + n * rh) + 10
+    svg = Svg(W, height + 70)
+    n, pick, pw_walls, _ = panels[-1]
+    title = f"{n} agents through {plural(int(cap), 'check place')}: all gates done at {fmt(pw_walls['cache_off'])} s without the cache, {fmt(pw_walls['cache_on'])} s with it"
+    svg.text(20, 30, title, 16, weight="bold")
+    svg.text(20, 50, f"Each agent runs the same four steps in its own workspace, all starting together. One round per panel: the one with the median wall without the cache.", 11, MUTED)
+    lx = 20
+    for k in G_STEPS:
+        svg.rect(lx, 64, 11, 11, G_STEP_COLORS[k])
+        svg.text(lx + 15, 74, G_STEP_NAMES[k], 11)
+        lx += 15 + len(G_STEP_NAMES[k]) * 6.2 + 14
+    svg.add(f'<rect x="{lx:.1f}" y="67" width="18" height="6" fill="none" stroke="{MUTED}" stroke-width="1" stroke-dasharray="2 2"/>')
+    svg.text(lx + 22, 74, "waits for a place", 11)
+    lx += 22 + 100 + 14
+    svg.add(f'<path d="M{lx + 5:.1f} 64 L{lx + 10:.1f} 70 L{lx + 5:.1f} 76 L{lx:.1f} 70 Z" fill="{INK}"/>')
+    svg.text(lx + 14, 74, "cache hit", 11)
+    vmax, tick = nice_max(max(max(p[2].values()) for p in panels))
+    x_of = lambda v: left + v / vmax * pw
+    y = 96
+    for n, pick, walls, rs in panels:
+        y += 22
+        svg.text(20, y, f"{n} agents, round {pick}", 13, INK, weight="bold")
+        y += 12
+        for a in G_ARMS:
+            ar = [r for r in rs if r["way"] == a]
+            wsum = sum(fnum(r["log_wait_s"]) or 0 for r in ar)
+            svg.text(20, y + 14, G_ARM_NAMES[a].split(" (")[0], 12, INK, weight="bold")
+            svg.text(left, y + 14, f"all done at {fmt(walls[a])} s; waits for a place {fmt(wsum)} s in all", 11, INK, weight="bold")
+            y += 20
+            t = 0
+            while t <= vmax + 1e-9:
+                svg.line(x_of(t), y, x_of(t), y + n * rh, GRID)
+                t += tick
+            for k in range(1, n + 1):
+                yy = y + (k - 1) * rh
+                svg.text(left - 8, yy + 12, f"agent {k}", 10, MUTED, "end")
+                end = 0
+                for r in sorted((r for r in ar if r["agent"] == str(k)), key=lambda r: fnum(r["start_offset_s"])):
+                    s0, sec = fnum(r["start_offset_s"]), fnum(r["seconds"])
+                    wt, rt = fnum(r["log_wait_s"]) or 0, fnum(r["log_run_s"]) or 0
+                    end = max(end, s0 + sec)
+                    if r["cached"] == "1":
+                        cx = x_of(s0 + sec / 2)
+                        svg.add(f'<path d="M{cx:.1f} {yy + 3:.1f} L{cx + 5:.1f} {yy + 8.5:.1f} L{cx:.1f} {yy + 14:.1f} L{cx - 5:.1f} {yy + 8.5:.1f} Z" fill="{INK}"/>')
+                        continue
+                    if wt > 0:
+                        svg.add(f'<rect x="{x_of(s0):.1f}" y="{yy + 6:.1f}" width="{wt / vmax * pw:.1f}" height="5" fill="none" stroke="{MUTED}" stroke-width="1" stroke-dasharray="2 2"/>')
+                    xr = x_of(s0 + sec - rt)
+                    wr = rt / vmax * pw
+                    svg.rect(xr, yy + 2, wr, rh - 4, G_STEP_COLORS[r["step"]])
+                    if wr >= 26:
+                        svg.text(xr + wr / 2, yy + 12, fmt(rt), 9, "#ffffff", "middle", "bold")
+                svg.text(x_of(end) + 9, yy + 12, f"{fmt(end)} s", 9, MUTED)
+            y += n * rh + 4
+        t = 0
+        while t <= vmax + 1e-9:
+            svg.text(x_of(t), y + 10, fmt(t, 0 if tick >= 1 else 1), 10, MUTED, "middle")
+            t += tick
+        svg.line(left, y, left + pw, y, BORDER)
+        y += 14
+    svg.text(left + pw / 2, y + 12, "seconds from the common start; the axis starts at 0 and is the same for every row", 10, MUTED, "middle")
+    svg.text(20, svg.h - 14, machine_caption(rows, f" {rows[0]['machine']}, check capacity {cap}."), 10, MUTED)
+    README_LINES.append(f"With {n} agents and {plural(int(cap), 'check place')}, every gate was done at {fmt(pw_walls['cache_off'])} s without the cache and {fmt(pw_walls['cache_on'])} s with it (round {pick}, the median round).\n\n![{title}](docs/bench/G-queue.svg)\n")
+    return svg.write("G-queue.svg", title)
+
+
+def chart_g_real(summary):
+    rows = read("G-real.csv")
+    if not rows:
+        return
+    rows = g_one_machine(rows, summary, "G-real.csv")
+    repo, machine = rows[0]["repo"], rows[0]["machine"]
+    first, last = rows[0]["day"], rows[-1]["day"]
+    run_s = sum(fnum(r["run_s"]) for r in rows)
+    rep_s = sum(fnum(r["repeat_s"]) for r in rows)
+    runs = sum(int(r["runs"]) for r in rows)
+    reps = sum(int(r["repeat_runs"]) for r in rows)
+    on = [r for r in rows if r["day"] >= "2026-12-07"]
+    hits = sum(int(r["hits"]) for r in on)
+    hit_s = sum(fnum(r["hit_saved_s"]) for r in on)
+    base = [r for r in rows if "2026-11-11" <= r["day"] <= "2026-12-06"]
+    summary.append("## Scenario G-real, what real use repeated (row 47)\n")
+    summary.append(f"Read from a copy of `runs.log` on {machine}, {rows[0]['read_at']}. Runs of the cached check spellings in `{repo}`, {first} to {last}: {plural(runs, 'run')}, {fmt(run_s / 3600, 2)} h of run time. Passes that repeated a pass of the same command in the same directory within 10 minutes: {plural(reps, 'run')}, {fmt(rep_s / 3600, 2)} h. That is an upper limit on what the cache could skip, not a saving: a repeat on a changed tree is a miss.\n")
+    if base:
+        summary.append(f"The README baseline counts every run of every repository from 2026-11-11 to 2026-12-06: 963 of 4,793 runs, 1.95 h. The same count from this copy: {sum(int(r['all_repeat_runs']) for r in base)} of {sum(int(r['all_runs']) for r in base)} runs, {fmt(sum(fnum(r['all_repeat_s']) for r in base) / 3600, 2)} h.\n")
+    summary.append(f"Real cache hits in `{repo}` from 2026-12-07: {hits}, {fmt(hit_s, 1)} s saved. Too few to read.\n")
+    summary.append("| Day | Runs | Run time, min | Repeats | Repeat time, min | Hits |")
+    summary.append("|---|---|---|---|---|---|")
+    for r in rows:
+        summary.append(f"| {r['day']} | {r['runs']} | {fmt(fnum(r['run_s']) / 60)} | {r['repeat_runs']} | {fmt(fnum(r['repeat_s']) / 60)} | {r['hits']} |")
+    summary.append("")
+    ran_c, rep_c = "#0969da", "#bc4c00"
+    W, left, top, ph = 900, 60, 130, 230
+    pw = W - left - 30
+    svg = Svg(W, top + ph + 110)
+    title = f"{g_dur(rep_s)} of {g_dur(run_s)} of check gates repeated a pass in the same folder within 10 minutes"
+    svg.text(20, 30, title, 16, weight="bold")
+    svg.text(20, 50, f"An upper limit on what the cache could skip, not a saving: a repeat on a changed tree is a miss. {repo}, {first} to {last}.", 12, INK, weight="bold")
+    svg.rect(20, 64, 11, 11, ran_c)
+    svg.text(35, 74, "gate run time that day, minutes", 11)
+    svg.rect(230, 64, 11, 11, rep_c)
+    svg.text(245, 74, "of it, a pass that repeated a pass in the same folder within 10 minutes", 11)
+    vmax, tick = nice_max(max(fnum(r["run_s"]) / 60 for r in rows) or 1)
+    y_of = lambda v: top + ph - v / vmax * ph
+    t = 0
+    while t <= vmax + 1e-9:
+        svg.line(left, y_of(t), left + pw, y_of(t), GRID)
+        svg.text(left - 6, y_of(t) + 4, fmt(t, 0 if tick >= 1 else 1), 10, MUTED, "end")
+        t += tick
+    bw = pw / len(rows)
+    nd = lambda v: fmt(v, 0) if v >= 10 else fmt(v, 1)
+    for i, r in enumerate(rows):
+        x = left + i * bw
+        tv, rv = fnum(r["run_s"]) / 60, fnum(r["repeat_s"]) / 60
+        svg.rect(x + bw * 0.15, y_of(tv), bw * 0.7, ph - (y_of(tv) - top), ran_c)
+        svg.rect(x + bw * 0.15, y_of(rv), bw * 0.7, ph - (y_of(rv) - top), rep_c)
+        svg.text(x + bw / 2, y_of(tv) - 4, nd(tv), 9, ran_c, "middle", "bold")
+        svg.text(x + bw / 2, top + ph + 13, r["day"][5:], 8, MUTED, "middle")
+        svg.text(x + bw / 2, top + ph + 26, nd(rv), 9, rep_c, "middle", "bold")
+        if r["day"] == "2026-12-07":
+            svg.line(x, top - 14, x, top + ph, INK, 1, "4 3")
+            svg.text(x - 4, top - 4, f"cache on from 2026-12-07: {plural(hits, 'real hit')} since, {fmt(hit_s, 1)} s, too few to read", 10, INK, "end")
+    svg.line(left, top + ph, left + pw, top + ph, BORDER)
+    svg.text(left - 6, top + ph + 26, "repeat", 9, rep_c, "end")
+    svg.text(left + pw / 2, top + ph + 44, "day; minutes of gate run time, the axis starts at 0", 10, MUTED, "middle")
+    svg.text(20, svg.h - 30, "Counted: runs of the spellings with cache = true in the slots file, in folders of the repository. A cache hit ran nothing and is not counted as a run.", 10, MUTED)
+    svg.text(20, svg.h - 14, f"Read {rows[0]['read_at'][:10]} from runs.log on {machine}. wk {rows[0]['wk_version']}.", 10, MUTED)
+    README_LINES.append(f"In real use, {g_dur(rep_s)} of the {g_dur(run_s)} of {repo} check gates from {first} to {last} repeated a pass in the same folder within 10 minutes. That is the most the cache could have skipped, not what it saved.\n\n![{title}](docs/bench/G-real.svg)\n")
+    return svg.write("G-real.svg", title)
+
+
+def summary_g_readme(summary):
+    if not README_LINES:
+        return
+    summary.append("## README text for the gate cache (row 47)\n")
+    summary.append("Paste under \"Measured\" in the README once the owner's run is committed.\n")
+    summary.append("```markdown")
+    summary.extend(README_LINES)
+    summary.append("```\n")
+
+
 def main():
     summary = ["# Benchmark summary", "", "Generated by `docs/bench/chart.py` from `docs/bench/data/*.csv`. Do not edit by hand.", ""]
     made = []
-    for fn in (chart_a, chart_a_cache, chart_a_pool, chart_b, chart_c, chart_c_parallel, chart_d, chart_d_capacity, chart_e):
+    for fn in (chart_a, chart_a_cache, chart_a_pool, chart_b, chart_c, chart_c_parallel, chart_d, chart_d_capacity, chart_e, chart_g_session, chart_g_queue, chart_g_real):
         r = fn(summary)
         if r:
             made.append(r)
     recommend_row36(summary)
     summary_f(summary)
+    summary_g_readme(summary)
     summary_conditions(summary)
     with open(os.path.join(OUT, "SUMMARY.md"), "w") as f:
         f.write("\n".join(summary) + "\n")
