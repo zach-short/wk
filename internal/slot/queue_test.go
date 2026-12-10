@@ -1,6 +1,7 @@
 package slot
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -284,5 +285,112 @@ func TestQueueTheFloorGuardsAStartNotAPeak(t *testing.T) {
 	if err != nil || p != nil || !st.memLow || st.memMB != floor-3000 {
 		t.Fatalf("fourth waiter with a free place at %d MB: place %v, memLow %v at %d MB, %v; want a memory wait",
 			free, p, st.memLow, st.memMB, err)
+	}
+}
+
+// reserveQueue is the case row 36 measured: heavy capacity 3, a floor of 8192 MB, and one web
+// build taking about 3000 MB as it grows.
+func reserveQueue(t *testing.T, free int) queue {
+	t.Helper()
+	f := newFixture(t, "[slots]\nmin_free_mb = 8192\n\n[slots.heavy]\ncapacity = 3\nreserve_mb = 3000\n")
+	q := testQueue(t, f, "heavy")
+	q.memFree = func() (int, error) { return free, nil }
+	return q
+}
+
+func admitOne(t *testing.T, q queue, pid int) (*place, waitState) {
+	t.Helper()
+	tk, err := q.enqueue(record{PID: pid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tk.cancel()
+	p, st, err := q.tryAdmit(tk, record{PID: pid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p, st
+}
+
+// TestQueueReserveHoldsTheMeasuredCase: at the 13,074 MB free that the loaded mini started
+// from, the reserve admits two builds and holds the third, which is heavy 2, the capacity that
+// stayed over the floor (docs/bench/ANALYSIS.md).
+func TestQueueReserveHoldsTheMeasuredCase(t *testing.T) {
+	t.Parallel()
+	q := reserveQueue(t, 13074)
+	var held []*place
+	defer func() { releaseAll(held) }()
+	for pid := 1; pid <= 2; pid++ {
+		p, st := admitOne(t, q, pid)
+		if p == nil {
+			t.Fatalf("build %d: no place (memLow %v at %d MB, reserve %d); want a place", pid, st.memLow, st.memMB, st.reserveMB)
+		}
+		held = append(held, p)
+	}
+	p, st := admitOne(t, q, 3)
+	if p != nil {
+		held = append(held, p)
+		t.Fatal("third build took a place: 13074 - 2 x 3000 = 7074 MB is under the floor of 8192")
+	}
+	if !st.memLow || st.memMB != 13074 || st.reserveMB != 6000 || st.young != 2 {
+		t.Fatalf("wait state %+v; want memLow at 13074 MB with a 6000 MB reserve for 2 young holders", st)
+	}
+}
+
+// TestQueueReserveNeverHoldsTheFirstBuild: with no holder the reserve is 0, so a class whose
+// reserve is larger than the room over the floor still runs one build at a time.
+func TestQueueReserveNeverHoldsTheFirstBuild(t *testing.T) {
+	t.Parallel()
+	q := reserveQueue(t, 9000)
+	p, st := admitOne(t, q, 1)
+	if p == nil {
+		t.Fatalf("first build at 9000 MB over a floor of 8192: no place (%+v)", st)
+	}
+	defer func() { _ = p.release() }()
+	if p2, st := admitOne(t, q, 2); p2 != nil {
+		_ = p2.release()
+		t.Fatalf("second build at 9000 - 3000 MB took a place (%+v)", st)
+	}
+}
+
+// TestQueueReserveForgetsAnOldHolder: after the young window a holder's growth is already in
+// the vm_stat reading, so it no longer counts against the floor.
+func TestQueueReserveForgetsAnOldHolder(t *testing.T) {
+	t.Parallel()
+	q := reserveQueue(t, 10000)
+	p, _ := admitOne(t, q, 1)
+	if p == nil {
+		t.Fatal("first build: no place")
+	}
+	defer func() { _ = p.release() }()
+	if p2, _ := admitOne(t, q, 2); p2 != nil {
+		_ = p2.release()
+		t.Fatal("second build took a place while the first is young: 10000 - 3000 is under 8192")
+	}
+	old := record{PID: 1, Start: time.Now().Add(-reserveYoung - time.Second)}
+	data, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, p.path, string(data))
+	p2, st := admitOne(t, q, 2)
+	if p2 == nil {
+		t.Fatalf("second build after the first left its young window: no place (%+v)", st)
+	}
+	_ = p2.release()
+}
+
+// TestQueueReserveOffWithoutAFloor: a reserve without min_free_mb reads no memory.
+func TestQueueReserveOffWithoutAFloor(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, "[slots.heavy]\ncapacity = 2\nreserve_mb = 3000\n")
+	q := testQueue(t, f, "heavy")
+	q.memFree = func() (int, error) { t.Fatal("memory read with no floor"); return 0, nil }
+	for pid := 1; pid <= 2; pid++ {
+		p, st := admitOne(t, q, pid)
+		if p == nil {
+			t.Fatalf("build %d with no floor: no place (%+v)", pid, st)
+		}
+		defer func() { _ = p.release() }()
 	}
 }

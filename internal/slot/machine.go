@@ -24,7 +24,12 @@ type Machine struct {
 	Classes        map[string]Class // [slots.<name>]
 }
 
-type Class struct{ Capacity int }
+// Class is [slots.<name>]. ReserveMB is an estimate of one run's peak memory: under a floor,
+// each holder younger than reserveYoung counts against free memory by this much (row 44).
+type Class struct {
+	Capacity  int
+	ReserveMB int
+}
 
 const (
 	orderFIFO = "fifo"
@@ -94,7 +99,8 @@ func decodeSlotsKey(md *toml.MetaData, name string, prim toml.Primitive, m *Mach
 		return fmt.Errorf("unknown keys: slots.%s", name)
 	}
 	var c struct {
-		Capacity int `toml:"capacity"`
+		Capacity  int `toml:"capacity"`
+		ReserveMB int `toml:"reserve_mb"`
 	}
 	if err := md.PrimitiveDecode(prim, &c); err != nil {
 		return fmt.Errorf("slots.%s: %w", name, err)
@@ -133,6 +139,9 @@ func (m Machine) validate() error {
 		}
 		if m.Classes[name].Capacity < 1 {
 			return fmt.Errorf("slots.%s.capacity %d must be 1 or more", name, m.Classes[name].Capacity)
+		}
+		if m.Classes[name].ReserveMB < 0 {
+			return fmt.Errorf("slots.%s.reserve_mb %d must be 0 or more", name, m.Classes[name].ReserveMB)
 		}
 	}
 	return nil

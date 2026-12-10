@@ -18,13 +18,14 @@ min_free_mb = 2048
 
 [slots.heavy]
 capacity = 1
+reserve_mb = 3000
 
 [slots.check]
 capacity = 2
 `)
 	m, found, err := LoadMachine(f.home)
 	want := Machine{Dir: filepath.Join(f.home, "places"), Order: "any", MaxWaitSeconds: 30, MinFreeMB: 2048,
-		Classes: map[string]Class{"heavy": {Capacity: 1}, "check": {Capacity: 2}}}
+		Classes: map[string]Class{"heavy": {Capacity: 1, ReserveMB: 3000}, "check": {Capacity: 2}}}
 	if err != nil || !found || !reflect.DeepEqual(m, want) {
 		t.Fatalf("LoadMachine = %+v, %v, %v; want %+v", m, found, err, want)
 	}
@@ -55,6 +56,7 @@ func TestLoadMachineRefuses(t *testing.T) {
 		{"relative dir", "[slots]\ndir = \"slots\"\n", "must be an absolute path"},
 		{"negative wait", "[slots]\nmax_wait_seconds = -1\n", "slots.max_wait_seconds -1"},
 		{"negative memory", "[slots]\nmin_free_mb = -1\n", "slots.min_free_mb -1"},
+		{"negative reserve", "[slots.heavy]\ncapacity = 1\nreserve_mb = -1\n", "slots.heavy.reserve_mb -1"},
 		{"zero capacity", "[slots.heavy]\ncapacity = 0\n", "slots.heavy.capacity 0"},
 		{"no capacity", "[slots.heavy]\n", "slots.heavy.capacity 0"},
 		{"class name with a dot", "[slots.\"a.b\"]\ncapacity = 1\n", "a class name holds only"},

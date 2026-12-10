@@ -130,3 +130,23 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -rac
 ```
 
 Then commit, push `wk/44`, and report the branch and the hash. The owner sees the new wait line on stderr when a build is held, and can check it with `wk run --slot heavy -- sleep 1` on a machine under the floor.
+
+## Close out (2026-12-10)
+
+**Owner's answer (2026-12-10):** build option C, Reserve, with the README change of A.
+
+**Built.** `[slots.<class>] reserve_mb` (default 0, off) in `internal/slot/machine.go`, validated as 0 or more. In `admits` (`internal/slot/queue.go`), under a floor, a waiter needs `free - reserve_mb x young >= min_free_mb`, where `young` counts the holders of its class whose place record started less than `reserveYoung` (60 s, a constant) ago. A holder with an unreadable record is not counted. A failed memory read still admits the run with one warning. The wait line in `internal/slot/run.go` names the reserve when the reserve made the wait. The README dial table now says the floor delays a start and does not bound a peak, and a new section "The memory floor" gives the row 36 numbers, the rule, its costs and the older-binary warning.
+
+**Tests that failed before the change:** `TestLoadMachineReadsEveryDial` and the `negative reserve` case of `TestLoadMachineRefuses` (`machine_test.go`); `TestQueueReserveHoldsTheMeasuredCase`, `TestQueueReserveNeverHoldsTheFirstBuild`, `TestQueueReserveForgetsAnOldHolder`, `TestQueueReserveOffWithoutAFloor` (`queue_test.go`); `TestRunReserveLine` (`run_test.go`). The package did not build against them before the change.
+
+**Older binary.** The installed wk 0.3.2 refuses a `machine.toml` that holds `reserve_mb` and runs every `wk run --slot` unslotted, with all caps gone. Release this build and run `brew upgrade wk` on both Macs before `reserve_mb` goes into either `machine.toml`.
+
+**Not done here, for the owner:** the release, and the value. The measured value for a web build on the mini is about 3000 MB (`reserve_mb = 3000` under `[slots.heavy]`). The check classes were not measured.
+
+**Owner check, after the upgrade.** On the mini, with `min_free_mb = 8192` and `[slots.heavy] reserve_mb = 3000`, start one heavy build, and within 60 s run this while free memory is under 11,192 MB:
+
+```bash
+wk run --slot heavy -- sleep 1
+```
+
+Expected on stderr: `wk run: waiting for a heavy place: <n> MB free less a 3000 MB reserve for 1 heavy run under 60 s old, under slots.min_free_mb 8192`, then `took a heavy place after ...` once the first build is 60 s old or memory rises.

@@ -215,7 +215,8 @@ The dials, with the values ezhomesteading uses:
 | `slots.dir` | machine | `<WK_HOME>/slots`, written out as an absolute path | Where the places, the queue and the logs live |
 | `slots.order` | machine | `fifo` | `fifo` admits in arrival order; `any` takes no ticket, and any waiter may take a free place |
 | `slots.max_wait_seconds` | machine | 0, no limit | Above 0, a wait of that length ends with exit 75 |
-| `slots.min_free_mb` | machine | 0, off | Above 0, a waiter also waits until free, inactive and speculative memory (`vm_stat`) reaches it |
+| `slots.min_free_mb` | machine | 0, off | Above 0, a waiter also waits until free, inactive and speculative memory (`vm_stat`) reaches it. It is read when a run asks for a place and not while runs hold one, so it delays a start and does not bound a peak; see "The memory floor" |
+| `slots.<class>.reserve_mb` | machine | 0, off | One run's peak memory, as an estimate. Under `slots.min_free_mb`, each holder of the class that started less than 60 s ago counts against free memory by this much |
 | `slots.heavy.capacity` | machine | 1 | Runs of class `heavy` at once |
 | `slots.check.capacity` | machine | 2 | Runs of class `check` at once |
 | `slots.match`, class `heavy` | slots file | `next build`, `bun run build`, `bun run e2e`, `playwright test`, `go run ./cmd/lintgate`, `bunx next build`, `bunx playwright test` | The spellings that take a heavy place |
@@ -228,6 +229,18 @@ The dials, with the values ezhomesteading uses:
 | `cache.env` | slots file | `[]` | Variables, past `PATH`, whose values are part of the cache key |
 
 No class name or spelling is built into wk. An unknown key in either file is an error, so a typo never drops a gate in silence. A spelling may be listed once only, a class name may hold only letters, digits, `-` and `_`, and a `trim_after` path must be relative and hold no `..`, `cache.ttl_hours` must be above 0, and each `cache.env` entry must be a variable name.
+
+### The memory floor
+
+`slots.min_free_mb` is read once, when a waiter asks for a place. Nothing reads memory while a run holds its place, and wk never stops or pauses a run. So runs admitted within a few seconds of each other all pass the same reading, before any of them has taken memory, and then grow together. On 2026-12-10, on a Mac mini with about 34 GB held by another process, six web builds at heavy capacity 3 started at 13,074 MB free, over a floor of 8,192 MB, and took free memory to 5,013 MB. One web build took about 2,700 to 2,950 MB and reached its peak about 30 s into a 36 s run (`docs/bench/ANALYSIS.md`, `docs/bench/data/D-capacity-samples.csv`).
+
+`reserve_mb` on a class closes that gap. A waiter needs free memory less `reserve_mb` for each holder of its class that started less than 60 s ago to stay at or over the floor. After 60 s a holder's growth is already in the `vm_stat` reading. With `reserve_mb = 3000` the case above admits two builds and holds the third, and heavy 2 kept free memory at 8,280 MB or more in the same run. With no holder the reserve is 0, so a reserve larger than the room over the floor makes the class run one build at a time and never makes it wait for nothing. On a quiet machine the reserve costs no wait: at 27,031 MB free, two young holders still leave 21,031 MB over a floor of 8,192. An estimate that is too low lets the floor be passed by less than before. One that is too high makes builds wait while memory would have held. Without `slots.min_free_mb` the reserve does nothing. The wait line names it:
+
+```
+wk run: waiting for a heavy place: 13074 MB free less a 6000 MB reserve for 2 heavy runs under 60 s old, under slots.min_free_mb 8192
+```
+
+A wk older than this key refuses the whole `machine.toml` when it meets `reserve_mb`, and then runs every `wk run --slot` unslotted, with `unknown keys: slots.heavy.reserve_mb` on stderr. The command still runs, but every cap on that machine is gone. Upgrade wk on every machine that reads the file before you add the key.
 
 ### Skip a gate that already passed
 
