@@ -1,12 +1,14 @@
 #!/bin/sh
 # The row 19 benchmark. See docs/bench/METHOD.md for what each scenario measures and why.
 #
-#   sh docs/bench/run.sh --scenario A|A-cache|A-pool|B|C|C-parallel|D|D-capacity|E|F [--fresh]
+#   sh docs/bench/run.sh --scenario A|A-cache|A-pool|B|C|C-parallel|D|D-capacity|E|F|G|G-queue|G-real [--fresh]
 #
 # BENCH_DATA where the CSVs go (default: docs/bench/data)
 # RUNS       run every scenario this many times instead (a smoke test)
 # BENCH_DIR  scratch directory for the clone and WK_HOME (made on first use; --fresh remakes it)
 # SRC        the repository to clone (default: the ezhomesteading main checkout)
+# BENCH_CFG_DIR  where ezhomesteading.toml and ezhomesteading.slots.toml are read from (default: ~/.wk).
+#            For a Mac with no live ezhomesteading config, such as the MacBook: its archive folder.
 # WK         the installed wk binary (default: /opt/homebrew/opt/wk/bin/wk)
 #
 # Row 36 (C-parallel, D-capacity) reads these; the defaults are the mini's run:
@@ -22,6 +24,19 @@
 # D_PRE_SWAP_MAX_MB   swap used is over this (default: 1024)
 # D_PRE_FREE_MIN_PCT  the memory_pressure free percent is under this (default: 50)
 # D_PRE_PROC_MAX_MB   one process holds more than this resident (default: 8192)
+#
+# Row 47 (G, G-queue, G-real), the gate cache. METHOD.md, "Scenario G", has the design:
+# G_GATES    the gates of one step, "dir|command" separated by ";", each a cached check spelling
+#            (default: "web|bunx tsc --noEmit;web|bun run lint")
+# G_EDIT     the tracked file that the edit step changes and the revert step restores
+#            (default: web/app/layout.tsx)
+# G_RUNS     G rounds (default: 8)
+# G_QUEUE_N  G-queue agent counts (default: "4 8")
+# G_QUEUE_RUNS  G-queue rounds (default: 3)
+# G_CHECK_CAP   the check capacity in the scratch machine.toml (default: the live value)
+# G_REAL_LOG    the runs.log that G-real copies and reads (default: ~/.wk/slots/runs.log)
+# G_REAL_FROM   the first day G-real counts (default: 2026-11-11)
+# G_REAL_REPO   the repository folder name whose runs G-real counts (default: ezhomesteading)
 #
 # The gate commands below run inside this script on purpose: the owner allowed it on
 # 2026-11-21 for the benchmark only, so the live PreToolUse hook does not wrap them in the
@@ -47,16 +62,17 @@ while [ $# -gt 0 ]; do
 		echo "$js $(perl -MTime::HiRes=time -e 'printf "%.3f", time') $e" > "$4"
 		exit 0
 		;;
-	*) echo "usage: sh run.sh --scenario A|A-cache|A-pool|B|C|C-parallel|D|D-capacity|E|F [--fresh]" >&2; exit 2 ;;
+	*) echo "usage: sh run.sh --scenario A|A-cache|A-pool|B|C|C-parallel|D|D-capacity|E|F|G|G-queue|G-real [--fresh]" >&2; exit 2 ;;
 	esac
 done
-[ -n "$SCENARIO" ] || { echo "usage: sh run.sh --scenario A|A-cache|A-pool|B|C|C-parallel|D|D-capacity|E|F [--fresh]" >&2; exit 2; }
+[ -n "$SCENARIO" ] || { echo "usage: sh run.sh --scenario A|A-cache|A-pool|B|C|C-parallel|D|D-capacity|E|F|G|G-queue|G-real [--fresh]" >&2; exit 2; }
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 DATA=${BENCH_DATA:-$HERE/data}
 BENCH_DIR=${BENCH_DIR:-/private/tmp/wk-bench}
 SRC=${SRC:-/Users/zachshort/Developer/dan-short/ezhomesteading}
 WK=${WK:-/opt/homebrew/opt/wk/bin/wk}
+CFG_DIR=${BENCH_CFG_DIR:-$HOME/.wk}
 B="$BENCH_DIR/ezh-bench"
 H="$BENCH_DIR/wkhome"
 # Row 34: one scratch WK_HOME per cache arm, each with its own template and template.json.
@@ -121,12 +137,12 @@ setup() {
 	fi
 	if [ ! -f "$H/ezh-bench.base.toml" ]; then
 		mkdir -p "$H/slots"
-		sed '1s|.*|# Bench copy of ~/.wk/ezhomesteading.toml. Values unchanged.|' "$HOME/.wk/ezhomesteading.toml" > "$H/ezh-bench.base.toml"
-		cp "$HOME/.wk/ezhomesteading.slots.toml" "$H/ezh-bench.slots.toml"
+		sed '1s|.*|# Bench copy of ~/.wk/ezhomesteading.toml. Values unchanged.|' "$CFG_DIR/ezhomesteading.toml" > "$H/ezh-bench.base.toml"
+		cp "$CFG_DIR/ezhomesteading.slots.toml" "$H/ezh-bench.slots.toml"
 		sed "s|^dir = .*|dir = \"$H/slots\"|" "$HOME/.wk/machine.toml" > "$H/machine.toml"
 		cp "$H/ezh-bench.base.toml" "$H/ezh-bench.toml"
 	fi
-	"$WK" --repo "$B" config show 2>&1 | head -1 | grep -q '(found)' || { echo "run.sh: wk config not found under $H" >&2; exit 1; }
+	"$WK" --repo "$B" config show 2>/dev/null | head -1 | grep -q '(found)' || { echo "run.sh: wk config not found under $H" >&2; exit 1; }
 	WKV=$(wkv); WKC=$(wkc); EZHC=$(git -C "$B" rev-parse --short=12 HEAD)
 	if [ -f "$H/version" ]; then
 		[ "$(cat "$H/version")" = "$WKV $WKC" ] || { echo "run.sh: wk changed from $(cat "$H/version") to $WKV $WKC; refusing" >&2; exit 1; }
@@ -250,7 +266,7 @@ cache_cfg() {
 		"$H/ezh-bench.base.toml" | awk -v f="$3" '{print} /^path = / && f == 1 {print "follow_base = true"}' > "$1/ezh-bench.toml"
 	printf '\n[new]\nmax_parallel = 2\n\n[[template.build]]\ndir = "web"\nrun = ["bun", "run", "build"]\n' >> "$1/ezh-bench.toml"
 	grep -q '"web/.next/cache"\]$' "$1/ezh-bench.toml" || { echo "run.sh: clone_dirs edit failed in $1" >&2; exit 1; }
-	WK_HOME="$1" "$WK" --repo "$B" config show 2>&1 | head -1 | grep -q '(found)' || { echo "run.sh: wk config not found under $1" >&2; exit 1; }
+	WK_HOME="$1" "$WK" --repo "$B" config show 2>/dev/null | head -1 | grep -q '(found)' || { echo "run.sh: wk config not found under $1" >&2; exit 1; }
 }
 
 # stale_commit: the newest first-parent commit at least 24 hours older than HEAD whose
@@ -845,6 +861,235 @@ scenario_D_capacity() {
 	done
 	EXTRA_HEAD=""; EXTRA_VALS=""
 	clean
+}
+
+# Row 47. The gate cache. Its own WK_HOME, so the scratch gate-cache, runs.log and template of
+# these scenarios are apart from the other scenarios'. The config is the bench config with no
+# [[template.build]] and no cloned web/.next/cache, so no step of G starts a web build, and an
+# empty pool, so every workspace comes from the template.
+G_HOME="$BENCH_DIR/wkhome-g"
+G_GATES=${G_GATES:-web|bunx tsc --noEmit;web|bun run lint}
+G_EDIT=${G_EDIT:-web/app/layout.tsx}
+G_STEPS="cold repeat edit revert"
+
+g_cfg() {
+	mkdir -p "$G_HOME/slots"
+	sed "s|^dir = .*|dir = \"$G_HOME/slots\"|" "$HOME/.wk/machine.toml" > "$G_HOME/machine.toml"
+	if [ -n "${G_CHECK_CAP:-}" ]; then
+		awk -v n="$G_CHECK_CAP" '/^\[/ {sec = $0} sec == "[slots.check]" && /^capacity = / {$0 = "capacity = " n} {print}' "$G_HOME/machine.toml" > "$G_HOME/machine.toml.new" &&
+			mv "$G_HOME/machine.toml.new" "$G_HOME/machine.toml"
+	fi
+	G_CAP=$(awk '/^\[/ {sec = $0} sec == "[slots.check]" && /^capacity = / {print $3}' "$G_HOME/machine.toml")
+	[ -n "$G_CAP" ] || { echo "run.sh: no [slots.check] capacity in $G_HOME/machine.toml" >&2; exit 1; }
+	[ -z "${G_CHECK_CAP:-}" ] || [ "$G_CAP" = "$G_CHECK_CAP" ] || { echo "run.sh: check capacity edit failed" >&2; exit 1; }
+	cp "$H/ezh-bench.slots.toml" "$G_HOME/ezh-bench.slots.toml"
+	grep -q '^cache = true' "$G_HOME/ezh-bench.slots.toml" || { echo "run.sh: the slots file caches no spelling" >&2; exit 1; }
+	awk '/^\[\[template\.build\]\]/ {skip = 1; next} /^\[/ {skip = 0} !skip' "$H/ezh-bench.base.toml" |
+		sed -e "s|^path = .*|path = \".claude/worktrees/wk-template-g\"|" \
+			-e 's|, "web/.next/cache"||' \
+			-e 's/^sparse_size = .*/sparse_size = 0/' \
+			-e 's/^size = .*/size = 0/' \
+			-e '1s|.*|# Bench config for row 47: the mini config with no template build and no cloned web/.next/cache.|' > "$G_HOME/ezh-bench.toml"
+	! grep -v '^ *#' "$G_HOME/ezh-bench.toml" | grep -q 'template\.build\|web/\.next/cache' || { echo "run.sh: template build edit failed in $G_HOME" >&2; exit 1; }
+	WK_HOME="$G_HOME" "$WK" --repo "$B" config show 2>/dev/null | head -1 | grep -q '(found)' || { echo "run.sh: wk config not found under $G_HOME" >&2; exit 1; }
+	if ! worktrees | grep -q '/wk-template-g$'; then
+		WK_HOME="$G_HOME" "$WK" --repo "$B" template refresh >"$LOGS/template-g.log" 2>&1 || { echo "run.sh: G template failed, see $LOGS/template-g.log" >&2; exit 1; }
+	fi
+	git -C "$B" cat-file -e "HEAD:$G_EDIT" || { echo "run.sh: G_EDIT $G_EDIT is not tracked" >&2; exit 1; }
+	MACH=$(machine_label)
+	EXTRA_HEAD="machine,agents,agent,gate,start_offset_s,cached,log_wait_s,log_run_s,check_capacity"
+	export WK_HOME="$G_HOME"
+}
+
+# g_ws <n>: a workspace from the G template; sets W.
+g_ws() {
+	W=$(WK_HOME="$G_HOME" "$WK" --repo "$B" new "$1" 2>"$LOGS/make-$1.log") || { echo "run.sh: wk new $1 failed, see $LOGS/make-$1.log" >&2; exit 1; }
+}
+
+# g_steps <arm> <workspace> <out file>: the four steps, each running every gate of G_GATES
+# through wk run --slot check, one after another. Writes one line per gate run:
+# step|gate|start|end|exit|cached|log wait|log run. The arm cache_off sets WK_RUN_NO_CACHE=1.
+g_steps() {
+	ga=$1; gw=$2; gout=$3; : > "$gout"; : > "$gout.log"
+	for st in $G_STEPS; do
+		case "$st" in
+		edit) printf '\n// wk bench edit\n' >> "$gw/$G_EDIT" ;;
+		revert) git -C "$gw" checkout -q -- "$G_EDIT" ;;
+		esac
+		old_ifs=$IFS; IFS=';'; set -f
+		for g in $G_GATES; do
+			IFS=$old_ifs
+			gd=${g%%|*}; gc=${g#*|}
+			gp="$gw/$gd"; [ "$gd" = . ] && gp=$gw
+			js=$(now)
+			if [ "$ga" = cache_off ]; then
+				(cd "$gp" && WK_RUN_NO_CACHE=1 "$WK" run --slot check -- $gc) >>"$gout.log" 2>&1
+			else
+				(cd "$gp" && "$WK" run --slot check -- $gc) >>"$gout.log" 2>&1
+			fi
+			ge=$?; je=$(now)
+			gl=$(grep -F "	dir=$gp	cmd=$gc" "$G_HOME/slots/runs.log" | tail -1)
+			gcached=0; case "$gl" in *"	cached=1"*) gcached=1 ;; esac
+			gwait=$(echo "$gl" | sed -n 's/.*	wait=\([0-9.]*\)s	.*/\1/p')
+			grun=$(echo "$gl" | sed -n 's/.*	run=\([0-9.]*\)s	.*/\1/p')
+			echo "$st|$gd: $gc|$js|$je|$ge|$gcached|$gwait|$grun" >> "$gout"
+			IFS=';'
+		done
+		IFS=$old_ifs; set +f
+	done
+}
+
+# g_rows <arm> <round> <out file> <t0 or empty> <agents> <agent> <flag>: one CSV row per line of
+# g_steps; start_offset_s is the run's start from t0.
+g_rows() {
+	while IFS='|' read -r st gname js je ge gcached gwait grun; do
+		off=""; [ -n "$4" ] && off=$(sub "$js" "$4")
+		EXTRA_VALS="$MACH,$5,$6,$gname,$off,$gcached,$gwait,$grun,$G_CAP"
+		row "$1" "$2" "$st" "$(sub "$je" "$js")" "" "" "$ge" "$RUN_AT" "$7"
+	done < "$3"
+}
+
+# Scenario G: one agent's session in one workspace, cache on and cache off, interleaved, the
+# arm that goes first turned each round. A new workspace for every arm of every round, so each
+# cold step is a true first run in its directory.
+scenario_G() {
+	g_cfg
+	for r in $(runs "${G_RUNS:-8}"); do
+		for arm in $(rotate $((r - 1)) cache_off cache_on); do
+			clean; next_n; g_ws "$N"
+			start_run
+			fl=$RUN_FLAG; [ "$r" = 1 ] && fl="${fl:+$fl;}first_run"
+			g_steps "$arm" "$W" "$LOGS/G-$arm-$r"
+			g_rows "$arm" "$r" "$LOGS/G-$arm-$r" "" 1 1 "$fl"
+		done
+	done
+	clean
+	EXTRA_HEAD=""; EXTRA_VALS=""
+}
+
+# Scenario G-queue: N agents, each in its own workspace, start the same session at the same
+# moment through the check slot. The workspaces are made before the clock starts.
+scenario_G_queue() {
+	g_cfg
+	for n in ${G_QUEUE_N:-4 8}; do
+		for r in $(runs "${G_QUEUE_RUNS:-3}"); do
+			for arm in $(rotate $((r - 1)) cache_off cache_on); do
+				clean
+				ws=""
+				for k in $(seq 1 "$n"); do next_n; g_ws "$N"; ws="$ws $W"; done
+				start_run
+				fl=$RUN_FLAG; [ "$r" = 1 ] && fl="${fl:+$fl;}first_run"
+				jd="$LOGS/Gq-$n-$arm-$r"; rm -rf "$jd"; mkdir -p "$jd"
+				s=$(now)
+				k=0
+				for w in $ws; do
+					k=$((k + 1))
+					g_steps "$arm" "$w" "$jd/$k" &
+				done
+				wait
+				t=$(now)
+				for k in $(seq 1 "$n"); do g_rows "$arm" "$r" "$jd/$k" "$s" "$n" "$k" "$fl"; done
+				EXTRA_VALS="$MACH,$n,,,,,,,$G_CAP"
+				row "$arm" "$r" wall "$(sub "$t" "$s")" "" "" 0 "$RUN_AT" "$fl"
+			done
+		done
+	done
+	clean
+	EXTRA_HEAD=""; EXTRA_VALS=""
+}
+
+# Scenario G-real: per day, the runs of the cached check spellings in the real runs.log, and the
+# passes among them that repeat a pass of the same command in the same directory within 10
+# minutes. The log is copied first and only the copy is read. Writes G-real.csv anew.
+scenario_G_real() {
+	mkdir -p "$BENCH_DIR/logs-copy"
+	cp "${G_REAL_LOG:-$HOME/.wk/slots/runs.log}" "$BENCH_DIR/logs-copy/runs.log" || exit 1
+	python3 -I - "$BENCH_DIR/logs-copy/runs.log" "$CFG_DIR/ezhomesteading.slots.toml" "$DATA/G-real.csv" \
+		"${G_REAL_FROM:-2026-11-11}" "${G_REAL_REPO:-ezhomesteading}" "$(machine_label)" "$WKV" <<'PY'
+import csv, datetime, sys, tomllib
+log, slots, out, first, repo, machine, wkv = sys.argv[1:]
+with open(slots, "rb") as f:
+    entries = tomllib.load(f).get("slots", {}).get("match", [])
+spellings = sorted(((e["spelling"].split(), e) for e in entries), key=lambda s: -len(s[0]))
+
+
+def cached(cls, words):
+    for sw, e in spellings:
+        if words[: len(sw)] == sw:
+            return bool(e.get("cache")) and e.get("class") == cls
+    return False
+
+
+def in_repo(d):
+    return f"/{repo}/" in d + "/"
+
+
+runs, hits = [], []
+for line in open(log, errors="replace"):
+    parts = line.rstrip("\n").split("\t")
+    try:
+        end = datetime.datetime.fromisoformat(parts[0])
+        kv = dict(p.split("=", 1) for p in parts[1:] if "=" in p)
+        run_s = float(kv["run"].rstrip("s"))
+        wait_s = float(kv["wait"].rstrip("s"))
+        d, cmd, cls, ex = kv["dir"], " ".join(kv["cmd"].split()), kv["class"], kv["exit"]
+    except (ValueError, KeyError, IndexError):
+        continue
+    if end.date().isoformat() < first:
+        continue
+    r = {"end": end, "start": end - datetime.timedelta(seconds=run_s), "run": run_s, "wait": wait_s, "dir": d, "cmd": cmd, "exit": ex}
+    r["queued"] = r["start"] - datetime.timedelta(seconds=wait_s)
+    r["day"] = end.date().isoformat()
+    r["ours"] = in_repo(d) and cached(cls, cmd.split())
+    if kv.get("cached") == "1":
+        r["saved"] = float(kv.get("saved", "0").rstrip("s"))
+        hits.append(r)
+    else:
+        runs.append(r)
+
+# A repeat: a pass issued within 10 minutes of the end of the last pass of the same command in
+# the same directory, and not issued while that pass still ran. wk stats counts its repeats the
+# same way, on every run; here the run before must be a pass too.
+by_key = {}
+for r in sorted(runs, key=lambda r: (r["queued"], r["start"], r["end"])):
+    by_key.setdefault((r["dir"], r["cmd"]), []).append(r)
+for rs in by_key.values():
+    for a, b in zip(rs, rs[1:]):
+        gap = (b["queued"] - a["end"]).total_seconds()
+        b["repeat"] = a["exit"] == "0" and b["exit"] == "0" and 0 <= gap <= 600
+
+days = {}
+for r in runs:
+    d = days.setdefault(r["day"], dict.fromkeys(("runs", "run_s", "repeats", "repeat_s", "all_runs", "all_repeats", "all_repeat_s", "hits", "hit_saved_s"), 0))
+    d["all_runs"] += 1
+    if r.get("repeat"):
+        d["all_repeats"] += 1
+        d["all_repeat_s"] += r["run"]
+    if r["ours"]:
+        d["runs"] += 1
+        d["run_s"] += r["run"]
+        if r.get("repeat"):
+            d["repeats"] += 1
+            d["repeat_s"] += r["run"]
+for h in hits:
+    if in_repo(h["dir"]):
+        d = days.setdefault(h["day"], dict.fromkeys(("runs", "run_s", "repeats", "repeat_s", "all_runs", "all_repeats", "all_repeat_s", "hits", "hit_saved_s"), 0))
+        d["hits"] += 1
+        d["hit_saved_s"] += h["saved"]
+if not days:
+    sys.exit("run.sh: no runs in the log from " + first)
+day = datetime.date.fromisoformat(first)
+last = max(datetime.date.fromisoformat(max(days)), datetime.date.today())
+with open(out, "w") as f:
+    w = csv.writer(f, lineterminator="\n")
+    w.writerow(["scenario", "day", "runs", "run_s", "repeat_runs", "repeat_s", "hits", "hit_saved_s", "all_runs", "all_repeat_runs", "all_repeat_s", "repo", "machine", "wk_version", "read_at"])
+    read_at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    while day <= last:
+        d = days.get(day.isoformat(), dict.fromkeys(("runs", "run_s", "repeats", "repeat_s", "all_runs", "all_repeats", "all_repeat_s", "hits", "hit_saved_s"), 0))
+        w.writerow(["G-real", day.isoformat(), d["runs"], f"{d['run_s']:.1f}", d["repeats"], f"{d['repeat_s']:.1f}", d["hits"], f"{d['hit_saved_s']:.1f}",
+                    d["all_runs"], d["all_repeats"], f"{d['all_repeat_s']:.1f}", repo, machine, wkv, read_at])
+        day += datetime.timedelta(days=1)
+PY
 }
 
 setup

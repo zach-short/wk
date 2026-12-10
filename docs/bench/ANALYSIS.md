@@ -155,6 +155,34 @@ The copied Stop-hook log has 251 gates with a `ran=` folder, from 2026-11-11 to 
 
 The count is an upper bound, with a limit: the log stamps only each gate's end. Two gates whose ends are 60 s apart may not overlap, and two long gates can overlap with ends further apart. On this evidence overlap is rare and came in one burst, which closes option B of `gate-contract/SCOPE.md` as the row proposed: the Stop hook stays outside `wk run`.
 
+## The gate cache (row 47)
+
+Not run yet. On 2026-12-10 this row built scenarios G, G-queue and G-real and their charts, and proved them with a smoke run whose data was not committed. The owner runs the timed measurement on a quiet machine with the commands at the end of `METHOD.md`, "Scenario G". Every figure then comes from `SUMMARY.md`, which `chart.py` writes from `data/G.csv`, `data/G-queue.csv` and `data/G-real.csv`. Fill in this section from those sections of `SUMMARY.md` and change no rule of `METHOD.md` after the data is seen.
+
+### One agent's session (`G-session.svg`, `SUMMARY.md` "Scenario G")
+
+To fill from the data: the session time without and with the cache, the paired saving with its sign test, the hits of steps 2 and 4, and the cost of a miss in steps 1 and 3. If the cost of the misses in a session is more than the time the hits saved, say that first.
+
+### Several agents (`G-queue.svg`, `SUMMARY.md` "Scenario G-queue")
+
+To fill from the data: per number of agents, the wall and the wait of the runs that missed, without and with the cache, and the check capacity of the run. With 8 check places on the mini, 4 or 8 agents do not wait, so there the cache cannot cut a wait; say so if that is what the data shows.
+
+### What real use repeats (`G-real.svg`, `SUMMARY.md` "Scenario G-real")
+
+To fill from the data: the repeated hours of the cached check spellings against their total, the same count over every run set against the README baseline of 963 of 4,793 runs, and the real hits since 2026-12-07 as a count, which is too small to read. The repeated hours are an upper limit on what the cache could skip, not a saving.
+
+### Where the cache does not help
+
+These follow from how the cache works (README, "Skip a gate that already passed"). The run gives a number to each one it measures.
+
+- A first run. Nothing is stored for a new directory, so the first gate of every workspace runs in full and pays the tree hash on top (steps 1 of G, the cost of a miss).
+- A changed tree. Any edit, tracked or untracked and not ignored, is a new key and a full run plus the hash (step 3 of G). Most gate runs in an agent's loop follow an edit.
+- Another agent. The key holds the absolute directory, so one agent's pass never serves another workspace, even on the same tree. Every agent of G-queue pays its own first run.
+- A failing gate. A failure is never stored and always runs again.
+- A heavy build. The build spellings are not cached on either Mac, so the longest gates gain nothing.
+- A gate that reads ignored files. An ignored file (`.env`, `node_modules`, a build output) is not in the key, so a change there does not run the gate again. That is a risk to a result, not a gain, and it is why `cache` stays off for such gates.
+- A machine with free places. A hit saves a wait only when another agent waits; with more places than agents, as on the mini at check 8, there is no wait to save.
+
 ## Findings for later rows
 
 - The sparse workspace misses `max_mb_per_workspace = 120` (205.6 MiB). The threshold or the sparse rule needs a decision.
@@ -178,3 +206,4 @@ The count is an upper bound, with a limit: the log stamps only each gate's end. 
 - The true lengths of the Stop-hook gates, because the log has no start time (question 12).
 - Any other machine. Row 36 planned the MacBook, and it did not run, because ezhomesteading is no longer on the MacBook.
 - Row 36: heavy capacity 1 on the mini, and any heavy capacity on a quiet mini. Row 43 did not measure it either: its preflight refused on 2026-12-10 (see its section).
+- Row 47: the gate cache, until the owner runs scenarios G, G-queue and G-real (see "The gate cache (row 47)").

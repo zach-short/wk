@@ -8,7 +8,7 @@ The tier is Default: `Open` runs in every command, some of them while other lock
 
 ## Orientation
 
-You extend row 45, which extended row 42. Read in this order: `CLAUDE.md`, `docs/conventions-go.md`, then in `internal/wk/new.go` `underAdminLock`, `adminLockFile` and `adminWaitNotice`; in `internal/wk/hook.go` `resolveLocked`, `takeAdminLockBounded` and `hookAdminWait`; `Open` in `internal/wk/env.go`; `Resolve` and `mainCheckout` in `internal/gitx/gitx.go`; then the close-out of `passoff/45-guard-the-other-git-worktree-calls-with-the.md` (or its archived copy under `~/Developer/zach-short/archive/wk/passoff/` once it is folded).
+You extend row 45, which extended row 42. Read in this order: `CLAUDE.md`, `docs/conventions-go.md`, then in `internal/wk/new.go` `underAdminLock`, `adminLockFile` and `adminWaitNotice`; in `internal/wk/hook.go` `resolveLocked`, `takeAdminLockBounded` and `hookAdminWait`; `Open` in `internal/wk/env.go`; `Resolve` and `mainCheckout` in `internal/gitx/gitx.go`; then the close-out of `~/Developer/zach-short/archive/wk/passoff/45-guard-the-other-git-worktree-calls-with-the.md` (or its archived copy under `~/Developer/zach-short/archive/wk/passoff/` once it is folded).
 
 The session rules, in full:
 
