@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/zach-short/wk/internal/flock"
 )
 
 func testQueue(t *testing.T, f fixture, class string) queue {
@@ -220,5 +222,67 @@ func TestTicketNamesSortBySeq(t *testing.T) {
 	t.Parallel()
 	if a, b := ticketName(9), ticketName(10); a >= b || filepath.Ext(a) != ticketSuffix {
 		t.Fatalf("ticket names %q and %q do not sort by seq", a, b)
+	}
+}
+
+// TestQueueTheFloorGuardsAStartNotAPeak pins the mechanism of row 44: the memory floor is read
+// only when a waiter asks for a place. Three waiters that ask while free memory is just over the
+// floor all start, because none of them has taken memory yet, and nothing reads memory again
+// once they hold their places. Only a later waiter sees the drop.
+func TestQueueTheFloorGuardsAStartNotAPeak(t *testing.T) {
+	t.Parallel()
+	const floor = 8192
+	f := newFixture(t, "[slots]\nmin_free_mb = 8192\n\n[slots.heavy]\ncapacity = 3\n")
+	q := testQueue(t, f, "heavy")
+	free, reads := floor+1, 0
+	q.memFree = func() (int, error) {
+		reads++
+		return free, nil
+	}
+	var held []*place
+	defer func() { releaseAll(held) }()
+	var tickets []*ticket
+	for pid := 1; pid <= 3; pid++ {
+		tk, err := q.enqueue(record{PID: pid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tk.cancel()
+		tickets = append(tickets, tk)
+	}
+	for i, tk := range tickets {
+		p, st, err := q.tryAdmit(tk, record{PID: i + 1})
+		if err != nil || p == nil || st.memLow {
+			t.Fatalf("waiter %d at %d MB free over a floor of %d: place %v, memLow %v, %v; want a place",
+				i+1, free, floor, p, st.memLow, err)
+		}
+		held = append(held, p)
+	}
+	if reads != 3 {
+		t.Fatalf("memory read %d times for three admissions, want 3 (one per pass)", reads)
+	}
+	// The three builds grow. A web build peaks at several GB (docs/bench/ANALYSIS.md), so free
+	// memory falls far under the floor while all three keep their places.
+	free = floor - 3000
+	for i, p := range held {
+		if _, ok, err := flock.TryTake(p.path, true); err != nil || ok {
+			t.Fatalf("place %d after the drop: free %v, %v; want it still held", i, ok, err)
+		}
+	}
+	if reads != 3 {
+		t.Fatalf("memory read %d times after the holders started, want 3: nothing reads it while they run", reads)
+	}
+	// Only the next waiter sees the drop, and it waits.
+	late, err := q.enqueue(record{PID: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer late.cancel()
+	releaseAll(held[:1])
+	held = held[1:]
+	p, st, err := q.tryAdmit(late, record{PID: 4})
+	if err != nil || p != nil || !st.memLow || st.memMB != floor-3000 {
+		t.Fatalf("fourth waiter with a free place at %d MB: place %v, memLow %v at %d MB, %v; want a memory wait",
+			free, p, st.memLow, st.memMB, err)
 	}
 }
