@@ -439,7 +439,7 @@ func slotExe() string {
 // runConfigShow prints the effective config, or why the file cannot be read (D26). It is the one
 // place that reports retired keys: a person runs it, and no hook does.
 func runConfigShow(home, repoDir string, stdout, stderr io.Writer) int {
-	repo, err := gitx.Resolve(repoDir)
+	repo, err := wk.Resolve(home, repoDir, stderr)
 	if err != nil {
 		return fail(stderr, err, exitError)
 	}
@@ -803,7 +803,7 @@ var interactive = func() bool {
 // runSetup opens setup for the repository holding repoDir: the wizard when it has no config,
 // the home screen when it has one. Leaving with "Open the hive" opens wk hive.
 func runSetup(home, repoDir string, stderr io.Writer) int {
-	plan, err := setupPlan(home, repoDir)
+	plan, err := setupPlan(home, repoDir, stderr)
 	if err != nil {
 		return fail(stderr, err, exitError)
 	}
@@ -845,7 +845,7 @@ func runSetupYes(home, repoDir string, args []string, stdout, stderr io.Writer) 
 	if err != nil {
 		return fail(stderr, err, exitUsage)
 	}
-	repo, err := gitx.Resolve(repoDir)
+	repo, err := wk.Resolve(home, repoDir, stderr)
 	if err != nil {
 		return fail(stderr, err, exitError)
 	}
@@ -894,7 +894,7 @@ func runInit(home, repoDir string, args []string, stdout, stderr io.Writer) int 
 	if len(args) != 0 {
 		return fail(stderr, fmt.Errorf("unexpected arguments to wk init: %q", strings.Join(args, " ")), exitUsage)
 	}
-	repo, err := gitx.Resolve(repoDir)
+	repo, err := wk.Resolve(home, repoDir, stderr)
 	if err != nil {
 		return fail(stderr, err, exitError)
 	}
@@ -944,8 +944,8 @@ func oneLine(install func(io.Writer) error) (string, error) {
 
 // setupPlan reads what setup starts from. The repository is only read for the wizard; the home
 // screen needs the config alone.
-func setupPlan(home, repoDir string) (setup.Plan, error) {
-	repo, err := gitx.Resolve(repoDir)
+func setupPlan(home, repoDir string, stderr io.Writer) (setup.Plan, error) {
+	repo, err := wk.Resolve(home, repoDir, stderr)
 	if err != nil {
 		return setup.Plan{}, err
 	}

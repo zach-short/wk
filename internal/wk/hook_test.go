@@ -232,13 +232,13 @@ func TestHookFallbackWaitsForAHalfMadeSibling(t *testing.T) {
 }
 
 // Row 45: a lock that stays held must not keep a session from its worktree. The fallback adds
-// without it once hookAdminWait has passed.
+// without it once adminWaitBound has passed.
 func TestHookFallbackAddsWhenTheLockStaysHeld(t *testing.T) {
 	f := testrepo.New(t)
 	t.Setenv(HookFailEnv, "1")
-	saved := hookAdminWait
-	hookAdminWait = 200 * time.Millisecond
-	t.Cleanup(func() { hookAdminWait = saved })
+	saved := adminWaitBound
+	adminWaitBound = 200 * time.Millisecond
+	t.Cleanup(func() { adminWaitBound = saved })
 	lock, err := flock.Take(hookAdminLock(t, f), true, nil)
 	if err != nil {
 		t.Fatal(err)

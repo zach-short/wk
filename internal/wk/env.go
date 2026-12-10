@@ -3,6 +3,7 @@
 package wk
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zach-short/wk/internal/config"
+	"github.com/zach-short/wk/internal/flock"
 	"github.com/zach-short/wk/internal/gate"
 	"github.com/zach-short/wk/internal/gitx"
 )
@@ -43,10 +45,17 @@ func Open(home, dir string, log io.Writer) (*Env, error) {
 	if !filepath.IsAbs(home) {
 		return nil, fmt.Errorf("%q is relative; wk takes absolute paths only", home)
 	}
-	repo, err := gitx.Resolve(dir)
+	say := lineTo(log, "wk: ")
+	repo, err := resolveGuarded(home, dir, say, say)
 	if err != nil {
 		return nil, err
 	}
+	return openRepo(home, repo, log)
+}
+
+// openRepo is Open for a repository already resolved: the hook resolves it under the admin lock
+// before it opens its Env, and need not do it twice.
+func openRepo(home string, repo gitx.Repo, log io.Writer) (*Env, error) {
 	path := filepath.Join(home, repo.Name+".toml")
 	cfg, found, err := config.Load(path)
 	if err != nil {
@@ -60,6 +69,107 @@ func Open(home, dir string, log io.Writer) (*Env, error) {
 		return nil, err
 	}
 	return e, nil
+}
+
+// Resolve is gitx.Resolve under the admin lock, for a command that needs the repository without
+// an Env. A wait notice goes to log, never to stdout.
+func Resolve(home, dir string, log io.Writer) (gitx.Repo, error) {
+	say := lineTo(log, "wk: ")
+	return resolveGuarded(home, dir, say, say)
+}
+
+// resolveGuarded is gitx.Resolve with its `git worktree list` under the admin lock of the
+// repository's state directory in home (row 46). The list dies on a sibling that another wk
+// process has half written, and every command resolves its repository first, so `wk new` could
+// fail before it reached any lock. The common directory, and so the state directory, comes from
+// `git rev-parse --git-common-dir`, which does not read the siblings and runs before the lock: the
+// lock is held for the list alone. A state directory that does not exist yet holds no lock file,
+// so no wk process is in the middle of an add there, and the list then runs without the lock. The
+// wait is bounded, so a command never hangs on a stuck holder.
+func resolveGuarded(home, dir string, wait, note func(string)) (gitx.Repo, error) {
+	if !filepath.IsAbs(dir) {
+		return gitx.Resolve(dir)
+	}
+	common, err := commonDir(dir)
+	if err != nil {
+		return gitx.Repo{}, err
+	}
+	name := filepath.Base(filepath.Dir(common))
+	var lock *flock.Lock
+	if info, err := os.Stat(filepath.Join(home, name)); err == nil && info.IsDir() {
+		lock = takeAdminLockBounded(filepath.Join(home, name), false, wait, note)
+	}
+	list, err := gitx.Worktrees(dir)
+	release(lock)
+	if err != nil {
+		return gitx.Repo{}, err
+	}
+	if len(list) == 0 {
+		return gitx.Repo{}, errors.New("git worktree list printed no main checkout")
+	}
+	return gitx.Repo{Primary: list[0].Path, CommonDir: common, Name: name}, nil
+}
+
+// repoName is the Name gitx.Resolve gives, from `git rev-parse --git-common-dir` alone: it does
+// not read the other worktrees, so a half-made sibling cannot fail it.
+func repoName(dir string) (string, error) {
+	common, err := commonDir(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Base(filepath.Dir(common)), nil
+}
+
+func commonDir(dir string) (string, error) {
+	return gitx.Run(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+}
+
+// adminWaitBound bounds how long a reader or the hook fallback waits for the admin lock. A
+// holder keeps it for one git call, so a longer wait means a stuck holder, and the caller must
+// still go on.
+var adminWaitBound = 5 * time.Second
+
+// takeAdminLockBounded takes the admin lock of the state directory for one git call that must
+// not fail or hang on the lock: the hook's (row 45) and every command's first resolve (row 46).
+// A call that only reads the shared git directory takes it shared (exclusive false): it must not
+// run beside a writer, but readers cannot harm each other, and a burst of ten commands would
+// otherwise run their resolves one at a time (row 46 measured 0.2 s on a burst of ten creates).
+// A call that writes takes it exclusive, as underAdminLock does. It returns nil, and the call runs without the lock, when the lock cannot be opened or is not
+// free within adminWaitBound. wait is told once that the call waits; note is told why the call
+// ran without the lock. Neither may write to stdout, which holds only a path.
+func takeAdminLockBounded(state string, exclusive bool, wait, note func(string)) *flock.Lock {
+	said := false
+	deadline := time.Now().Add(adminWaitBound)
+	for {
+		lock, ok, err := flock.TryTake(adminLockFile(state), exclusive)
+		if err != nil {
+			note(fmt.Sprintf("admin lock not taken: %v; running git without it", err))
+			return nil
+		}
+		if ok {
+			return lock
+		}
+		if !said {
+			wait(adminWaitNotice)
+			said = true
+		}
+		if time.Now().After(deadline) {
+			note(fmt.Sprintf("admin lock still held after %s; running git without it", adminWaitBound))
+			return nil
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func release(lock *flock.Lock) {
+	if lock != nil {
+		_ = lock.Release()
+	}
+}
+
+// lineTo writes each message to w as one line that starts with prefix.
+func lineTo(w io.Writer, prefix string) func(string) {
+	return func(msg string) { _, _ = fmt.Fprintf(w, "%s%s\n", prefix, msg) }
 }
 
 func (e *Env) say(format string, args ...any) {

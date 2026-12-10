@@ -81,7 +81,14 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("worktree_path %q is not absolute", path)
 	}
-	repo, err := gitx.Resolve(path)
+	name, err := repoName(path)
+	if err != nil {
+		return "", err
+	}
+	log, closeLog := openHookLog(home, name)
+	defer closeLog()
+	note := lineTo(log, "")
+	repo, err := resolveGuarded(home, path, note, note)
 	if err != nil {
 		return "", err
 	}
@@ -96,11 +103,9 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 		return "", fmt.Errorf("%s belongs to wk itself, not to a session", path)
 	}
 	base := config.Defaults().Workspace.Base
-	if env, err := Open(home, repo.Primary, io.Discard); err == nil {
+	if env, err := openRepo(home, repo, io.Discard); err == nil {
 		base = env.Cfg.Workspace.Base
 	}
-	log, closeLog := openHookLog(home, repo.Name)
-	defer closeLog()
 	if _, err := gitx.Run(repo.Primary, "worktree", "remove", "--force", path); err != nil {
 		_, _ = fmt.Fprintf(log, "%s WorktreeRemove %s failed: %v\n", time.Now().Format(time.RFC3339), path, err)
 		return "", err
@@ -136,11 +141,12 @@ func worktreeAt(primary, dir string) (gitx.Worktree, bool) {
 	return gitx.Worktree{}, false
 }
 
-// openHookLogFor opens hook.log for the repository that holds dir.
+// openHookLogFor opens hook.log for the repository that holds dir. It needs the name alone, which
+// rev-parse gives without listing the worktrees, so it cannot die on a half-made sibling (row 46).
 func openHookLogFor(home, dir string) (io.Writer, func()) {
-	repo, err := gitx.Resolve(dir)
+	name, err := repoName(dir)
 	if err != nil {
 		return io.Discard, func() {}
 	}
-	return openHookLog(home, repo.Name)
+	return openHookLog(home, name)
 }
