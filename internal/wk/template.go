@@ -114,8 +114,10 @@ func (e *Env) placeTemplate(dir, commit string) error {
 			return err
 		}
 		if err := e.timed("template worktree add", func() error {
-			_, err := gitx.Run(e.Repo.Primary, "worktree", "add", "--quiet", "--detach", dir, commit)
-			return err
+			return e.underAdminLock(func() error {
+				_, err := gitx.Run(e.Repo.Primary, "worktree", "add", "--quiet", "--detach", dir, commit)
+				return err
+			})
 		}); err != nil {
 			return err
 		}
@@ -140,8 +142,16 @@ func (e *Env) placeTemplate(dir, commit string) error {
 	})
 }
 
+// findWorktree reads the list under the admin lock, because a list that meets a sibling's
+// half-written admin directory dies, and this one stands right before the template's own add
+// (row 45). A refresh is rare, so the wait costs nothing a person sees.
 func (e *Env) findWorktree(dir string) (gitx.Worktree, bool, error) {
-	list, err := gitx.Worktrees(e.Repo.Primary)
+	var list []gitx.Worktree
+	err := e.underAdminLock(func() error {
+		var err error
+		list, err = gitx.Worktrees(e.Repo.Primary)
+		return err
+	})
 	if err != nil {
 		return gitx.Worktree{}, false, err
 	}

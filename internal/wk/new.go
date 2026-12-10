@@ -150,7 +150,13 @@ func (e *Env) postClone(dir, commit, clonedAt string) error {
 	return e.runCommands(dir, e.Cfg.Template.PostClone, nil)
 }
 
-func (e *Env) adminLockPath() string { return filepath.Join(e.State, "git-admin.lock") }
+const adminWaitNotice = "waiting: another wk process is writing the shared git directory"
+
+func (e *Env) adminLockPath() string { return adminLockFile(e.State) }
+
+// adminLockFile is the admin lock in a state directory. The hook fallback takes it without an
+// Env, from the same directory Open would have used.
+func adminLockFile(state string) string { return filepath.Join(state, "git-admin.lock") }
 
 // underAdminLock runs one short git call that writes the repository's shared git directory
 // while no other wk process runs one. Two such calls race inside git (row 42): a `git worktree
@@ -158,9 +164,11 @@ func (e *Env) adminLockPath() string { return filepath.Join(e.State, "git-admin.
 // has made its branch, and the first `git sparse-checkout set` writes extensions.worktreeConfig
 // to the shared config under a lock that a second one cannot take. A lock prevents both, where a
 // retry would first have to delete the branch the failed add left. Hold it around the git call
-// only, never around a checkout or a clone, and take no other lock while it is held.
+// only, never around a checkout or a clone, and take no other lock while it is held. Row 45 added
+// the template's add and list, the pool claim's list and move, and the hook's first list and
+// its fallback add, which take the lock from hook.go with a bound.
 func (e *Env) underAdminLock(run func() error) error {
-	lock, err := flock.Take(e.adminLockPath(), true, func() { e.say("waiting: another wk process is writing the shared git directory") })
+	lock, err := flock.Take(e.adminLockPath(), true, func() { e.say(adminWaitNotice) })
 	if err != nil {
 		return err
 	}

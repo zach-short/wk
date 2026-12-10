@@ -292,3 +292,29 @@ func TestSlotsOfAnOldSparseShapeAreReplaced(t *testing.T) {
 		t.Fatal("the old-shape slot is still on disk")
 	}
 }
+
+// Row 45: a claim lists the slots and moves one; both git calls die on a half-made sibling, which
+// would send the agent to a template create, so the claim waits for the admin lock.
+func TestPoolClaimWaitsForAHalfMadeSibling(t *testing.T) {
+	f := testrepo.New(t)
+	log := &lockedBuffer{}
+	e := openPool(t, f, log, 1, 0)
+	mustFill(t, e)
+
+	finish := halfMadeSibling(t, f)
+	var dir string
+	err := raceHeld(t, e, log, func() error {
+		var err error
+		dir, err = e.New("7", FullCheckout)
+		return err
+	}, finish)
+	if err != nil {
+		t.Fatalf("pool claim beside a half-made sibling: %v", err)
+	}
+	if !strings.Contains(log.String(), "claim pool slot") {
+		t.Fatalf("wk new did not claim the pool slot:\n%s", log)
+	}
+	if got := testrepo.Git(t, dir, "branch", "--show-current"); got != "wk/7" {
+		t.Fatalf("branch = %q, want wk/7", got)
+	}
+}

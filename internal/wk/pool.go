@@ -133,7 +133,12 @@ func (e *Env) takeSlot(dir string, sparse bool) (*slotEntry, error) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, err
 	}
-	if _, err := gitx.Run(e.Repo.Primary, "worktree", "move", pick.path, dir); err != nil {
+	// Under the admin lock: a move that meets a half-written sibling dies, and the agent then
+	// waits for a template create instead of the slot it was given (row 45).
+	if err := e.underAdminLock(func() error {
+		_, err := gitx.Run(e.Repo.Primary, "worktree", "move", pick.path, dir)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return pick, nil
@@ -333,9 +338,16 @@ func (e *Env) startSlot(dir string, sparse bool) (poolSlot, string, error) {
 	return slot, marker, writeSlot(marker, slot)
 }
 
-// slots lists every worktree that carries a pool marker.
+// slots lists every worktree that carries a pool marker. The list runs under the admin lock,
+// because a claim reads it right before its move, and a list that meets a half-written sibling
+// dies just as the move would (row 45). The wait is one other process's add at most.
 func (e *Env) slots() ([]slotEntry, error) {
-	list, err := gitx.Worktrees(e.Repo.Primary)
+	var list []gitx.Worktree
+	err := e.underAdminLock(func() error {
+		var err error
+		list, err = gitx.Worktrees(e.Repo.Primary)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

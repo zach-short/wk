@@ -69,3 +69,81 @@ GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -rac
 ```
 
 Also run each new test at `-count=20`, and `WK_HOOK_FAIL=1 go test -race -count=1 -run Hook ./internal/wk/ ./cmd/wk/`. Then commit, push `wk/45`, and report the branch, the hash, the lock map and each site's decision. The owner sees no change on a good day.
+
+## Close-out (2026-12-10)
+
+Built on branch `wk/45` by Opus 5.5. The admin lock now guards the template's list and add, the pool claim's list and move, and the hook's first list and its fallback add. gc is unchanged. Create time did not move.
+
+### What git 2.56.0 does beside a half-made sibling
+
+Checked in a scratch repository with a sibling whose `commondir` is empty: `git worktree add` (with `--detach` and with `-b`), `git worktree move`, `git worktree list --porcelain` and `git branch -d` exit 128 with `failed to read .git/worktrees/half/commondir: Undefined error: 0`. `git worktree prune` exits 0 and leaves the half-made entry in place. Each failure comes before git changes anything, except the branch that a failed `add -b` has already made (row 42).
+
+### Lock map
+
+The leases lock (`internal/lease`) is taken by no command at any of these sites. "Admin last" means that the admin lock is taken after every lock in the row and released before any of them, so it stays innermost.
+
+| Site | Locks held at the call | Decision |
+|---|---|---|
+| Template add, `placeTemplate` (`template.go`) | template exclusive; plus one create slot when a create refreshes it, or the fill lock and one create slot when a pool fill does | Guarded, admin last |
+| Template list, `findWorktree` (`template.go`) | the same | Guarded, admin last |
+| Hook first list, `gitx.Resolve` in `WorktreeCreate` (`hook.go`) | none | Guarded with a bound |
+| Hook fallback add, `plain` (`hook.go`) | none (the warm path has released all of its locks) | Guarded with a bound |
+| Pool claim list, `slots` from `takeSlot` (`pool.go`) | pool exclusive | Guarded, admin last |
+| Pool claim move, `takeSlot` (`pool.go`) | pool exclusive | Guarded, admin last |
+| Pool prune list and status list, `slots` (`pool.go`) | fill and pool exclusive; none for status | Guarded, as a side effect of the claim list |
+| Pool slot remove, `removeSlot` (`pool.go`) | fill and pool exclusive | Left |
+| gc list, `judgeAll` and `rejudge` (`gc.go`) | none | Left |
+| gc prune, `prune` (`gc.go`) | template exclusive | Left |
+| gc remove and `branch -d`, `removeOne` (`gc.go`) | none | Left |
+| Trial remove (`trial.go`), WorktreeRemove hook remove (`agent.go`) | trial lock; none | Left (not this row's files) |
+
+No site needed a lock inversion. Nothing takes the pool, fill, template or create-slot lock while it holds the admin lock, and the admin lock is never nested in itself.
+
+### Each decision
+
+- **Template add.** Template exclusive keeps out the adds of `wk new` and of the fill and the first sparse set, which all hold it shared, but not the hook fallback, a claim move or a gc list. So the add takes the admin lock. A refresh is rare, so the wait costs nothing that a person sees.
+- **Template list.** The list right before the add dies on the same sibling, so guarding the add alone protects nothing: the refresh fails one call earlier. The list takes the lock on its own, and the lock is released between the list and the add.
+- **Hook first list.** `gitx.Resolve` runs `git worktree list` before the hook knows the repository, and before the fallback exists. Its failure gives the session no worktree. The hook now reads the repository name with `rev-parse --git-common-dir` (which does not list worktrees), opens its log, and runs `Resolve` under the admin lock of `~/.wk/<repo>`, the directory that `Open` uses.
+- **Hook fallback add.** It takes the admin lock by polling `flock.TryTake` for at most `hookAdminWait` (5 s). A holder keeps the lock for one git call, so a longer wait means a stuck holder. A lock that cannot be opened, or that is still held after the bound, lets the add run without it, with a line in `hook.log`. The wait notice goes to stderr. Stdout still holds only the path.
+- **Pool claim list and move.** The brief named the move. The list in `slots` runs right before it under the same pool lock and dies on the same sibling, so it is guarded too. Without both, a claim beside a half-made sibling fails and the create falls through to the template (in the test without the fix, the template add then died as well). The wait is one other process's add at most.
+- **Pool prune list and status list.** They share `slots` with the claim, so they wait too. Both are rare and nobody waits on them.
+- **Pool slot remove, trial remove, WorktreeRemove hook remove.** Left. A `worktree remove` deletes a whole directory, which can take seconds in a real workspace; under the admin lock it would hold every `wk new` for that time, against the rule that the lock covers one short git call. A failure changes nothing, and the next fill or trial run tries again.
+- **gc list.** Left. It runs in every pass; a failure fails that pass loudly, changes nothing, and the next launchd pass tries again.
+- **gc prune.** Left. It does not die on a half-made sibling and does not remove one (git's own `locked` file covers an add in progress). `TestGCPruneLeavesAHalfMadeSiblingAlone` fails if a later git changes that.
+- **gc remove and `branch -d`.** Left, for the reason of the other removes. A refused remove prints a kept line and the next pass tries again; a refused `branch -d` leaves an orphan branch that `applyBranches` judges on the next pass.
+
+### Tests
+
+Each holds the admin lock, makes the half-made sibling, sees the call wait, finishes the sibling and lets the lock go (`raceHeld`, now also `raceHeldAt` for a caller with no Env).
+
+- `TestTemplateRefreshWaitsForAHalfMadeSibling` (`template_test.go`, new file)
+- `TestPoolClaimWaitsForAHalfMadeSibling` (`pool_test.go`)
+- `TestHookFallbackWaitsForAHalfMadeSibling` (`hook_test.go`): the whole hook with `WK_HOOK_FAIL=1`; it waits at `Resolve`.
+- `TestHookPlainAddWaitsForAHalfMadeSibling` (`hook_test.go`): the fallback add alone.
+- `TestHookFallbackAddsWhenTheLockStaysHeld` (`hook_test.go`): `WK_HOOK_FAIL=1`, the lock never released, the bound at 200 ms; the worktree is made.
+- `TestHookFallbackAddsWhenTheLockCannotBeOpened` (`hook_test.go`): `WK_HOOK_FAIL=1`, the lock path is a directory; the worktree is made.
+- `TestGCPruneLeavesAHalfMadeSiblingAlone` (`gc_test.go`): backs the decision to leave prune.
+
+With `underAdminLock` and the hook's lock turned into no-ops, the first four fail with `failed to read .git/worktrees/half/commondir: Undefined error: 0`. With the fix, `go test -race -count=20` on all seven gave 140 passes of 140.
+
+### Create time
+
+A burst of 10 sparse `wk new` calls on a `testrepo` fixture, timed from the first start to the last return, 20 fixtures and 3 bursts an arm (60 bursts); and a burst of 10 pool claims at `max_parallel` 10, 20 fixtures and 2 bursts (40 bursts). Before is an export of `main` at `c960c88`; after is this branch. Two runs an arm, load average 3 to 7. No arm had a failed create.
+
+| Burst | before: median wall | after: median wall |
+|---|---|---|
+| 10 creates, `max_parallel` 4 | 0.370 s, 0.341 s | 0.332 s, 0.338 s |
+| 10 creates, `max_parallel` 10 | 0.295 s, 0.277 s | 0.274 s, 0.270 s |
+| 10 pool claims | 0.319 s, 0.296 s | 0.308 s, 0.280 s |
+
+The differences are inside the noise between runs. The plain `wk new` path takes no new lock; the claim takes the admin lock twice but holds the pool lock already, so the claims were serialized before.
+
+### Gate
+
+The whole gate line was green in the worktree on 2026-12-10 (`0 issues.`, `internal/wk` 81.2 s). `WK_HOOK_FAIL=1 go test -race -count=1 -run Hook ./internal/wk/ ./cmd/wk/` fails two tests, `TestHookMakesAWarmWorktreeFromTheSessionsHead` and `TestHookWarmLineNamesAPoolSlot`, on this branch and on `main` alike: they assert a warm create, which `WK_HOOK_FAIL` turns off. Every other hook test passes under it.
+
+### Not done, for the owner
+
+- `gitx.Resolve` (its `mainCheckout` list) runs at the start of every wk command through `Open`, so `wk new` itself can still die on a half-made sibling before it reaches any lock. It fails before it changes anything, and the caller sees the error. Guarding it means a lock in `gitx` or in `cmd/wk`, outside this row's files.
+- The removes left above delete directories outside the lock. A half-deleted admin directory may fail another process's list in the same way. Not seen in any benchmark.
+- On the mini: the next benchmark run shows the count of failed creates and the burst-of-10 wall against 11.67 s.
