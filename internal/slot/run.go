@@ -31,6 +31,9 @@ type RunOptions struct {
 	Stdin, Stdout, Stderr *os.File
 	Env                   []string
 	MemFree               func() (mb int, err error) // nil means read vm_stat (SB-19)
+	DiskMB                int                        // what the command may write; 0 means its class's reserve in disk.toml
+	DiskFree              func() (mb int, err error) // nil means ask the volume
+	Scratch               bool                       // give the command the scratch volume, or do not start it
 }
 
 const (
@@ -58,7 +61,9 @@ type runner struct {
 	held      *place
 	waited    time.Duration
 	memWarned bool
+	diskWarn  bool
 	sayStart  bool
+	space     *space
 	cache     *gateCache // nil when the gate cache does not apply (row 33)
 }
 
@@ -207,23 +212,31 @@ func catchSignals() chan os.Signal {
 // admit takes a place for the run, or decides it runs without one. ended is true when the run
 // ends here, because the wait ran out or a signal came while it waited.
 func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
-	if r.opts.Class == "" || r.nested() {
+	if code, ended := r.needScratch(); ended {
+		return code, true
+	}
+	if r.nested() {
 		return 0, false
+	}
+	r.openSpace()
+	if r.opts.Class == "" {
+		return r.spaceOnly(0, sigs)
 	}
 	m, found, err := LoadMachine(r.opts.Home)
 	switch {
 	case err != nil:
 		r.unslotted(defaultSlotsDir(r.opts.Home), err.Error())
-		return 0, false
+		return r.spaceOnly(0, sigs)
 	case !found:
 		r.say("running unslotted: no machine file at %s", machinePath(r.opts.Home))
-		return 0, false
+		return r.spaceOnly(0, sigs)
 	}
+	maxWait := time.Duration(m.MaxWaitSeconds) * time.Second
 	if _, ok := m.Classes[r.opts.Class]; !ok {
 		r.unslotted(m.Dir, fmt.Sprintf("no class %q in %s", r.opts.Class, machinePath(r.opts.Home)))
-		return 0, false
+		return r.spaceOnly(maxWait, sigs)
 	}
-	return r.queueUp(m, sigs)
+	return r.queueUp(m, maxWait, sigs)
 }
 
 // nested is true under another wk run of any class: a heavy holder waiting for a check place
@@ -233,15 +246,16 @@ func (r *runner) nested() bool {
 	return v != ""
 }
 
-func (r *runner) queueUp(m Machine, sigs <-chan os.Signal) (int, bool) {
+func (r *runner) queueUp(m Machine, maxWait time.Duration, sigs <-chan os.Signal) (int, bool) {
 	q := newQueue(m, r.opts.Class, r.memFree())
+	q.space = r.space
 	r.slotsDir = m.Dir
-	p, end, err := r.wait(q, time.Duration(m.MaxWaitSeconds)*time.Second, sigs)
+	p, end, err := r.wait(q, maxWait, sigs)
 	switch {
 	case err != nil:
 		r.slotsDir = ""
 		r.unslotted(m.Dir, err.Error())
-		return 0, false
+		return r.spaceOnly(maxWait, sigs)
 	case end != nil:
 		r.logRun(*end, 0)
 		return end.exit(), true
@@ -301,6 +315,10 @@ func (r *runner) notePass(q queue, st waitState, pass int, admitted bool) {
 		r.warn("slots.min_free_mb not applied: " + st.memErr.Error())
 		r.memWarned = true
 	}
+	if st.diskErr != nil && !r.diskWarn {
+		r.warn("disk space not reserved: " + st.diskErr.Error())
+		r.diskWarn = true
+	}
 }
 
 func (r *runner) record() record {
@@ -308,6 +326,10 @@ func (r *runner) record() record {
 }
 
 func (r *runner) sayWaiting(q queue, st waitState) {
+	if st.diskLow {
+		r.say("waiting for a %s place: %s; wk disk plan lists what can go", q.class, st.disk.Why(st.diskNeed))
+		return
+	}
 	if st.memLow && st.reserveMB > 0 {
 		r.say("waiting for a %s place: %d MB free less a %d MB reserve for %s under %d s old, under slots.min_free_mb %d",
 			q.class, st.memMB, st.reserveMB, plural(st.young, q.class+" run"), int(reserveYoung.Seconds()), q.minFreeMB)
@@ -398,6 +420,7 @@ func (r *runner) runChild(path string, sigs <-chan os.Signal) (*os.ProcessState,
 	if err := cmd.Start(); err != nil {
 		return nil, 0, err
 	}
+	r.started(cmd.Process)
 	done := make(chan struct{})
 	go forward(cmd.Process, sigs, done, r.opts.Stdin)
 	_ = cmd.Wait()
@@ -465,6 +488,7 @@ func (r *runner) finish(ps *os.ProcessState, ran time.Duration, err error) int {
 	}
 	o := outcomeOf(ps)
 	r.trim()
+	r.boundGoCache()
 	r.release()
 	r.logRun(o, ran)
 	r.storePass(o, ran)
@@ -483,6 +507,9 @@ func (r *runner) storePass(o outcome, ran time.Duration) {
 }
 
 func (r *runner) release() {
+	if err := r.space.release(); err != nil {
+		r.warn("disk claim not given back: " + err.Error())
+	}
 	if r.held != nil {
 		_ = r.held.release()
 		r.held = nil
@@ -494,8 +521,8 @@ func (r *runner) logRun(o outcome, ran time.Duration) {
 	if r.slotsDir == "" {
 		return
 	}
-	line := fmt.Sprintf("class=%s\tpid=%d\texit=%s\twait=%.1fs\trun=%.1fs\tdir=%s\tcmd=%s",
-		r.opts.Class, os.Getpid(), o, r.waited.Seconds(), ran.Seconds(), noTabs(r.dir), noTabs(formatCommand(r.argv)))
+	line := fmt.Sprintf("class=%s\tpid=%d\texit=%s\twait=%.1fs\trun=%.1fs%s\tdir=%s\tcmd=%s",
+		r.opts.Class, os.Getpid(), o, r.waited.Seconds(), ran.Seconds(), r.spaceFields(), noTabs(r.dir), noTabs(formatCommand(r.argv)))
 	if err := appendLog(r.slotsDir, runsLog, line); err != nil {
 		r.say("cannot write %s: %v", filepath.Join(r.slotsDir, runsLog), err)
 	}

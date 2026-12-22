@@ -1,0 +1,280 @@
+package disk
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zach-short/wk/internal/flock"
+	"github.com/zach-short/wk/internal/procs"
+)
+
+type step string
+
+const (
+	stepMoving  step = "moving"  // about to be renamed to Trash
+	stepRemoved step = "removed" // gone from the disk
+	stepKept    step = "kept"    // a check failed at the last moment, and it is where it was
+)
+
+// entryLine is one line of <dir>/applied/<plan>.jsonl. A line is written before the rename it
+// describes, so an interrupted cleanup can always be finished or undone from the journal.
+type entryLine struct {
+	N       int       `json:"n"`
+	Step    step      `json:"step"`
+	Path    string    `json:"path"`
+	Trash   string    `json:"trash,omitempty"`
+	Ino     uint64    `json:"ino,omitempty"`
+	Private int64     `json:"private,omitempty"`
+	Reason  string    `json:"reason,omitempty"`
+	At      time.Time `json:"at"`
+}
+
+// Result is what one apply did. Freed sums the private bytes read just before each delete. The
+// two free readings include what every other job wrote or removed meanwhile.
+type Result struct {
+	Plan       string   `json:"plan"`
+	Removed    int      `json:"removed"`
+	Kept       int      `json:"kept"`
+	Finished   int      `json:"finished"` // left over from an interrupted apply
+	FreedBytes int64    `json:"freed_bytes"`
+	FreeBefore int      `json:"free_before_mb"`
+	FreeAfter  int      `json:"free_after_mb"`
+	Lines      []string `json:"lines"`
+}
+
+// Apply carries out a saved plan. only, when it is not empty, names the actions to take.
+func (c *Cleaner) Apply(id string, only []int) (res Result, err error) {
+	res.Plan = id
+	var p Plan
+	if err := readJSON(filepath.Join(c.led.cfg.Dir, "plans", filepath.Base(id)+recordSuffix), &p); err != nil {
+		return res, err
+	}
+	if err := os.MkdirAll(filepath.Join(c.led.cfg.Dir, "applied"), 0o755); err != nil {
+		return res, err
+	}
+	lock, ok, err := flock.TryTake(filepath.Join(c.led.cfg.Dir, "apply.lock"), true)
+	if err != nil {
+		return res, err
+	}
+	if !ok {
+		return res, errors.New("another cleanup is running")
+	}
+	defer func() { err = errors.Join(err, lock.Release()) }()
+	if res.FreeBefore, err = c.led.free(); err != nil {
+		return res, err
+	}
+	err = c.applyAll(p, wanted(only), &res)
+	after, freeErr := c.led.free()
+	res.FreeAfter = after
+	return res, errors.Join(err, freeErr)
+}
+
+func wanted(only []int) func(int) bool {
+	set := map[int]bool{}
+	for _, n := range only {
+		set[n] = true
+	}
+	return func(n int) bool { return len(set) == 0 || set[n] }
+}
+
+func (c *Cleaner) applyAll(p Plan, want func(int) bool, res *Result) error {
+	done, err := c.finishInterrupted(p.ID, res)
+	if err != nil {
+		return err
+	}
+	links := c.linksUnder(p.Roots)
+	var errs []error
+	for _, it := range p.Remove {
+		if !want(it.N) || done[it.N] {
+			continue
+		}
+		if err := c.applyOne(p.ID, it, links, res); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (c *Cleaner) linksUnder(roots []string) []link {
+	var all []link
+	for _, r := range roots {
+		_, l := discover(r)
+		all = append(all, l...)
+	}
+	return all
+}
+
+// applyOne judges the item again from fresh evidence, moves it aside in its own folder, looks once
+// more for a process that opened it in between, and only then deletes. The move is atomic, so no
+// job ever sees half a tree under the real name.
+func (c *Cleaner) applyOne(id string, it Item, links []link, res *Result) error {
+	now, why, err := c.recheck(it, links)
+	if err != nil {
+		why = "it could not be checked again: " + err.Error()
+	}
+	if why != "" {
+		return c.keep(id, it, why, res)
+	}
+	line := entryLine{N: it.N, Step: stepMoving, Path: it.Path, Ino: it.Ino, Private: now.Size.Private,
+		Trash: filepath.Join(filepath.Dir(it.Path), fmt.Sprintf(".wk-trash-%s-%d", id, it.N))}
+	if err := c.log(id, line); err != nil {
+		return err
+	}
+	if err := os.Rename(it.Path, line.Trash); err != nil {
+		return c.keep(id, it, "it could not be moved: "+err.Error(), res)
+	}
+	if why := c.openedSince(line, it); why != "" {
+		if err := os.Rename(line.Trash, it.Path); err != nil {
+			return fmt.Errorf("%s is at %s and could not be put back: %w", it.Path, line.Trash, err)
+		}
+		return c.keep(id, it, why, res)
+	}
+	return c.erase(id, line, res)
+}
+
+func (c *Cleaner) recheck(it Item, links []link) (Item, string, error) {
+	real, err := filepath.EvalSymlinks(it.Path)
+	if err != nil {
+		return it, "", err
+	}
+	if real != it.Path {
+		return it, "a symlink now leads to it", nil
+	}
+	entries, err := os.ReadDir(it.Path)
+	if err != nil {
+		return it, "", err
+	}
+	n := make(names, len(entries))
+	for _, e := range entries {
+		n[e.Name()] = e
+	}
+	if kindOf(it.Path, n) != it.Kind {
+		return it, "it is no longer a " + string(it.Kind), nil
+	}
+	ev, err := c.gather(links)
+	if err != nil {
+		return it, "", err
+	}
+	now, keep, err := c.judge(found{it.Path, it.Kind}, ev)
+	switch {
+	case err != nil:
+		return now, "", err
+	case keep:
+		return now, now.Reason, nil
+	case now.Dev != it.Dev || now.Ino != it.Ino || now.Size.Files != it.Size.Files || !now.Size.Newest.Equal(it.Size.Newest):
+		return now, "it changed after the plan was made", nil
+	}
+	return now, "", nil
+}
+
+func (c *Cleaner) openedSince(line entryLine, it Item) string {
+	open, err := c.openFiles(0)
+	if err != nil {
+		return "open files could not be listed: " + err.Error()
+	}
+	for _, dir := range []string{line.Trash, line.Path, projectOf(found{it.Path, it.Kind})} {
+		if live := procs.In(open, dir); len(live) > 0 {
+			return fmt.Sprintf("process %s opened %s during the cleanup", live[0], live[0].Cwd)
+		}
+	}
+	return ""
+}
+
+func (c *Cleaner) erase(id string, line entryLine, res *Result) error {
+	if err := os.RemoveAll(line.Trash); err != nil {
+		return fmt.Errorf("%s is partly deleted; apply plan %s again to finish: %w", line.Trash, id, err)
+	}
+	line.Step = stepRemoved
+	res.FreedBytes += line.Private
+	res.Removed++
+	res.Lines = append(res.Lines, fmt.Sprintf("removed %d %s (%s)", line.N, line.Path, GiB(line.Private)))
+	return c.log(id, line)
+}
+
+func (c *Cleaner) keep(id string, it Item, why string, res *Result) error {
+	res.Kept++
+	res.Lines = append(res.Lines, fmt.Sprintf("kept %d %s: %s", it.N, it.Path, why))
+	return c.log(id, entryLine{N: it.N, Step: stepKept, Path: it.Path, Reason: why})
+}
+
+func (c *Cleaner) journal(id string) string {
+	return filepath.Join(c.led.cfg.Dir, "applied", filepath.Base(id)+".jsonl")
+}
+
+func (c *Cleaner) log(id string, line entryLine) error {
+	line.At = c.Now()
+	data, err := json.Marshal(line)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(c.journal(id), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(data, '\n'))
+	return errors.Join(err, f.Sync(), f.Close())
+}
+
+// finishInterrupted completes what an earlier apply of this plan left behind. A folder that was
+// moved aside had passed every check, and its inode proves it is still that folder.
+func (c *Cleaner) finishInterrupted(id string, res *Result) (map[int]bool, error) {
+	last, err := c.readJournal(id)
+	if err != nil {
+		return nil, err
+	}
+	done := map[int]bool{}
+	for n, line := range last {
+		if line.Step == stepRemoved {
+			done[n] = true
+		}
+		if line.Step != stepMoving {
+			continue
+		}
+		_, ino, err := identity(line.Trash)
+		if errors.Is(err, fs.ErrNotExist) {
+			// Either the move never happened, and the item is judged as usual, or the delete had
+			// finished and only its last line is missing.
+			_, _, err := identity(line.Path)
+			done[n] = errors.Is(err, fs.ErrNotExist)
+			continue
+		}
+		if err != nil || ino != line.Ino {
+			return nil, fmt.Errorf("%s is not the folder plan %s moved there; look at it by hand", line.Trash, id)
+		}
+		if err := c.erase(id, line, res); err != nil {
+			return nil, err
+		}
+		res.Removed--
+		res.Finished++
+		done[n] = true
+	}
+	return done, nil
+}
+
+func (c *Cleaner) readJournal(id string) (map[int]entryLine, error) {
+	data, err := os.ReadFile(c.journal(id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	last := map[int]entryLine{}
+	for _, raw := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var line entryLine
+		// A torn last line is a write that a crash cut short, before the rename it announces.
+		if json.Unmarshal([]byte(raw), &line) == nil {
+			last[line.N] = line
+		}
+	}
+	return last, nil
+}
+
+// GiB prints bytes the way every size in the report is printed.
+func GiB(b int64) string { return fmt.Sprintf("%.2f GiB", float64(b)/(1<<30)) }

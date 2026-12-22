@@ -1,0 +1,376 @@
+package disk
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/zach-short/wk/internal/flock"
+	"github.com/zach-short/wk/internal/testrepo"
+)
+
+// appEnv makes the test binary act as an app that starts, says so and waits.
+const appEnv = "WK_TEST_APP"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(appEnv) != "" {
+		_, _ = os.Stdout.WriteString("r")
+		time.Sleep(time.Minute)
+		return
+	}
+	testrepo.Isolate()
+	os.Exit(m.Run())
+}
+
+const testConfig = `floor_mb = 10000
+resume_mb = 16000
+outside_mb = 2000
+default_mb = 1000
+
+[classes.heavy]
+reserve_mb = 4000
+
+[classes.phone]
+reserve_mb = 8000
+set_aside = true
+`
+
+type volume struct{ mb atomic.Int64 }
+
+func (v *volume) free() (int, error) { return int(v.mb.Load()), nil }
+
+func testLedger(t *testing.T, config string, freeMB int) (*Ledger, *volume) {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, configFile), []byte(config), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, found, err := Load(home)
+	if err != nil || !found {
+		t.Fatalf("Load: found %v, %v", found, err)
+	}
+	v := &volume{}
+	v.mb.Store(int64(freeMB))
+	return NewLedger(cfg, v.free), v
+}
+
+func mustReserve(t *testing.T, l *Ledger, class string, need int) *Reservation {
+	t.Helper()
+	r, st, err := l.Reserve(class, need, "/work", "job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r == nil {
+		t.Fatalf("refused: %s", st.Why(need))
+	}
+	t.Cleanup(func() { _ = r.Release() })
+	return r
+}
+
+func mustRefuse(t *testing.T, l *Ledger, class string, need int) State {
+	t.Helper()
+	r, st, err := l.Reserve(class, need, "/work", "job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r != nil {
+		_ = r.Release()
+		t.Fatalf("admitted %d MB of %s with %+v", need, class, st)
+	}
+	return st
+}
+
+// TestConcurrentStartsNeverOverclaim starts 24 jobs at the same moment where the space fits two.
+// Each reads the same free space, so a check without the shared ledger would admit all 24.
+func TestConcurrentStartsNeverOverclaim(t *testing.T) {
+	t.Parallel()
+	// 10000 floor + 2000 outside + 8000 set aside + 2 x 4000 = 28000.
+	l, _ := testLedger(t, testConfig, 28000)
+	var admitted atomic.Int64
+	var wg sync.WaitGroup
+	begin := make(chan struct{})
+	for range 24 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-begin
+			r, _, err := l.Reserve("heavy", 4000, "/work", "job")
+			if err != nil {
+				t.Error(err)
+			}
+			if r != nil {
+				admitted.Add(1)
+				t.Cleanup(func() { _ = r.Release() })
+			}
+		}()
+	}
+	close(begin)
+	wg.Wait()
+	if n := admitted.Load(); n != 2 {
+		t.Fatalf("%d jobs admitted, want exactly 2", n)
+	}
+}
+
+func TestPhoneBuildStartsWhenOrdinaryJobsCannot(t *testing.T) {
+	t.Parallel()
+	l, v := testLedger(t, testConfig, 24000)
+	mustReserve(t, l, "heavy", 4000)
+	if st := mustRefuse(t, l, "heavy", 4000); st.SetAsideMB != 8000 || !st.Held {
+		t.Fatalf("state %+v, want 8000 MB set aside and the gate shut", st)
+	}
+	phone := mustReserve(t, l, "phone", 8000)
+	mustRefuse(t, l, "phone", 8000)
+	if err := phone.Release(); err != nil {
+		t.Fatal(err)
+	}
+	v.mb.Store(21000)
+	mustRefuse(t, l, "phone", 8000)
+}
+
+// TestGateDoesNotFlap moves free space up and down inside the band between the floor and
+// resume_mb. A gate with one threshold would start and stop jobs on every swing.
+func TestGateDoesNotFlap(t *testing.T) {
+	t.Parallel()
+	l, v := testLedger(t, "floor_mb = 10000\nresume_mb = 16000\ndefault_mb = 1000\n", 20000)
+	open, changes := true, 0
+	for _, mb := range []int{20000, 12000, 10900, 11200, 10800, 12500, 10900, 15900, 11000, 15999, 16000, 12000, 11500, 11000, 14000} {
+		v.mb.Store(int64(mb))
+		r, _, err := l.Reserve("", 1000, "/work", "job")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok := r != nil; ok != open {
+			open = ok
+			changes++
+		}
+		if err := r.Release(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if changes != 2 || !open {
+		t.Fatalf("the gate changed %d times and ended open=%v, want one shut and one open", changes, open)
+	}
+}
+
+func TestOutsizedJobDoesNotShutTheGate(t *testing.T) {
+	t.Parallel()
+	l, _ := testLedger(t, testConfig, 30000)
+	if st := mustRefuse(t, l, "heavy", 15000); st.Held {
+		t.Fatalf("a 15000 MB request shut the gate: %+v", st)
+	}
+	mustReserve(t, l, "heavy", 4000)
+}
+
+func TestReleasedAndDeadClaimsGiveTheSpaceBack(t *testing.T) {
+	t.Parallel()
+	l, _ := testLedger(t, testConfig, 24000)
+	r := mustReserve(t, l, "heavy", 4000)
+	if err := r.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Release(); err != nil {
+		t.Fatalf("a second release: %v", err)
+	}
+	dead := mustReserve(t, l, "heavy", 4000)
+	// A killed process loses its lock and leaves its file.
+	if err := dead.lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	dead.lock = nil
+	mustReserve(t, l, "heavy", 4000)
+	if exists(dead.path) {
+		t.Fatal("the dead claim's file is still there")
+	}
+}
+
+// TestClaimOutlivesAKilledHolder covers wk run killed alone: its lock is gone, but its command
+// still writes, so its space must stay claimed until the command ends too.
+func TestClaimOutlivesAKilledHolder(t *testing.T) {
+	t.Parallel()
+	l, _ := testLedger(t, testConfig, 24000)
+	child := exec.Command("sleep", "60")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r := mustReserve(t, l, "heavy", 4000)
+	if err := r.SetChild(child.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	r.lock = nil
+	mustRefuse(t, l, "heavy", 4000)
+	_ = child.Process.Kill()
+	_ = child.Wait()
+	if err := l.setHeld(false); err != nil {
+		t.Fatal(err)
+	}
+	mustReserve(t, l, "heavy", 4000)
+}
+
+// TestReusedPIDIsNotTheOwner gives a claim this process's pid with another start time, which is
+// what a reused pid looks like.
+func TestReusedPIDIsNotTheOwner(t *testing.T) {
+	t.Parallel()
+	me, ok := OwnerOf(os.Getpid())
+	if !ok || !me.Alive() {
+		t.Fatalf("this process: %+v, found %v", me, ok)
+	}
+	reused := Owner{PID: me.PID, Start: me.Start.Add(-time.Hour)}
+	if reused.Alive() {
+		t.Fatal("a process with the same pid and another start time counts as the owner")
+	}
+	l, _ := testLedger(t, testConfig, 24000)
+	id, _, err := l.Hold(reused, "heavy", 4000, "gone")
+	if err != nil || id == "" {
+		t.Fatalf("Hold: %q, %v", id, err)
+	}
+	mustReserve(t, l, "heavy", 4000)
+}
+
+func TestHoldLastsAsLongAsItsProcess(t *testing.T) {
+	t.Parallel()
+	l, _ := testLedger(t, testConfig, 24000)
+	outside := exec.Command("sleep", "60")
+	if err := outside.Start(); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := OwnerOf(outside.Process.Pid)
+	id, _, err := l.Hold(o, "", 4000, "a job wk did not start")
+	if err != nil || id == "" {
+		t.Fatalf("Hold: %q, %v", id, err)
+	}
+	mustRefuse(t, l, "heavy", 4000)
+	_ = outside.Process.Kill()
+	_ = outside.Wait()
+	if _, _, live, err := l.Status("heavy", 4000); err != nil || len(live) != 0 {
+		t.Fatalf("live claims %v, %v; want none after the process ended", live, err)
+	}
+	run := mustReserve(t, l, "phone", 8000)
+	if err := l.Drop(run.rec.ID); err == nil {
+		t.Fatal("Drop took a claim away from a live wk run")
+	}
+}
+
+func TestStatusChangesNothing(t *testing.T) {
+	t.Parallel()
+	l, _ := testLedger(t, testConfig, 12000)
+	if ok, st, _, err := l.Status("heavy", 4000); ok || err != nil || !st.Held {
+		t.Fatalf("Status: %v %+v %v", ok, st, err)
+	}
+	if l.held() {
+		t.Fatal("a status read shut the gate")
+	}
+}
+
+func TestLoadRefusesABandThatFlaps(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{
+		"resume too low":     "floor_mb = 100\nresume_mb = 150\n[classes.heavy]\nreserve_mb = 51\n",
+		"unknown key":        "floor_mbb = 1\n",
+		"relative protect":   "protect = [\"a\"]\n",
+		"scratch by halves":  "[scratch]\npath = \"/Volumes/x\"\n",
+		"set aside of zero":  "[classes.phone]\nset_aside = true\n",
+		"negative reserve":   "[classes.heavy]\nreserve_mb = -1\n",
+		"relative disk path": "path = \"here\"\n",
+	} {
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(home, configFile), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, found, err := Load(home); err == nil || !found {
+			t.Errorf("%s: loaded (found %v)", name, found)
+		}
+	}
+}
+
+func TestScratchMissingOrWrongVolume(t *testing.T) {
+	t.Parallel()
+	here := t.TempDir()
+	id, err := VolumeUUID(here)
+	if err != nil || len(id) != 36 {
+		t.Fatalf("VolumeUUID: %q, %v", id, err)
+	}
+	if err := (Scratch{Path: here, VolumeUUID: id}).Check(); err != nil {
+		t.Fatal(err)
+	}
+	// An ordinary folder left at the mount point is on the internal volume.
+	for _, s := range []Scratch{{here, strings.Repeat("0", 36)}, {filepath.Join(here, "gone"), id}} {
+		if err := s.Check(); err == nil || !strings.Contains(err.Error(), "scratch volume is not there") {
+			t.Errorf("%+v: %v", s, err)
+		}
+	}
+}
+
+func TestWrittenCountsFallsOnly(t *testing.T) {
+	t.Parallel()
+	at := time.Unix(1000, 0)
+	mb, span := written([]sample{{at, 100}, {at.Add(time.Minute), 60}, {at.Add(2 * time.Minute), 90}, {at.Add(3 * time.Minute), 80}})
+	if mb != 50 || span != 3*time.Minute {
+		t.Fatalf("written %d over %v, want 50 over 3m", mb, span)
+	}
+}
+
+func TestGoCacheEvictsOnlyIdleEntries(t *testing.T) {
+	t.Parallel()
+	dir, now := t.TempDir(), time.Now()
+	write := func(rel string, size int, age time.Duration) string {
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, make([]byte, size), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	old, idle := write("00/aa-d", 1<<20, 9*time.Hour), write("01/bb-d", 1<<20, 3*time.Hour)
+	used, other := write("ff/cc-d", 3<<20, time.Minute), write("ff/notes.txt", 1<<20, 99*time.Hour)
+	if n, err := TrimGoCache(dir, 1, now); n != 0 || err != nil || !exists(old) {
+		t.Fatalf("a folder with no go README was trimmed: %d, %v", n, err)
+	}
+	readme := "This directory holds cached build artifacts from the Go build system.\n"
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte(readme), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n, err := TrimGoCache(dir, 4, now)
+	if err != nil || n != 1<<20 || exists(old) || !exists(idle) {
+		t.Fatalf("freed %d, %v; oldest there %v, next there %v", n, err, exists(old), exists(idle))
+	}
+	if n, err = TrimGoCache(dir, 1, now.Add(goTrimEvery+time.Second)); err != nil || exists(idle) || !exists(used) || !exists(other) {
+		t.Fatalf("freed %d, %v; in use there %v, other file there %v", n, err, exists(used), exists(other))
+	}
+	if got := GoCacheOf([]string{"env", "-i", "GOCACHE=/a", "go"}, []string{"GOCACHE=/b"}); got != "/a" {
+		t.Fatalf("GoCacheOf %q, want the command's own", got)
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+// TestLockedDamagedRecordStopsTheCount keeps a live claim that cannot be read from vanishing.
+func TestLockedDamagedRecordStopsTheCount(t *testing.T) {
+	t.Parallel()
+	l, _ := testLedger(t, testConfig, 90000)
+	r := mustReserve(t, l, "heavy", 4000)
+	if err := os.WriteFile(r.path, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := l.Reserve("heavy", 4000, "/work", "job"); err == nil {
+		t.Fatal("a claim was counted as nothing")
+	}
+	if _, ok, _ := flock.TryTake(r.path, true); ok {
+		t.Fatal("the count took the live claim's lock")
+	}
+}

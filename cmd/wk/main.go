@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -54,8 +55,18 @@ const usage = `usage:
   wk [--repo <absolute dir>] land [--loop | --apply --expect <hash>]
   wk hook worktree-create|worktree-remove|subagent-stop|pre-tool-use < <Claude Code hook input>
   wk hook lease --repo <absolute main checkout> < <Claude Code hook input>
-  wk run [--slot <class>] [--keep] [--trim <path>]... -- <command> [args...]
+  wk run [--slot <class>] [--disk <MB>] [--scratch] [--keep] [--trim <path>]... -- <command> [args...]
   wk slots [--json]
+  wk disk [--json]
+  wk disk plan [--json] [<dir>...]
+  wk disk apply <plan> [--only <n>[,<n>]...]
+  wk disk check [--class <class>] [--need <MB>]
+  wk disk hold --pid <pid> --need <MB> [--class <class>] [--note <text>]
+  wk disk drop <claim>
+  wk disk own <dir> --owner <name> [--pid <pid>] [--caches] [--keep <path>]...
+  wk disk done <dir> --owner <name> [--keep <path>]...
+  wk disk size <dir>...
+  wk disk volume <dir>
   wk stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]
 
 wk alone, in a terminal, opens setup: it reads the repository, writes its config and warms the
@@ -146,6 +157,21 @@ runs the command unslotted with one line on stderr. Each --trim path, relative t
 level, is removed after the command ends, except with --keep and in the main checkout, the
 template or a pool slot. A gate whose slots-file entry sets cache = true is skipped with exit 0
 when it already passed on the same tree; WK_RUN_NO_CACHE=1 runs it anyway.
+With $WK_HOME/disk.toml, wk run also claims disk space before the command starts, and waits while
+the volume cannot hold every claim above floor_mb. --disk names the size in MB instead of the
+class's reserve_mb. --scratch gives the command the [scratch] volume as WK_SCRATCH, and exits 75
+without starting it when that volume is not mounted.
+
+wk disk prints the free space, the claims on it and whether a new job would start. wk disk plan
+is a dry run: it finds build output in the given folders, or in every registered run, and says
+for each piece why it can go or why it stays. wk disk apply carries out one saved plan, checks
+every piece again first, and finishes a cleanup that was interrupted. Only output inside a run
+that wk disk own registered and wk disk done closed can go; --caches lets idle build caches go
+before that. wk disk check exits 0 when a job of that size would start now and 75 when it would
+not. wk disk hold claims space for a process that wk did not start, until that process ends or
+wk disk drop is called. wk disk size prints a folder's logical, allocated and private bytes, and
+wk disk volume prints the value for scratch.volume_uuid.
+
 wk slots lists each class's places, waiters and last runs, and the last day of missed.log and
 errors.log; --json prints the same as one JSON document.
 wk stats reports from wk's own logs how the places and the warm creates performed between two
@@ -222,6 +248,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case rest[0] == "gc":
 		return runGC(home, repoDir, rest[1:], stdout, stderr)
+	case rest[0] == "disk":
+		return runDisk(home, rest[1:], stdout, stderr)
 	case rest[0] == "doctor":
 		return runDoctor(home, rest[1:], stdout, stderr)
 	case rest[0] == "viz":
@@ -482,10 +510,12 @@ func runInFront(rest []string, stdout, stderr io.Writer) int {
 }
 
 type runArgs struct {
-	class string
-	keep  bool
-	trim  []string
-	argv  []string
+	class   string
+	diskMB  int
+	scratch bool
+	keep    bool
+	trim    []string
+	argv    []string
 }
 
 // runSlot is wk run. The command gets this process's own three files, never the writers run()
@@ -501,7 +531,7 @@ func runSlot(home string, args []string, stderr io.Writer) int {
 		return fail(stderr, err, exitError)
 	}
 	opts := slot.RunOptions{
-		Class: ra.class, Trim: ra.trim, Keep: ra.keep, Dir: dir, Home: home,
+		Class: ra.class, DiskMB: ra.diskMB, Scratch: ra.scratch, Trim: ra.trim, Keep: ra.keep, Dir: dir, Home: home,
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Env: os.Environ(),
 	}
 	opts.TrimAllowed = len(ra.trim) > 0 && !ra.keep && wk.TrimAllowed(home, dir)
@@ -517,7 +547,9 @@ func parseRun(args []string) (runArgs, error) {
 			return ra, ra.checkCommand()
 		case a == "--keep":
 			ra.keep = true
-		case (a == "--slot" || a == "--trim") && i+1 < len(args):
+		case a == "--scratch":
+			ra.scratch = true
+		case (a == "--slot" || a == "--trim" || a == "--disk") && i+1 < len(args):
 			i++
 			if err := ra.set(a, args[i]); err != nil {
 				return ra, err
@@ -537,6 +569,12 @@ func (ra *runArgs) set(flag, value string) error {
 		return fmt.Errorf("%s needs a value, not %q", flag, value)
 	case flag == "--trim":
 		ra.trim = append(ra.trim, value)
+	case flag == "--disk":
+		mb, err := strconv.Atoi(value)
+		if err != nil || mb < 1 {
+			return fmt.Errorf("--disk needs a size in MB, not %q", value)
+		}
+		ra.diskMB = mb
 	case ra.class != "":
 		return errors.New("--slot is given twice")
 	default:

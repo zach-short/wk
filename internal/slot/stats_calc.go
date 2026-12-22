@@ -369,7 +369,7 @@ func rankRepeats(counts map[commandKey]int) []RepeatGroup {
 // stampedLines returns the text after the stamp of each line of path inside r; a line without a
 // stamp has no known age and is left out.
 func stampedLines(path string, r Range) ([]string, error) {
-	lines, err := readLines(path)
+	lines, err := readLog(path)
 	var out []string
 	for _, line := range lines {
 		stamp, rest, _ := strings.Cut(line, "\t")

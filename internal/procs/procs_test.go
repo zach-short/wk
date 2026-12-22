@@ -31,3 +31,13 @@ func TestSnapshotHoldsThisProcess(t *testing.T) {
 	}
 	t.Fatal("the snapshot does not list this process")
 }
+
+func TestFsmonitorsAreNotUse(t *testing.T) {
+	t.Parallel()
+	got := fsmonitors("  12 /opt/homebrew/bin/git -c core.pager=f() { cat; } fsmonitor--daemon run\n" +
+		" 13 git status\n 14 vim fsmonitor--daemon run\n 15 /bin/sh -c \"$@\" sh /opt/homebrew/bin/git fsmonitor--daemon run\n" +
+		" 16 /bin/sh -c grep fsmonitor--daemon run.log\n")
+	if len(got) != 2 || !got[12] || !got[15] {
+		t.Fatalf("fsmonitors: %v, want pids 12 and 15", got)
+	}
+}

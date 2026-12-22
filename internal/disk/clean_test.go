@@ -1,0 +1,479 @@
+package disk
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zach-short/wk/internal/clone"
+	"github.com/zach-short/wk/internal/procs"
+)
+
+// bench is one registered run with a repository in it: tracked source, ignored build output.
+type bench struct {
+	t    *testing.T
+	led  *Ledger
+	c    *Cleaner
+	root string
+	repo string
+	open []procs.Proc
+}
+
+func newBench(t *testing.T) *bench {
+	t.Helper()
+	l, _ := testLedger(t, testConfig, 50000)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &bench{t: t, led: l, root: root, repo: filepath.Join(root, "tree")}
+	b.c = NewCleaner(l)
+	b.c.Open = func() ([]procs.Proc, error) { return b.open, nil }
+	b.c.Now = func() time.Time { return time.Now().Add(3 * time.Hour) }
+	b.write("tree/.gitignore", ".next/\nnode_modules/\n")
+	b.write("tree/web/page.tsx", "source")
+	b.build("tree/web/.next")
+	b.git("init", "-q")
+	b.git("add", "-A")
+	b.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+	return b
+}
+
+func (b *bench) path(rel string) string { return filepath.Join(b.root, rel) }
+
+func (b *bench) write(rel, text string) {
+	b.t.Helper()
+	p := b.path(rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b *bench) build(rel string) {
+	b.write(rel+"/build-manifest.json", "{}")
+	b.write(rel+"/BUILD_ID", "x")
+	b.write(rel+"/server/app.js", strings.Repeat("s", 9000))
+	b.write(rel+"/cache/turbopack/1", strings.Repeat("c", 300000))
+}
+
+func (b *bench) git(args ...string) {
+	b.t.Helper()
+	if out, err := exec.Command("git", append([]string{"-C", b.repo}, args...)...).CombinedOutput(); err != nil {
+		b.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func (b *bench) own(caches bool, keep ...string) {
+	b.t.Helper()
+	if err := b.led.Register(b.root, "lane", 0, caches, keep); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b *bench) done() {
+	b.t.Helper()
+	b.own(false)
+	if err := b.led.Finish(b.root, "lane", nil); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b *bench) plan() Plan {
+	b.t.Helper()
+	p, err := b.c.Plan([]string{b.root})
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return p
+}
+
+// wantKept fails unless the build stays and some kept item gives why as a reason. Its cache must
+// stay too, unless cacheGoes: some reasons are about files beside the cache, not about it.
+func (b *bench) wantKept(why string, cacheGoes ...bool) {
+	b.t.Helper()
+	p := b.plan()
+	for _, it := range p.Remove {
+		if it.Kind != KindNextCache || len(cacheGoes) == 0 || !cacheGoes[0] {
+			b.t.Fatalf("would remove %s: %s", it.Path, it.Reason)
+		}
+	}
+	for _, it := range p.Kept {
+		if strings.Contains(it.Reason, why) {
+			return
+		}
+	}
+	b.t.Fatalf("no kept item says %q: %+v", why, p.Kept)
+}
+
+func (b *bench) apply(p Plan) Result {
+	b.t.Helper()
+	res, err := b.c.Apply(p.ID, nil)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return res
+}
+
+func TestCleanRemovesOnlyTheBuildOfADoneRun(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.write("tree/web/page.tsx", "changed and not committed")
+	b.write("tree/proof.patch", "untracked")
+	b.wantKept("no registered run owns it")
+	b.own(false)
+	b.wantKept("has not said it is done")
+	b.done()
+	p := b.plan()
+	if len(p.Remove) != 1 || p.Remove[0].Kind != KindNextBuild || !exists(p.Remove[0].Path) {
+		t.Fatalf("plan %+v, want the one build and nothing removed yet", p.Remove)
+	}
+	res := b.apply(p)
+	if res.Removed != 1 || res.FreedBytes < 300000 || exists(b.path("tree/web/.next")) {
+		t.Fatalf("result %+v", res)
+	}
+	for _, f := range []string{"tree/web/page.tsx", "tree/proof.patch", "tree/.git/HEAD"} {
+		if !exists(b.path(f)) {
+			t.Fatalf("%s is gone", f)
+		}
+	}
+	if again := b.apply(p); again.Removed != 0 || again.Kept != 0 {
+		t.Fatalf("a second apply did something: %+v", again)
+	}
+}
+
+func TestActiveRunLetsOnlyItsCachesGo(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.own(true)
+	p := b.plan()
+	if len(p.Remove) != 1 || p.Remove[0].Kind != KindNextCache {
+		t.Fatalf("plan %+v, want the cache alone", p.Remove)
+	}
+	b.apply(p)
+	if exists(b.path("tree/web/.next/cache")) || !exists(b.path("tree/web/.next/server/app.js")) {
+		t.Fatal("want the cache gone and the build there")
+	}
+	b.build("tree/web/.next")
+	b.own(true, "tree/web")
+	b.wantKept("its owner keeps")
+}
+
+func TestCleanKeepsWork(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, why string
+		cacheGoes bool
+		set       func(*bench)
+	}{
+		{"tracked file", "git tracks files in it", true, func(b *bench) {
+			b.write("tree/web/.next/fixture.json", "work")
+			b.git("add", "-f", "web/.next/fixture.json")
+		}},
+		{"not ignored", "git does not ignore it", true, func(b *bench) { b.write("tree/.gitignore", "node_modules/\n") }},
+		{"no repository", "in no git repository", true, func(b *bench) {
+			if err := os.RemoveAll(b.path("tree/.git")); err != nil {
+				b.t.Fatal(err)
+			}
+		}},
+		{"nested checkout", "a git checkout in it", true, func(b *bench) { b.write("tree/web/.next/clone/.git/HEAD", "ref") }},
+		{"recent change", "under quiet_minutes", false, func(b *bench) { b.c.Now = time.Now }},
+		{"open file", "process 7 node has", false, func(b *bench) {
+			b.open = []procs.Proc{{PID: 7, Command: "node", Cwd: b.path("tree/web")}}
+		}},
+		{"linked from another tree", "links to it", true, func(b *bench) {
+			if err := os.Symlink(b.path("tree/web/.next"), b.path("borrowed")); err != nil {
+				b.t.Fatal(err)
+			}
+		}},
+		{"claimed", "has disk reserved", false, func(b *bench) {
+			r, _, err := b.led.Reserve("heavy", 4000, b.path("tree/web"), "next build")
+			if err != nil || r == nil {
+				b.t.Fatal(r, err)
+			}
+			b.t.Cleanup(func() { _ = r.Release() })
+		}},
+		{"protected", "disk.toml protects", false, func(b *bench) { b.led.cfg.Protect = []string{b.path("tree")} }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			b.done()
+			c.set(b)
+			b.wantKept(c.why, c.cacheGoes)
+		})
+	}
+}
+
+// TestSimulatorInUse runs a real program from a derived data folder, as a simulator test does.
+func TestSimulatorInUse(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.write("dd/info.plist", "<key>WorkspacePath</key>")
+	b.write("dd/Build/Intermediates.noindex/a.o", "object")
+	b.write("dd/Build/Products/Release/App.app/Info.plist", "{}")
+	self, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := b.path("dd/Build/Products/Release/App.app/App")
+	if err := os.WriteFile(app, self, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.done()
+	b.c.Open = procs.Open
+	run := exec.Command(app)
+	run.Env = append(os.Environ(), appEnv+"=1")
+	ready, err := run.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ready.Read(make([]byte, 1)); err != nil {
+		t.Fatalf("the app did not start: %v", err)
+	}
+	defer func() { _ = run.Process.Kill(); _ = run.Wait() }()
+	for _, it := range b.plan().Remove {
+		if it.Kind == KindXcodeInter {
+			t.Fatalf("would remove %s under a running app", it.Path)
+		}
+	}
+	_ = run.Process.Kill()
+	_ = run.Wait()
+	b.c.last = nil // the list of open files from the plan above is still fresh enough to be used
+	p := b.plan()
+	b.apply(p)
+	if exists(b.path("dd/Build/Intermediates.noindex")) || !exists(app) {
+		t.Fatalf("want the intermediates gone and the built app there: %+v", p.Remove)
+	}
+}
+
+func TestSymlinksAreNeverFollowed(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	outside := t.TempDir()
+	precious := filepath.Join(outside, "precious")
+	if err := os.WriteFile(precious, []byte("work"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{"tree/web/.next/out", "tree/elsewhere"} {
+		if err := os.Symlink(outside, b.path(link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.done()
+	p := b.plan()
+	b.apply(p)
+	if !exists(precious) {
+		t.Fatal("a file outside the run was deleted through a symlink")
+	}
+	// The build became a link after the plan: another folder now has its name.
+	b.build("tree/web/.next")
+	p = b.plan()
+	real := b.path("moved")
+	if err := os.Rename(b.path("tree/web/.next"), real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, b.path("tree/web/.next")); err != nil {
+		t.Fatal(err)
+	}
+	if res := b.apply(p); res.Removed != 0 || !exists(filepath.Join(real, "BUILD_ID")) {
+		t.Fatalf("followed a symlink: %+v", res)
+	}
+}
+
+// TestApplyAsksTheOwnerAgain changes only the registration after the plan, not one file.
+func TestApplyAsksTheOwnerAgain(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.done()
+	p := b.plan()
+	b.own(false)
+	if res := b.apply(p); res.Removed != 0 || !exists(b.path("tree/web/.next/BUILD_ID")) {
+		t.Fatalf("removed from a run its owner took back: %+v", res)
+	}
+}
+
+// TestApplyKeepsAFolderMovedOutOfTheRun swaps the folder above the build for a link to where it
+// went. The build is the same inode with the same files, and only its real path gives it away.
+func TestApplyKeepsAFolderMovedOutOfTheRun(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.done()
+	p := b.plan()
+	away := filepath.Join(filepath.Dir(b.root), "away-"+filepath.Base(b.root))
+	if err := os.Rename(b.path("tree/web"), away); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(away, b.path("tree/web")); err != nil {
+		t.Fatal(err)
+	}
+	if res := b.apply(p); res.Removed != 0 || !exists(filepath.Join(away, ".next/BUILD_ID")) {
+		t.Fatalf("removed a build outside the run: %+v", res)
+	}
+}
+
+func TestApplyKeepsWhatChangedAfterThePlan(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.done()
+	p := b.plan()
+	b.write("tree/web/.next/server/new.js", "a build wrote this")
+	if res := b.apply(p); res.Removed != 0 || res.Kept != 1 || !exists(b.path("tree/web/.next/server/new.js")) {
+		t.Fatalf("result %+v", res)
+	}
+}
+
+// TestApplyPutsBackWhatWasOpenedDuringTheMove has a process appear between the check and the look
+// after the move.
+func TestApplyPutsBackWhatWasOpenedDuringTheMove(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.done()
+	p := b.plan()
+	b.c.last, b.c.Open = []procs.Proc{}, func() ([]procs.Proc, error) {
+		return []procs.Proc{{PID: 9, Command: "node", Cwd: b.path("tree/web")}}, nil
+	}
+	b.c.lastAt = time.Now()
+	res := b.apply(p)
+	if res.Removed != 0 || !strings.Contains(strings.Join(res.Lines, ""), "opened") || !exists(b.path("tree/web/.next/BUILD_ID")) {
+		t.Fatalf("result %+v", res)
+	}
+}
+
+func TestInterruptedCleanupIsFinished(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"before the move", "after the move", "half deleted", "before the last line"} {
+		t.Run(at, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			b.done()
+			p := b.plan()
+			it := p.Remove[0]
+			trash := filepath.Join(filepath.Dir(it.Path), fmt.Sprintf(".wk-trash-%s-1", p.ID))
+			if err := os.MkdirAll(filepath.Join(b.led.cfg.Dir, "applied"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.c.log(p.ID, entryLine{N: 1, Step: stepMoving, Path: it.Path, Trash: trash, Ino: it.Ino, Private: 5}); err != nil {
+				t.Fatal(err)
+			}
+			if at != "before the move" {
+				if err := os.Rename(it.Path, trash); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if at == "half deleted" {
+				if err := os.RemoveAll(filepath.Join(trash, "server")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if at == "before the last line" {
+				if err := os.RemoveAll(trash); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r, err := b.led.Report(time.Now()); err != nil || (len(r.Unfinished) > 0) != (at == "after the move" || at == "half deleted") {
+				t.Fatalf("report names %v as unfinished, %v", r.Unfinished, err)
+			}
+			res := b.apply(p)
+			if exists(it.Path) || exists(trash) || res.Kept != 0 {
+				t.Fatalf("left over: item %v, trash %v, %+v", exists(it.Path), exists(trash), res)
+			}
+		})
+	}
+}
+
+// TestFinishRefusesAnotherFolder keeps a crash journal from deleting what someone made since.
+func TestFinishRefusesAnotherFolder(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.done()
+	p := b.plan()
+	trash := b.path("tree/web/.wk-trash-x")
+	b.write("tree/web/.wk-trash-x/work", "someone's")
+	if err := os.MkdirAll(filepath.Join(b.led.cfg.Dir, "applied"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.c.log(p.ID, entryLine{N: 1, Step: stepMoving, Path: p.Remove[0].Path, Trash: trash, Ino: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.c.Apply(p.ID, nil); err == nil || !exists(filepath.Join(trash, "work")) {
+		t.Fatalf("Apply: %v", err)
+	}
+}
+
+// TestScanTellsClonesFromCopies is the reason the report has its own size: du counts all three.
+func TestScanTellsClonesFromCopies(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const size = 4 << 20
+	data := make([]byte, size)
+	for i := range data {
+		data[i] = byte(i * 7)
+	}
+	for _, d := range []string{"a", "alone"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, d, "f"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := clone.Dir(filepath.Join(root, "a"), filepath.Join(root, "b")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(root, "alone/f"), filepath.Join(root, "alone/g")); err != nil {
+		t.Fatal(err)
+	}
+	sparse, err := os.Create(filepath.Join(root, "sparse"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errorsJoin(sparse.Truncate(1<<30), sparse.Sync(), sparse.Close()); err != nil {
+		t.Fatal(err)
+	}
+	cloned, err := Scan(filepath.Join(root, "b"))
+	if err != nil || cloned.Allocated < size || cloned.Private >= size/8 {
+		t.Fatalf("clone %+v, %v; want it allocated and not private", cloned, err)
+	}
+	alone, err := Scan(filepath.Join(root, "alone"))
+	if err != nil || alone.Private < size || alone.Private > size+size/8 || alone.Files != 2 {
+		t.Fatalf("two links to one file %+v, %v; want it counted once", alone, err)
+	}
+	if all, err := Scan(root); err != nil || all.Logical < 1<<30 || all.Allocated > 4*size {
+		t.Fatalf("all %+v, %v; want the sparse file logical and not allocated", all, err)
+	}
+}
+
+func errorsJoin(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestRegisterRespectsAnotherOwner(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.own(false)
+	if err := b.led.Register(b.root, "someone else", 0, false, nil); err == nil {
+		t.Fatal("a second owner took an active run")
+	}
+	if err := b.led.Finish(b.root, "someone else", nil); err == nil {
+		t.Fatal("a second owner closed the run")
+	}
+	if err := b.led.Register(b.root, "lane", 0, false, []string{"/etc"}); err == nil {
+		t.Fatal("a keep path outside the run was taken")
+	}
+}
