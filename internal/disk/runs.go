@@ -129,8 +129,16 @@ func (l *Ledger) writeRun(run Run) error {
 
 // current is false once the folder that was registered is gone, whatever is at its path now.
 func (r Run) current() bool {
-	ino, born, err := birth(r.Root)
-	return err == nil && ino == r.Ino && born.Equal(r.Born)
+	ino, _, err := birth(r.Root)
+	return err == nil && ino == r.Ino
+}
+
+// sure is false when the inode is the registered one and the birth time is not. macOS moves a birth
+// time back when a tool such as rsync -a sets an older time on the folder. The registration then
+// still protects, and lets nothing go until its owner registers the folder again.
+func (r Run) sure() bool {
+	_, born, err := birth(r.Root)
+	return err == nil && born.Equal(r.Born)
 }
 
 // protectedBy says why the run's registration keeps f, or "" when it does not.
@@ -142,6 +150,8 @@ func (r Run) protectedBy(f found) string {
 		}
 	}
 	switch {
+	case !r.sure():
+		return r.Root + " changed its birth time since " + r.Owner + " registered it; run wk disk own again"
 	case r.Caches && f.kind.isCache():
 		return ""
 	case r.State != RunDone:

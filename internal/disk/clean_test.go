@@ -246,7 +246,9 @@ func TestCleanKeepsWork(t *testing.T) {
 	}
 }
 
-// TestSimulatorInUse runs a real program from a derived data folder, as a simulator test does.
+// TestSimulatorInUse runs a real program from a derived data folder, as a simulator test does. The
+// program is not inside the .app: macOS never let one start from a bundle this test made up, on a
+// busy machine (2026-12-22).
 func TestSimulatorInUse(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
@@ -257,7 +259,7 @@ func TestSimulatorInUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := b.path("dd/Build/Products/Release/App.app/App")
+	app := b.path("dd/Build/Products/Release/walk")
 	if err := os.WriteFile(app, self, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -272,9 +274,11 @@ func TestSimulatorInUse(t *testing.T) {
 	if err := run.Start(); err != nil {
 		t.Fatal(err)
 	}
+	slow := time.AfterFunc(time.Minute, func() { _ = run.Process.Kill() })
 	if _, err := ready.Read(make([]byte, 1)); err != nil {
-		t.Fatalf("the app did not start: %v", err)
+		t.Fatalf("the program did not start: %v", err)
 	}
+	slow.Stop()
 	defer func() { _ = run.Process.Kill(); _ = run.Wait() }()
 	for _, it := range b.plan().Remove {
 		if it.Kind == KindXcodeInter {
@@ -551,6 +555,25 @@ func TestNewFolderAtAnOldRunsPath(t *testing.T) {
 	b.wantKept("no registered run owns it")
 	if err := b.led.Register(b.root, "the next one", 0, false, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestOlderTimeOnAnActiveRun: rsync -a and touch -t set the run's folder to an older time, and its
+// birth time follows. An outer run that is done must not take over the inner one's build.
+func TestOlderTimeOnAnActiveRun(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.done()
+	if err := b.led.Register(b.path("tree"), "inner", 0, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-1000 * time.Hour)
+	if err := os.Chtimes(b.path("tree"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	b.wantKept("changed its birth time")
+	if err := b.led.Register(b.path("tree"), "another", 0, false, nil); err == nil {
+		t.Fatal("another owner took the active run")
 	}
 }
 
