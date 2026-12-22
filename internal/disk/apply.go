@@ -28,6 +28,7 @@ type entryLine struct {
 	N       int       `json:"n"`
 	Step    step      `json:"step"`
 	Path    string    `json:"path"`
+	Kind    Kind      `json:"kind,omitempty"`
 	Trash   string    `json:"trash,omitempty"`
 	Ino     uint64    `json:"ino,omitempty"`
 	Private int64     `json:"private,omitempty"`
@@ -55,6 +56,7 @@ func (c *Cleaner) Apply(id string, only []int) (res Result, err error) {
 	if err := readJSON(filepath.Join(c.led.cfg.Dir, "plans", filepath.Base(id)+recordSuffix), &p); err != nil {
 		return res, err
 	}
+	c.led.makeRoom()
 	if err := os.MkdirAll(filepath.Join(c.led.cfg.Dir, "applied"), 0o755); err != nil {
 		return res, err
 	}
@@ -103,7 +105,7 @@ func (c *Cleaner) applyAll(p Plan, want func(int) bool, res *Result) error {
 
 func (c *Cleaner) linksUnder(roots []string) []link {
 	var all []link
-	for _, r := range roots {
+	for _, r := range c.around(roots) {
 		_, l := discover(r)
 		all = append(all, l...)
 	}
@@ -121,7 +123,7 @@ func (c *Cleaner) applyOne(id string, it Item, links []link, res *Result) error 
 	if why != "" {
 		return c.keep(id, it, why, res)
 	}
-	line := entryLine{N: it.N, Step: stepMoving, Path: it.Path, Ino: it.Ino, Private: now.Size.Private,
+	line := entryLine{N: it.N, Step: stepMoving, Path: it.Path, Kind: it.Kind, Ino: it.Ino, Private: now.Size.Private,
 		Trash: filepath.Join(filepath.Dir(it.Path), fmt.Sprintf(".wk-trash-%s-%d", id, it.N))}
 	if err := c.log(id, line); err != nil {
 		return err
@@ -129,32 +131,21 @@ func (c *Cleaner) applyOne(id string, it Item, links []link, res *Result) error 
 	if err := os.Rename(it.Path, line.Trash); err != nil {
 		return c.keep(id, it, "it could not be moved: "+err.Error(), res)
 	}
-	if why := c.openedSince(line, it); why != "" {
-		if err := os.Rename(line.Trash, it.Path); err != nil {
-			return fmt.Errorf("%s is at %s and could not be put back: %w", it.Path, line.Trash, err)
-		}
-		return c.keep(id, it, why, res)
+	if why := c.openedSince(line); why != "" {
+		return c.putBack(id, line, why, res)
 	}
 	return c.erase(id, line, res)
 }
 
 func (c *Cleaner) recheck(it Item, links []link) (Item, string, error) {
-	real, err := filepath.EvalSymlinks(it.Path)
+	real, err := truePath(it.Path)
 	if err != nil {
 		return it, "", err
 	}
 	if real != it.Path {
 		return it, "a symlink now leads to it", nil
 	}
-	entries, err := os.ReadDir(it.Path)
-	if err != nil {
-		return it, "", err
-	}
-	n := make(names, len(entries))
-	for _, e := range entries {
-		n[e.Name()] = e
-	}
-	if kindOf(it.Path, n) != it.Kind {
+	if kindOf(it.Path, readNames(it.Path)) != it.Kind {
 		return it, "it is no longer a " + string(it.Kind), nil
 	}
 	ev, err := c.gather(links)
@@ -173,12 +164,12 @@ func (c *Cleaner) recheck(it Item, links []link) (Item, string, error) {
 	return now, "", nil
 }
 
-func (c *Cleaner) openedSince(line entryLine, it Item) string {
+func (c *Cleaner) openedSince(line entryLine) string {
 	open, err := c.openFiles(0)
 	if err != nil {
 		return "open files could not be listed: " + err.Error()
 	}
-	for _, dir := range []string{line.Trash, line.Path, projectOf(found{it.Path, it.Kind})} {
+	for _, dir := range []string{line.Trash, line.Path, projectOf(found{line.Path, line.Kind})} {
 		if live := procs.In(open, dir); len(live) > 0 {
 			return fmt.Sprintf("process %s opened %s during the cleanup", live[0], live[0].Cwd)
 		}
@@ -217,12 +208,14 @@ func (c *Cleaner) log(id string, line entryLine) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(append(data, '\n'))
+	// A crash can leave half a line at the end. The blank line keeps this one readable after it.
+	_, err = f.Write(append(append([]byte{'\n'}, data...), '\n'))
 	return errors.Join(err, f.Sync(), f.Close())
 }
 
-// finishInterrupted completes what an earlier apply of this plan left behind. A folder that was
-// moved aside had passed every check, and its inode proves it is still that folder.
+// finishInterrupted completes what an earlier apply of this plan left behind. The inode proves that
+// a folder moved aside is still that folder. The rest is asked again, because the crash may have
+// come before the look for a process that opened it, and its owner may have taken the run back.
 func (c *Cleaner) finishInterrupted(id string, res *Result) (map[int]bool, error) {
 	last, err := c.readJournal(id)
 	if err != nil {
@@ -247,6 +240,13 @@ func (c *Cleaner) finishInterrupted(id string, res *Result) (map[int]bool, error
 		if err != nil || ino != line.Ino {
 			return nil, fmt.Errorf("%s is not the folder plan %s moved there; look at it by hand", line.Trash, id)
 		}
+		if why := c.stillWanted(line); why != "" {
+			done[n] = true
+			if err := c.putBack(id, line, why, res); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if err := c.erase(id, line, res); err != nil {
 			return nil, err
 		}
@@ -255,6 +255,32 @@ func (c *Cleaner) finishInterrupted(id string, res *Result) (map[int]bool, error
 		done[n] = true
 	}
 	return done, nil
+}
+
+func (c *Cleaner) stillWanted(line entryLine) string {
+	if why := c.openedSince(line); why != "" {
+		return why
+	}
+	ev, err := c.gather(nil)
+	if err != nil {
+		return "it could not be checked again: " + err.Error()
+	}
+	_, reasons := c.ownership(found{line.Path, line.Kind}, ev)
+	return strings.Join(reasons, "; ")
+}
+
+// putBack returns a folder to its place, unless something new is there. Then both stay, and the
+// journal still says moving, so a later apply asks again.
+func (c *Cleaner) putBack(id string, line entryLine, why string, res *Result) error {
+	if _, _, err := identity(line.Path); !errors.Is(err, fs.ErrNotExist) {
+		res.Kept++
+		res.Lines = append(res.Lines, fmt.Sprintf("kept %d %s, and a new %s is in its place: %s", line.N, line.Trash, line.Path, why))
+		return nil
+	}
+	if err := os.Rename(line.Trash, line.Path); err != nil {
+		return fmt.Errorf("%s is at %s and could not be put back: %w", line.Path, line.Trash, err)
+	}
+	return c.keep(id, Item{N: line.N, Path: line.Path}, why, res)
 }
 
 func (c *Cleaner) readJournal(id string) (map[int]entryLine, error) {

@@ -15,6 +15,7 @@ type space struct {
 	cfg     disk.Config
 	class   string
 	need    int
+	goCache string
 	claim   *disk.Reservation
 	freeWas int
 }
@@ -25,6 +26,9 @@ const ScratchEnv = "WK_SCRATCH"
 // needScratch comes before every other check, also for a run inside a run. A scratch volume that
 // is not there is the one disk problem that does not fail open: running on would write to the
 // internal disk what the owner sent elsewhere.
+//
+// It is asked twice, before the wait and again right before the command starts, because a drive can
+// be unplugged while the run is in the queue.
 func (r *runner) needScratch() (code int, ended bool) {
 	if !r.opts.Scratch {
 		return 0, false
@@ -40,18 +44,28 @@ func (r *runner) needScratch() (code int, ended bool) {
 		r.say("not started: %v", err)
 		return exitTempFail, true
 	}
-	r.env = append(r.env, ScratchEnv+"="+cfg.Scratch.Path)
+	if v, _ := envValue(r.env, ScratchEnv); v != cfg.Scratch.Path {
+		r.env = append(r.env, ScratchEnv+"="+cfg.Scratch.Path)
+	}
 	return 0, false
 }
 
-func (r *runner) openSpace() {
+// openSpace refuses only a request that no cleanup could ever make fit. It would keep its turn in
+// the queue for good, and every later run of its class would wait behind it.
+func (r *runner) openSpace() (code int, ended bool) {
 	cfg, found, err := disk.Load(r.opts.Home)
 	switch {
 	case err != nil:
 		r.warn("disk space not reserved: " + err.Error())
 	case found:
-		r.space = &space{ledger: disk.NewLedger(cfg, r.opts.DiskFree), cfg: cfg, class: r.opts.Class, need: cfg.Need(r.opts.Class, r.opts.DiskMB)}
+		r.space = &space{ledger: disk.NewLedger(cfg, r.opts.DiskFree), cfg: cfg, class: r.opts.Class, need: cfg.Need(r.opts.Class, r.opts.DiskMB),
+			goCache: disk.GoCacheOf(r.argv, r.env)}
+		if cfg.NeverFits(r.space.need) {
+			r.say("not started: %d MB and the %d MB floor are more than the whole volume", r.space.need, cfg.FloorMB)
+			return exitTempFail, true
+		}
 	}
+	return 0, false
 }
 
 // take claims the run's space, or puts the reading that refused it in st. An error admits the run
@@ -60,7 +74,7 @@ func (s *space) take(rec record, st *waitState) bool {
 	if s == nil || s.claim != nil {
 		return true
 	}
-	claim, reading, err := s.ledger.Reserve(s.class, s.need, rec.Workspace, rec.Command)
+	claim, reading, err := s.ledger.Reserve(disk.Job{Class: s.class, NeedMB: s.need, Workspace: rec.Workspace, Command: rec.Command, GoCache: s.goCache})
 	if err != nil {
 		st.diskErr = err
 		return true
@@ -112,16 +126,15 @@ func (r *runner) spaceOnly(maxWait time.Duration, sigs <-chan os.Signal) (int, b
 
 // boundGoCache keeps the Go build cache the command named under go_cache.max_mb.
 func (r *runner) boundGoCache() {
-	if r.space == nil || r.space.cfg.GoCache.MaxMB == 0 {
+	if r.space == nil {
 		return
 	}
-	dir := disk.GoCacheOf(r.argv, r.env)
-	freed, err := disk.TrimGoCache(dir, r.space.cfg.GoCache.MaxMB, time.Now())
+	freed, err := r.space.ledger.BoundGoCache(r.space.goCache, time.Now())
 	if err != nil {
 		r.warn("go cache not trimmed: " + err.Error())
 	}
 	if freed > 0 {
-		r.say("evicted %s of old entries from %s", disk.GiB(freed), dir)
+		r.say("evicted %s of old entries from %s", disk.GiB(freed), r.space.goCache)
 	}
 }
 

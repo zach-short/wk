@@ -1,11 +1,14 @@
 package slot
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/zach-short/wk/internal/disk"
 )
 
 const twoClasses = "[slots.heavy]\ncapacity = 4\n[slots.phone]\ncapacity = 1\n"
@@ -198,5 +201,72 @@ func TestLogRotatesOnceAndIsReadWhole(t *testing.T) {
 	}
 	if now, _ := readLines(path); len(now) != 3 {
 		t.Fatalf("%d lines in the new half, want 3", len(now))
+	}
+}
+
+// wkCommand is s as words for env(1): a wk run that another command starts.
+func wkCommand(t *testing.T, s spec, argv ...string) []string {
+	t.Helper()
+	encoded, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append([]string{"PATH=/usr/bin:/bin", runAsEnv + "=" + string(encoded), os.Args[0]}, argv...)
+}
+
+// TestRunInsideARunNeverWaitsForIt is a script under wk run that calls wk run itself, twice at
+// once. Each outer job waits for its inner one, so an inner one that waited for space would wait
+// for ever. env -i clears the environment, as the overnight scripts do.
+func TestRunInsideARunNeverWaitsForIt(t *testing.T) {
+	t.Parallel()
+	f, _ := diskFixture(t, "19000") // 4000 above the floor and the set-aside: one heavy job and one small one
+	inner := f.diskSpec("heavy")
+	outer := f.diskSpec("")
+	outer.DiskMB = 1000
+	command := append([]string{"/usr/bin/env", "-i"}, wkCommand(t, inner, "sh", "-c", "echo x >> inner; sleep 0.3")...)
+	a, b := start(t, outer, command...), start(t, outer, command...)
+	a.waitCode(0)
+	b.waitCode(0)
+	if n := strings.Count(readFile(t, f.path("inner")), "x"); n != 2 || f.claims() != 0 {
+		t.Fatalf("%d inner runs, %d claims left", n, f.claims())
+	}
+}
+
+// TestRunLosesItsScratchVolumeInTheQueue takes the volume away while the run waits.
+func TestRunLosesItsScratchVolumeInTheQueue(t *testing.T) {
+	t.Parallel()
+	f, set := diskFixture(t, "9000")
+	id, err := disk.VolumeUUID(f.work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drive := f.path("drive")
+	if err := os.Mkdir(drive, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.home, "disk.toml"), spaceConfig+"[scratch]\npath = \""+drive+"\"\nvolume_uuid = \""+id+"\"\n")
+	s := f.diskSpec("heavy")
+	s.Scratch = true
+	p := start(t, s, "touch", "ran")
+	eventually(t, "the wait", func() bool { return strings.Contains(p.stderrText(), "9000 MB free") })
+	if err := os.Remove(drive); err != nil {
+		t.Fatal(err)
+	}
+	set("30000")
+	p.waitCode(exitTempFail)
+	if exists(f.path("ran")) || f.claims() != 0 {
+		t.Fatalf("ran %v, %d claims", exists(f.path("ran")), f.claims())
+	}
+}
+
+func TestRunRefusesWhatCanNeverFit(t *testing.T) {
+	t.Parallel()
+	f, _ := diskFixture(t, "90000")
+	s := f.diskSpec("heavy")
+	s.DiskMB = 1 << 40
+	p := start(t, s, "touch", "ran")
+	p.waitCode(exitTempFail)
+	if exists(f.path("ran")) || !strings.Contains(p.stderrText(), "more than the whole volume") {
+		t.Fatalf("stderr %q", p.stderrText())
 	}
 }

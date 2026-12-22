@@ -89,6 +89,10 @@ func Run(opts RunOptions, argv []string) int {
 	if code, ended := r.admit(sigs); ended {
 		return code
 	}
+	if code, ended := r.needScratch(); ended {
+		r.release()
+		return code
+	}
 	if r.sayStart {
 		r.say("starting %s", formatCommand(r.argv))
 	}
@@ -218,7 +222,9 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 	if r.nested() {
 		return 0, false
 	}
-	r.openSpace()
+	if code, ended := r.openSpace(); ended {
+		return code, true
+	}
 	if r.opts.Class == "" {
 		return r.spaceOnly(0, sigs)
 	}

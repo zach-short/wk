@@ -18,6 +18,15 @@ func FreeMB(path string) (int, error) {
 	return int(s.Bavail * uint64(s.Bsize) >> 20), nil
 }
 
+// NeverFits is true for a request that the volume could not hold even when it is empty.
+func (c Config) NeverFits(need int) bool {
+	var s unix.Statfs_t
+	if err := unix.Statfs(c.Path, &s); err != nil {
+		return false
+	}
+	return need+c.FloorMB > int(s.Blocks*uint64(s.Bsize)>>20)
+}
+
 // ErrScratchMissing stops a job. Its text says what to do, because the job's owner sees only it.
 var ErrScratchMissing = errors.New("the scratch volume is not there; connect the drive, or remove [scratch] from disk.toml to use the internal disk")
 

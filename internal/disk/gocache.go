@@ -10,10 +10,13 @@ import (
 	"time"
 )
 
-// goInUse is how recently an entry may have been used and still be evicted. The go command marks
-// each entry it uses, at most once an hour (mtimeInterval in cmd/go/internal/cache), so an entry
-// unmarked for two hours belongs to no build that started in the last hour.
-const goInUse = 2 * time.Hour
+// goMarkEvery is how old the time on an entry can be although a build uses it now: the go command
+// marks an entry at most once an hour (mtimeInterval in cmd/go/internal/cache).
+const goMarkEvery = time.Hour
+
+// goInUse is how recently an entry may have been marked and still be evicted. An entry that goes
+// away while a build is using it breaks the link step, so this covers a build of three hours.
+const goInUse = goMarkEvery + 3*time.Hour
 
 // goTrimEvery spaces out the scans, because a private cache holds tens of thousands of files.
 const goTrimEvery = 10 * time.Minute
@@ -26,10 +29,10 @@ type cacheFile struct {
 	used time.Time
 }
 
-// TrimGoCache evicts the least recently used entries of the Go build cache at dir until it fits
-// in maxMB. A missing entry is only a cache miss to the go command, so this is safe beside a
-// running build. It does nothing to a folder that is not a Go build cache.
-func TrimGoCache(dir string, maxMB int, now time.Time) (freed int64, err error) {
+// trimGoCache evicts the least recently used entries of the Go build cache at dir until it fits
+// in maxMB. It does nothing to a folder that is not a Go build cache. Call it through
+// Ledger.BoundGoCache, which leaves a cache alone while another job names it.
+func trimGoCache(dir string, maxMB int, now time.Time) (freed int64, err error) {
 	if maxMB <= 0 || !isDir(dir) || !isGoCache(dir) {
 		return 0, nil
 	}
@@ -40,10 +43,7 @@ func TrimGoCache(dir string, maxMB int, now time.Time) (freed int64, err error) 
 	if err := os.WriteFile(marker, nil, 0o644); err != nil {
 		return 0, err
 	}
-	files, total, err := goCacheFiles(dir)
-	if err != nil {
-		return 0, err
-	}
+	files, total := goCacheFiles(dir)
 	sort.Slice(files, func(a, b int) bool { return files[a].used.Before(files[b].used) })
 	for _, f := range files {
 		if total <= int64(maxMB)<<20 || now.Sub(f.used) < goInUse {
@@ -58,21 +58,39 @@ func TrimGoCache(dir string, maxMB int, now time.Time) (freed int64, err error) 
 	return freed, nil
 }
 
-// goCacheFiles lists only the entries go itself trims: <2 hex digits>/<hash>-a and -d.
-func goCacheFiles(dir string) (files []cacheFile, total int64, err error) {
-	paths, err := filepath.Glob(filepath.Join(dir, "[0-9a-f][0-9a-f]", "*-[ad]"))
-	if err != nil {
-		return nil, 0, err
-	}
-	for _, p := range paths {
-		fi, err := os.Lstat(p)
-		if err != nil || !fi.Mode().IsRegular() {
+// goCacheFiles lists only the files go itself trims: <2 hex digits>/<hash>-a and -d.
+func goCacheFiles(dir string) (files []cacheFile, total int64) {
+	for name := range readNames(dir) {
+		if len(name) != 2 || !goCacheNames.MatchString(name) {
 			continue
 		}
-		files = append(files, cacheFile{p, fi.Size(), fi.ModTime()})
-		total += fi.Size()
+		for _, e := range readNames(filepath.Join(dir, name)) {
+			fi, err := e.Info()
+			if err != nil || !fi.Mode().IsRegular() || !goEntryName.MatchString(e.Name()) {
+				continue
+			}
+			files = append(files, cacheFile{filepath.Join(dir, name, e.Name()), fi.Size(), fi.ModTime()})
+			total += fi.Size()
+		}
 	}
-	return files, total, nil
+	return files, total
+}
+
+// BoundGoCache trims the cache at dir unless another live job names it.
+func (l *Ledger) BoundGoCache(dir string, now time.Time) (freed int64, err error) {
+	if dir == "" || l.cfg.GoCache.MaxMB == 0 {
+		return 0, nil
+	}
+	var live []Record
+	if err := l.withLock(func() error { live, err = l.sweep(); return err }); err != nil {
+		return 0, err
+	}
+	for _, r := range live {
+		if r.GoCache == dir && r.Holder.PID != os.Getpid() {
+			return 0, nil
+		}
+	}
+	return trimGoCache(dir, l.cfg.GoCache.MaxMB, now)
 }
 
 // GoCacheOf finds the cache a command will use. A job started through env -i names it among the

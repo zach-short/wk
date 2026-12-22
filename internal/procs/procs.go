@@ -76,6 +76,8 @@ func snapshot(args ...string) ([]Proc, error) {
 	}
 	var stdout, stderr bytes.Buffer
 	cmd := exec.Command(bin, append(args, "-w", "-Fpcn")...)
+	// In any other locale lsof prints a name such as café with escapes, and In would not find it.
+	cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8")
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()

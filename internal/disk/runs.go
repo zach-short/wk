@@ -24,8 +24,12 @@ const (
 // Run registers one run's folder, in <dir>/runs/ and not in the folder itself, so registering a
 // run writes nothing among its files.
 type Run struct {
-	Root  string   `json:"root"`
-	Owner string   `json:"owner"`
+	Root  string `json:"root"`
+	Owner string `json:"owner"`
+	// Dev and Ino name the folder itself. A new folder at the same path, such as the next worktree
+	// for the same row, is not this run.
+	Dev   int64    `json:"dev"`
+	Ino   uint64   `json:"ino"`
 	Proc  *Owner   `json:"proc,omitempty"`
 	State RunState `json:"state"`
 	Keep  []string `json:"keep,omitempty"` // absolute paths inside Root that cleanup never touches
@@ -50,6 +54,9 @@ func (l *Ledger) Register(root, owner string, pid int, caches bool, keep []strin
 		return errors.New("a run needs an owner")
 	}
 	run := Run{Root: root, Owner: owner, State: RunActive, Caches: caches, Made: time.Now()}
+	if run.Dev, run.Ino, err = identity(root); err != nil {
+		return err
+	}
 	if pid > 0 {
 		o, ok := OwnerOf(pid)
 		if !ok {
@@ -65,8 +72,11 @@ func (l *Ledger) Register(root, owner string, pid int, caches bool, keep []strin
 		if err != nil {
 			return err
 		}
-		if found && old.Owner != owner && old.State == RunActive {
-			return fmt.Errorf("%s belongs to %s, which has not finished", root, old.Owner)
+		if found && old.current() {
+			if old.Owner != owner && old.State == RunActive {
+				return fmt.Errorf("%s belongs to %s, which has not finished", root, old.Owner)
+			}
+			run.Keep = append(run.Keep, old.Keep...) // registering again never gives up a kept path
 		}
 		return l.writeRun(run)
 	})
@@ -87,7 +97,7 @@ func (l *Ledger) Finish(root, owner string, keep []string) error {
 		switch {
 		case err != nil:
 			return err
-		case !found:
+		case !found || !run.current():
 			return fmt.Errorf("%s is not a registered run", root)
 		case run.Owner != owner:
 			return fmt.Errorf("%s belongs to %s, not %s", root, run.Owner, owner)
@@ -117,6 +127,12 @@ func (l *Ledger) writeRun(run Run) error {
 	return os.Rename(path+".tmp", path)
 }
 
+// current is false once the folder that was registered is gone, whatever is at its path now.
+func (r Run) current() bool {
+	dev, ino, err := identity(r.Root)
+	return err == nil && dev == r.Dev && ino == r.Ino
+}
+
 // protectedBy says why the run's registration keeps f, or "" when it does not.
 func (r Run) protectedBy(f found) string {
 	path := f.path
@@ -142,7 +158,7 @@ func keepPaths(root string, keep []string) ([]string, error) {
 		if !filepath.IsAbs(k) {
 			k = filepath.Join(root, k)
 		}
-		real, err := filepath.EvalSymlinks(k)
+		real, err := truePath(k)
 		if err != nil {
 			return nil, fmt.Errorf("keep path: %w", err)
 		}
@@ -159,7 +175,7 @@ func realDir(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	real, err := filepath.EvalSymlinks(abs)
+	real, err := truePath(abs)
 	if err != nil {
 		return "", err
 	}

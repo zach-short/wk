@@ -8,11 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/zach-short/wk/internal/procs"
 )
@@ -60,10 +62,11 @@ func NewCleaner(l *Ledger) *Cleaner { return &Cleaner{led: l, Open: procs.Open, 
 
 // evidence is what one pass reads once and asks about every item.
 type evidence struct {
-	runs  []Run
-	open  []procs.Proc
-	live  []Record
-	links []link
+	protect []string
+	runs    []Run
+	open    []procs.Proc
+	live    []Record
+	links   []link
 }
 
 type link struct{ from, to string }
@@ -75,18 +78,21 @@ type found struct {
 
 // Plan finds build output under roots and judges each piece. It changes nothing but its own file.
 func (c *Cleaner) Plan(roots []string) (Plan, error) {
+	c.led.makeRoom()
 	p := Plan{Made: c.Now()}
 	var items []found
 	var links []link
-	for _, r := range roots {
-		root, err := realDir(r)
-		if err != nil {
-			return p, err
-		}
-		p.Roots = append(p.Roots, root)
+	var err error
+	if p.Roots, err = outermost(roots); err != nil {
+		return p, err
+	}
+	for _, root := range c.around(p.Roots) {
 		f, l := discover(root)
 		items, links = append(items, f...), append(links, l...)
 	}
+	items = slices.DeleteFunc(items, func(f found) bool {
+		return !slices.ContainsFunc(p.Roots, func(r string) bool { return inside(r, f.path) })
+	})
 	ev, err := c.gather(links)
 	if err != nil {
 		return p, err
@@ -109,6 +115,43 @@ func (c *Cleaner) Plan(roots []string) (Plan, error) {
 		p.Remove[i].N = i + 1
 	}
 	return p, c.save(&p)
+}
+
+// outermost resolves roots and drops one inside another, whose output would be listed twice.
+func outermost(roots []string) ([]string, error) {
+	var out []string
+	for _, r := range roots {
+		root, err := realDir(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, root)
+	}
+	sort.Strings(out)
+	out = slices.Compact(out)
+	return slices.DeleteFunc(slices.Clone(out), func(r string) bool {
+		return slices.ContainsFunc(out, func(o string) bool { return o != r && inside(o, r) })
+	}), nil
+}
+
+// around widens each root to the registered run it is in, because another tree of the same run can
+// link to the output. A link from anywhere else on the disk is not seen.
+func (c *Cleaner) around(roots []string) []string {
+	runs, err := c.led.allRuns()
+	if err != nil {
+		return roots // gather reads them again and reports it
+	}
+	var wide []string
+	for _, root := range roots {
+		for _, r := range runs {
+			if inside(r.Root, root) {
+				root = r.Root
+			}
+		}
+		wide = append(wide, root)
+	}
+	sort.Strings(wide)
+	return slices.Compact(wide)
 }
 
 // judgeWorkers keeps the size scans off most of the cores: a plan runs beside the jobs.
@@ -225,6 +268,9 @@ func identity(path string) (dev int64, ino uint64, err error) {
 func (c *Cleaner) gather(links []link) (evidence, error) {
 	ev := evidence{links: links}
 	var err error
+	if ev.protect, err = c.protected(); err != nil {
+		return ev, err
+	}
 	if ev.open, err = c.openFiles(openStale); err != nil {
 		return ev, err
 	}
@@ -236,6 +282,20 @@ func (c *Cleaner) gather(links []link) (evidence, error) {
 		return err
 	})
 	return ev, err
+}
+
+// protected resolves disk.toml's protect list as every other path is resolved. A path that is not
+// there stops the cleanup, because a typing mistake would otherwise protect nothing and say nothing.
+func (c *Cleaner) protected() ([]string, error) {
+	var out []string
+	for _, p := range c.led.cfg.Protect {
+		real, err := truePath(p)
+		if err != nil {
+			return nil, fmt.Errorf("disk.toml protects a path that cannot be read; correct it or take it out: %w", err)
+		}
+		out = append(out, real)
+	}
+	return out, nil
 }
 
 // openStale is how old a list of open files may be for the first check of an item. The check after
@@ -265,7 +325,9 @@ func (l *Ledger) allRuns() ([]Run, error) {
 		if err := readJSON(p, &r); err != nil {
 			return nil, err
 		}
-		runs = append(runs, r)
+		if r.current() {
+			runs = append(runs, r)
+		}
 	}
 	return runs, nil
 }
@@ -280,7 +342,10 @@ func (c *Cleaner) judge(f found, ev evidence) (it Item, keep bool, err error) {
 	}
 	run, reasons := c.ownership(f, ev)
 	it.Run = run
-	reasons = append(reasons, c.inUse(f, ev)...)
+	reasons = append(reasons, c.inUse(f, run, ev)...)
+	if odd := stranger(f.path, f.kind); odd != "" {
+		reasons = append(reasons, "it also holds "+odd+", which is not part of a "+string(f.kind))
+	}
 	if why := gitKeeps(f.path, f.kind); why != "" {
 		reasons = append(reasons, why)
 	}
@@ -288,7 +353,7 @@ func (c *Cleaner) judge(f found, ev evidence) (it Item, keep bool, err error) {
 		if it.Size, err = Scan(f.path); err != nil {
 			return it, true, err
 		}
-		reasons = append(reasons, c.contents(it.Size)...)
+		reasons = append(reasons, c.contents(f.kind, it.Size)...)
 	}
 	if len(reasons) > 0 {
 		it.Reason = strings.Join(reasons, "; ")
@@ -299,12 +364,19 @@ func (c *Cleaner) judge(f found, ev evidence) (it Item, keep bool, err error) {
 }
 
 // contents is the reasons that only a full read of the item can give.
-func (c *Cleaner) contents(s Size) (reasons []string) {
-	if age := c.Now().Sub(s.Newest); age < c.quiet() {
-		reasons = append(reasons, fmt.Sprintf("it changed %d minutes ago, under quiet_minutes %d", int(age.Minutes()), c.led.cfg.QuietMin))
+func (c *Cleaner) contents(kind Kind, s Size) (reasons []string) {
+	quiet := c.quiet()
+	if kind == KindGoCache {
+		quiet += goMarkEvery // a build that used an entry may have left its time an hour old
+	}
+	if age := c.Now().Sub(s.Newest); age < quiet {
+		reasons = append(reasons, fmt.Sprintf("it changed %d minutes ago, under the %d it must be quiet", int(age.Minutes()), int(quiet.Minutes())))
 	}
 	if s.Repos > 0 {
 		reasons = append(reasons, "there is a git checkout in it")
+	}
+	if s.Bundles > 0 && kind != KindNodeModules {
+		reasons = append(reasons, "there is a built app or archive in it")
 	}
 	if s.Mounts > 0 {
 		reasons = append(reasons, "another volume is mounted in it")
@@ -321,7 +393,7 @@ func (c *Cleaner) quiet() time.Duration { return time.Duration(c.led.cfg.QuietMi
 // run around it can still keep them.
 func (c *Cleaner) ownership(f found, ev evidence) (root string, reasons []string) {
 	path := f.path
-	for _, p := range c.led.cfg.Protect {
+	for _, p := range ev.protect {
 		if overlaps(p, path) {
 			reasons = append(reasons, "disk.toml protects "+p)
 		}
@@ -345,14 +417,17 @@ func (c *Cleaner) ownership(f found, ev evidence) (root string, reasons []string
 
 // inUse asks about the project around the output as well as the output: a server that was started
 // from web/ reads .next only when a request comes, and holds nothing in it open until then.
-func (c *Cleaner) inUse(f found, ev evidence) []string {
+func (c *Cleaner) inUse(f found, run string, ev evidence) []string {
 	var reasons []string
 	project := projectOf(f)
+	if !lsofPrints(project) {
+		reasons = append(reasons, "its path has characters lsof does not print as they are, so nothing can show that it is unused")
+	}
 	if live := procs.In(ev.open, project); len(live) > 0 {
 		reasons = append(reasons, fmt.Sprintf("process %s has %s open", live[0], live[0].Cwd))
 	}
 	for _, r := range ev.live {
-		if r.Workspace != "" && overlaps(project, r.Workspace) {
+		if r.uses(f, project, run) {
 			reasons = append(reasons, fmt.Sprintf("job %d has disk reserved for %s", r.Holder.PID, r.Workspace))
 		}
 	}
@@ -363,6 +438,22 @@ func (c *Cleaner) inUse(f found, ev evidence) []string {
 		}
 	}
 	return reasons
+}
+
+// uses is wide for a Go cache: go keeps no file in it open between two steps, and a script can name
+// it where wk does not see it. So any job in the same run keeps it.
+func (r Record) uses(f found, project, run string) bool {
+	if f.kind == KindGoCache && (r.GoCache == f.path || run != "" && inside(run, r.Workspace)) {
+		return true
+	}
+	return r.Workspace != "" && overlaps(project, r.Workspace)
+}
+
+// lsofPrints is false for the characters lsof writes as an escape, such as \n or \xNN.
+func lsofPrints(path string) bool {
+	return !strings.ContainsFunc(path, func(r rune) bool {
+		return r == '\\' || r == unicode.ReplacementChar || !unicode.IsPrint(r) || r > unicode.MaxLatin1 && !unicode.In(r, unicode.L, unicode.M, unicode.N)
+	})
 }
 
 func projectOf(f found) string {

@@ -105,11 +105,13 @@ func (c Config) validate() error {
 	if !filepath.IsAbs(c.Path) {
 		return fmt.Errorf("path %q must be absolute", c.Path)
 	}
-	largest := c.DefaultMB
 	for name, cl := range c.Classes {
 		if cl.ReserveMB < 0 || (cl.SetAside && cl.ReserveMB == 0) {
 			return fmt.Errorf("classes.%s.reserve_mb %d is not a usable size", name, cl.ReserveMB)
 		}
+	}
+	largest := c.DefaultMB
+	for _, cl := range c.Classes {
 		if !cl.SetAside {
 			largest = max(largest, cl.ReserveMB)
 		}
@@ -126,6 +128,14 @@ func (c Config) validate() error {
 		return errors.New("scratch needs both path and volume_uuid")
 	}
 	return nil
+}
+
+func (c Config) largest() int {
+	mb := c.DefaultMB
+	for _, cl := range c.Classes {
+		mb = max(mb, cl.ReserveMB)
+	}
+	return mb
 }
 
 // Need is what a job of class claims; override wins when it is above zero.

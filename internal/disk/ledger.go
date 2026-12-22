@@ -1,6 +1,7 @@
 package disk
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/zach-short/wk/internal/flock"
@@ -22,6 +24,7 @@ type Record struct {
 	Class     string    `json:"class,omitempty"`
 	Workspace string    `json:"workspace"`
 	Command   string    `json:"command"`
+	GoCache   string    `json:"go_cache,omitempty"`
 	Made      time.Time `json:"made"`
 	Holder    Owner     `json:"holder"`
 	// Child is the command itself. When wk run is killed its lock is gone, but the command can
@@ -35,6 +38,12 @@ type Record struct {
 type Ledger struct {
 	cfg  Config
 	free func() (int, error)
+}
+
+// Job is what a run says about itself when it asks for space.
+type Job struct {
+	Class, Workspace, Command, GoCache string
+	NeedMB                             int
 }
 
 // Reservation is a claim this process holds.
@@ -77,24 +86,66 @@ func (l *Ledger) withLock(fn func() error) error {
 	return errors.Join(fn(), lock.Release())
 }
 
-// Reserve claims need MB, or returns a nil reservation and the reading that refused it.
-func (l *Ledger) Reserve(class string, need int, workspace, command string) (r *Reservation, st State, err error) {
-	rec := Record{MB: need, Class: class, Workspace: workspace, Command: command, Holder: self()}
+// Reserve claims the job's space, or returns a nil reservation and the reading that refused it.
+//
+// A job started by another job that holds a claim never waits: the outer job waits for the inner
+// one, so two such pairs would wait for each other for ever. It claims only what it needs above
+// the outer claim.
+func (l *Ledger) Reserve(j Job) (r *Reservation, st State, err error) {
+	rec := Record{MB: j.NeedMB, Class: j.Class, Workspace: j.Workspace, Command: j.Command, GoCache: j.GoCache, Holder: self()}
 	err = l.withLock(func() error {
-		ok, err := l.admit(rec, &st)
+		live, err := l.sweep()
+		if err != nil {
+			return err
+		}
+		if outer, ok := outerClaim(live); ok {
+			rec.MB = max(0, rec.MB-outer.MB)
+			st.FreeMB, _ = l.free()
+			r, err = l.write(rec, true)
+			return err
+		}
+		ok, err := l.admit(rec, live, &st)
 		if err == nil && ok {
 			r, err = l.write(rec, true)
 		}
 		return err
 	})
-	return r, st, err
+	return r, st, l.fullIsRefusal(err, &st)
+}
+
+// fullIsRefusal turns "no space left" into a wait. Any other fault of the ledger lets the job run
+// without a claim, and a full disk is the one time when that would be wrong.
+func (l *Ledger) fullIsRefusal(err error, st *State) error {
+	if !errors.Is(err, syscall.ENOSPC) {
+		return err
+	}
+	st.Full = true
+	st.FreeMB, err = l.free()
+	return err
+}
+
+// outerClaim finds the live claim of a process this one was started by. It asks the kernel and not
+// the environment, which env -i clears.
+func outerClaim(live []Record) (Record, bool) {
+	for pid, n := parentOf(os.Getpid()), 0; pid > 1 && n < 64; pid, n = parentOf(pid), n+1 {
+		for _, r := range live {
+			if !r.Hold && (r.Holder.PID == pid || r.Child != nil && r.Child.PID == pid) {
+				return r, true
+			}
+		}
+	}
+	return Record{}, false
 }
 
 // Hold claims need MB for a process outside wk, until that process ends or Drop is called.
 func (l *Ledger) Hold(o Owner, class string, need int, note string) (id string, st State, err error) {
 	rec := Record{MB: need, Class: class, Command: note, Holder: o, Hold: true}
 	err = l.withLock(func() error {
-		ok, err := l.admit(rec, &st)
+		live, err := l.sweep()
+		if err != nil {
+			return err
+		}
+		ok, err := l.admit(rec, live, &st)
 		if err != nil || !ok {
 			return err
 		}
@@ -104,14 +155,10 @@ func (l *Ledger) Hold(o Owner, class string, need int, note string) (id string, 
 		}
 		return err
 	})
-	return id, st, err
+	return id, st, l.fullIsRefusal(err, &st)
 }
 
-func (l *Ledger) admit(rec Record, st *State) (bool, error) {
-	live, err := l.sweep()
-	if err != nil {
-		return false, err
-	}
+func (l *Ledger) admit(rec Record, live []Record, st *State) (bool, error) {
 	freeMB, err := l.free()
 	if err != nil {
 		return false, err
@@ -119,13 +166,15 @@ func (l *Ledger) admit(rec Record, st *State) (bool, error) {
 	held := l.held()
 	ok, next, got := decide(l.cfg, rec.Class, rec.MB, freeMB, live, held)
 	*st = got
-	if err := l.note(freeMB, time.Now()); err != nil {
-		return false, err
-	}
+	l.keepSpare(freeMB)
+	_ = l.note(freeMB, time.Now()) // only the report reads it
 	if next != held {
 		err = l.setHeld(next)
 	}
-	return ok, err
+	if !ok {
+		return false, nil // a refusal stands, also when the disk is too full to write it down
+	}
+	return true, err
 }
 
 // Status reads the gate for a request without claiming anything or changing the gate.
@@ -169,8 +218,8 @@ func (l *Ledger) write(rec Record, locked bool) (*Reservation, error) {
 	rec.ID, rec.Made = hex.EncodeToString(b[:]), time.Now()
 	r := &Reservation{led: l, rec: rec, path: filepath.Join(l.resDir(), rec.ID+recordSuffix)}
 	tmp := filepath.Join(l.tmpDir(), rec.ID+recordSuffix)
-	if err := writeJSON(tmp, rec); err != nil {
-		return nil, err
+	if err := writePadded(tmp, rec, os.O_CREATE|os.O_EXCL); err != nil {
+		return nil, errors.Join(err, os.Remove(tmp))
 	}
 	if locked {
 		lock, ok, err := flock.TryTake(tmp, true)
@@ -184,6 +233,28 @@ func (l *Ledger) write(rec Record, locked bool) (*Reservation, error) {
 		return nil, errors.Join(err, os.Remove(tmp))
 	}
 	return r, nil
+}
+
+// recordBytes leaves room in a record for the child that SetChild adds.
+const recordBytes = 1024
+
+// writePadded writes rec over the file without cutting it short first, so a write that fails on a
+// full disk leaves the old record readable. Spaces after the JSON fill the rest.
+func writePadded(path string, rec Record, flags int) error {
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	size := (len(data)/recordBytes + 1) * recordBytes
+	if fi, err := os.Stat(path); err == nil {
+		size = max(size, int(fi.Size()))
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|flags, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteAt(append(data, bytes.Repeat([]byte{' '}, size-len(data))...), 0)
+	return errors.Join(err, f.Close())
 }
 
 func writeJSON(path string, v any) error {
@@ -206,7 +277,7 @@ func (r *Reservation) SetChild(pid int) error {
 		return nil
 	}
 	r.rec.Child = &o
-	return r.led.withLock(func() error { return writeJSON(r.path, r.rec) })
+	return r.led.withLock(func() error { return writePadded(r.path, r.rec, 0) })
 }
 
 func (r *Reservation) MB() int { return r.rec.MB }
@@ -255,7 +326,7 @@ func (l *Ledger) sweep() ([]Record, error) {
 			continue
 		}
 		path := filepath.Join(l.resDir(), e.Name())
-		rec, ok, err := liveRecord(path)
+		rec, ok, err := l.liveRecord(path)
 		if err != nil {
 			return nil, err
 		}
@@ -269,9 +340,9 @@ func (l *Ledger) sweep() ([]Record, error) {
 }
 
 // liveRecord asks the kernel, not a timeout: the lock goes with wk run however it dies, and a
-// process is matched by pid and start time. A locked record that cannot be read is an error, so
-// a damaged claim stops the count instead of vanishing from it.
-func liveRecord(path string) (Record, bool, error) {
+// process is matched by pid and start time. A locked record that cannot be read counts as the
+// largest claim a class can make, so damage to one never lets every other job in.
+func (l *Ledger) liveRecord(path string) (Record, bool, error) {
 	rec, readErr := readRecord(path)
 	if errors.Is(readErr, fs.ErrNotExist) {
 		return rec, false, nil
@@ -284,7 +355,10 @@ func liveRecord(path string) (Record, bool, error) {
 		return rec, false, err
 	}
 	if !free {
-		return rec, true, readErr
+		if readErr != nil {
+			rec = Record{ID: strings.TrimSuffix(filepath.Base(path), recordSuffix), MB: l.cfg.largest(), Command: "unreadable claim"}
+		}
+		return rec, true, nil
 	}
 	return rec, rec.Child != nil && rec.Child.Alive(), lock.Release()
 }
@@ -304,4 +378,26 @@ func readJSON(path string, v any) error {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil
+}
+
+// spareMB is held back in one file so that a cleanup can still write its journal on a disk that
+// has no space left.
+const spareMB = 8
+
+func (l *Ledger) sparePath() string { return filepath.Join(l.cfg.Dir, "spare") }
+
+func (l *Ledger) keepSpare(freeMB int) {
+	if freeMB < 100*spareMB || isFile(l.sparePath()) {
+		return
+	}
+	if err := os.WriteFile(l.sparePath(), make([]byte, spareMB<<20), 0o644); err != nil {
+		_ = os.Remove(l.sparePath())
+	}
+}
+
+// makeRoom gives the spare file up when the disk is nearly full.
+func (l *Ledger) makeRoom() {
+	if freeMB, err := l.free(); err == nil && freeMB < 10*spareMB {
+		_ = os.Remove(l.sparePath())
+	}
 }

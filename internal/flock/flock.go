@@ -65,7 +65,8 @@ func flockRetryingEINTR(f *os.File, how int) error {
 	}
 }
 
-// Release drops the lock. Closing the file is enough: flock(2) locks belong to the open file.
+// Release drops the lock at once. A close alone would do it later when this process is starting a
+// command in another goroutine: until its exec, the new process holds a copy of the open file.
 func (l *Lock) Release() error {
-	return l.f.Close()
+	return errors.Join(unix.Flock(int(l.f.Fd()), unix.LOCK_UN), l.f.Close())
 }

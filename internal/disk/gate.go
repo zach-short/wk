@@ -13,6 +13,7 @@ type State struct {
 	ResumeMB   int  `json:"resume_mb"`
 	Held       bool `json:"held"`
 	Live       int  `json:"live"`
+	Full       bool `json:"full,omitempty"`
 }
 
 // decide is the whole admission rule, with no clock, file or volume in it. held is the gate's
@@ -63,6 +64,9 @@ func nextHeld(c Config, headroom, need int, held bool) bool {
 
 // Why is the reason a waiter prints.
 func (st State) Why(need int) string {
+	if st.Full {
+		return fmt.Sprintf("%d MB free, and no space to write the claim down", st.FreeMB)
+	}
 	s := fmt.Sprintf("%d MB free less %d MB reserved by %d jobs, %d MB set aside and %d MB for jobs outside wk leaves %d MB",
 		st.FreeMB, st.ReservedMB, st.Live, st.SetAsideMB, st.OutsideMB, st.HeadroomMB)
 	if st.Held {

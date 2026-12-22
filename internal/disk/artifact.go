@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -54,14 +56,99 @@ func kindOf(dir string, n names) Kind {
 			return KindXcodeInter
 		}
 	}
-	if filepath.Base(dir) == "cache" && isFile(filepath.Join(filepath.Dir(dir), "build-manifest.json")) {
+	switch {
+	case filepath.Base(dir) == "cache" && isNextDist(filepath.Dir(dir), nil):
 		return KindNextCache
-	}
-	if n.file("build-manifest.json") && n.dir("server") && (n.file("BUILD_ID") || n.file("trace")) {
+	case isNextDist(dir, n):
 		return KindNextBuild
-	}
-	if n.dir("00") && n.dir("ff") && n.file("README") && isGoCache(dir) {
+	case n.dir("00") && n.dir("ff") && n.file("README") && isGoCache(dir):
 		return KindGoCache
+	}
+	return ""
+}
+
+// isNextDist wants the name as well as the content. People save a build they still need under
+// another name, such as on-c28-next-old or releases/web-1.4.0, and that copy looks the same inside.
+func isNextDist(dir string, n names) bool {
+	base := filepath.Base(dir)
+	if base != ".next" && (base != "dev" || filepath.Base(filepath.Dir(dir)) != ".next") {
+		return false
+	}
+	if n == nil {
+		n = readNames(dir)
+	}
+	return n.file("build-manifest.json") && n.dir("server") && (n.file("BUILD_ID") || n.file("trace"))
+}
+
+func readNames(dir string) names {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	n := make(names, len(entries))
+	for _, e := range entries {
+		n[e.Name()] = e
+	}
+	return n
+}
+
+// The names each tool writes at the top of its folder, from the 311 builds and caches of one night
+// (2026-12-22). A folder that holds any other name stays whole: tools accept a folder that is
+// already in use for something else, and a database or a patch beside the cache is work.
+var (
+	nextBuildNames = regexp.MustCompile(`^(types|trace|trace-build|cache|dev|diagnostics|logs|server|static|lock|package\.json|BUILD_ID|turbopack|` +
+		`(build|react-loadable|prerender|routes|images|app-build|app-path-routes|fallback-build)-manifest\.json|required-server-files\.(js|json)|` +
+		`export-marker\.json|export-detail\.json|next(-minimal)?-server\.js\.nft\.json)$`)
+	nextCacheNames = regexp.MustCompile(`^(swc|webpack|turbopack|fetch-cache|images|eslint|\.rscinfo|\.tsbuildinfo|\.previewinfo|next-devtools-config\.json|_events_[0-9a-f_]+\.json)$`)
+	goCacheNames   = regexp.MustCompile(`^([0-9a-f]{2}|README|trim\.txt|testexpire\.txt|` + regexp.QuoteMeta(goTrimMarker) + `)$`)
+	goEntryName    = regexp.MustCompile(`^[0-9a-f]{64}-[ad]$`)
+)
+
+// stranger names something in dir that its tool did not write, or returns "".
+func stranger(dir string, kind Kind) string {
+	switch kind {
+	case KindNextBuild:
+		if odd := oddName(dir, nextBuildNames); odd != "" {
+			return odd
+		}
+		for name, kind := range map[string]Kind{"cache": KindNextCache, "dev": KindNextBuild} {
+			if sub := filepath.Join(dir, name); isDir(sub) {
+				if odd := stranger(sub, kind); odd != "" {
+					return filepath.Join(name, odd)
+				}
+			}
+		}
+	case KindNextCache:
+		return oddName(dir, nextCacheNames)
+	case KindXcodeInter:
+		if isDir(filepath.Join(dir, "ArchiveIntermediates")) {
+			return "ArchiveIntermediates" // an archive keeps its built app there
+		}
+	case KindGoCache:
+		if odd := oddName(dir, goCacheNames); odd != "" {
+			return odd
+		}
+		for name := range readNames(dir) {
+			if len(name) != 2 {
+				continue
+			}
+			if odd := oddName(filepath.Join(dir, name), goEntryName); odd != "" {
+				return filepath.Join(name, odd)
+			}
+		}
+	}
+	return ""
+}
+
+func oddName(dir string, known *regexp.Regexp) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "a folder that cannot be read"
+	}
+	for _, e := range entries {
+		if !known.MatchString(e.Name()) {
+			return e.Name()
+		}
 	}
 	return ""
 }
@@ -95,25 +182,27 @@ func isFile(path string) bool {
 }
 
 // gitKeeps says why git's view of dir keeps it, or "". Output inside a repository must be ignored
-// and hold no tracked file. A folder outside every repository has no such proof, so only
-// output that a file inside or beside it identifies passes there.
+// and hold no tracked file. Outside every repository there is no such proof, so only the kinds
+// whose whole content or place identifies them pass there.
 func gitKeeps(dir string, kind Kind) string {
 	top, err := gitRead(filepath.Dir(dir), "rev-parse", "--show-toplevel")
 	if err != nil {
-		if kind.isCache() || kind == KindXcodeInter {
+		switch {
+		case inCheckout(dir):
+			return "git could not read the repository around it: " + err.Error()
+		case kind.isCache() || kind == KindXcodeInter:
 			return ""
 		}
 		return "it is in no git repository, so nothing proves it can be made again"
 	}
-	tracked, err := gitRead(top, "ls-files", "-z", "--", dir)
+	tracked, err := gitRead(top, "ls-files", "-z", "--", ":(literal)"+dir)
 	switch {
 	case err != nil:
 		return "git could not list its files: " + err.Error()
 	case tracked != "":
 		return "git tracks files in it"
-	}
-	if kind.isCache() || kind == KindXcodeInter {
-		return ""
+	case kind == KindGoCache:
+		return "" // stranger has read the name of every entry
 	}
 	if _, err := gitRead(top, "check-ignore", "-q", "--", dir); err != nil {
 		return "git does not ignore it, so it may be someone's work"
@@ -121,15 +210,28 @@ func gitKeeps(dir string, kind Kind) string {
 	return ""
 }
 
-// gitRead never takes git's optional index lock: the trees it reads belong to running jobs.
+// inCheckout looks for .git itself, so a repository git refuses to read is not taken for none.
+func inCheckout(dir string) bool {
+	for ; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// gitRead asks about the repository around dir and no other, so it drops the caller's GIT_
+// variables. It takes no optional index lock and starts no fsmonitor daemon, because the trees it
+// reads belong to running jobs.
 func gitRead(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd := exec.Command("git", append([]string{"-c", "core.fsmonitor=false", "-C", dir}, args...)...)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
+	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
 	var errOut bytes.Buffer
 	cmd.Stderr = &errOut
 	out, err := cmd.Output()
 	if err != nil {
 		return "", errors.New(strings.TrimSpace(errOut.String() + " " + err.Error()))
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimRight(string(out), "\n"), nil
 }

@@ -172,3 +172,29 @@ func startOf(pid int) (start time.Time, ok bool) {
 	tv := kp.Proc.P_starttime
 	return time.Unix(tv.Sec, int64(tv.Usec)*1000), true
 }
+
+// parentOf is 0 when pid is gone.
+func parentOf(pid int) int {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(kp.Proc.P_pid) != pid {
+		return 0
+	}
+	return int(kp.Eproc.Ppid)
+}
+
+// truePath resolves every symlink and gives each name in the letter case the disk has, which is
+// how lsof prints it. filepath.EvalSymlinks keeps the case it was given.
+func truePath(path string) (string, error) {
+	fd, err := unix.Open(path, unix.O_EVTONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return "", &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	defer func() { _ = unix.Close(fd) }()
+	var buf [unix.PathMax]byte
+	//nolint:staticcheck // SA1019: x/sys has no wrapper for F_GETPATH.
+	_, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(fd), unix.F_GETPATH, uintptr(unsafe.Pointer(&buf[0])))
+	if errno != 0 {
+		return "", &os.PathError{Op: "getpath", Path: path, Err: errno}
+	}
+	return unix.ByteSliceToString(buf[:]), nil
+}

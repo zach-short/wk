@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -61,7 +62,7 @@ func testLedger(t *testing.T, config string, freeMB int) (*Ledger, *volume) {
 
 func mustReserve(t *testing.T, l *Ledger, class string, need int) *Reservation {
 	t.Helper()
-	r, st, err := l.Reserve(class, need, "/work", "job")
+	r, st, err := l.Reserve(Job{Class: class, NeedMB: need, Workspace: "/work", Command: "job"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func mustReserve(t *testing.T, l *Ledger, class string, need int) *Reservation {
 
 func mustRefuse(t *testing.T, l *Ledger, class string, need int) State {
 	t.Helper()
-	r, st, err := l.Reserve(class, need, "/work", "job")
+	r, st, err := l.Reserve(Job{Class: class, NeedMB: need, Workspace: "/work", Command: "job"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestConcurrentStartsNeverOverclaim(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-begin
-			r, _, err := l.Reserve("heavy", 4000, "/work", "job")
+			r, _, err := l.Reserve(Job{Class: "heavy", NeedMB: 4000, Workspace: "/work", Command: "job"})
 			if err != nil {
 				t.Error(err)
 			}
@@ -140,7 +141,7 @@ func TestGateDoesNotFlap(t *testing.T) {
 	open, changes := true, 0
 	for _, mb := range []int{20000, 12000, 10900, 11200, 10800, 12500, 10900, 15900, 11000, 15999, 16000, 12000, 11500, 11000, 14000} {
 		v.mb.Store(int64(mb))
-		r, _, err := l.Reserve("", 1000, "/work", "job")
+		r, _, err := l.Reserve(Job{NeedMB: 1000, Workspace: "/work", Command: "job"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -333,20 +334,20 @@ func TestGoCacheEvictsOnlyIdleEntries(t *testing.T) {
 		}
 		return p
 	}
-	old, idle := write("00/aa-d", 1<<20, 9*time.Hour), write("01/bb-d", 1<<20, 3*time.Hour)
-	used, other := write("ff/cc-d", 3<<20, time.Minute), write("ff/notes.txt", 1<<20, 99*time.Hour)
-	if n, err := TrimGoCache(dir, 1, now); n != 0 || err != nil || !exists(old) {
+	old, idle := write("00/"+strings.Repeat("a", 64)+"-d", 1<<20, 9*time.Hour), write("01/"+strings.Repeat("b", 64)+"-d", 1<<20, 5*time.Hour)
+	used, other := write("ff/"+strings.Repeat("c", 64)+"-d", 3<<20, time.Minute), write("ff/notes.txt", 1<<20, 99*time.Hour)
+	if n, err := trimGoCache(dir, 1, now); n != 0 || err != nil || !exists(old) {
 		t.Fatalf("a folder with no go README was trimmed: %d, %v", n, err)
 	}
 	readme := "This directory holds cached build artifacts from the Go build system.\n"
 	if err := os.WriteFile(filepath.Join(dir, "README"), []byte(readme), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	n, err := TrimGoCache(dir, 4, now)
+	n, err := trimGoCache(dir, 4, now)
 	if err != nil || n != 1<<20 || exists(old) || !exists(idle) {
 		t.Fatalf("freed %d, %v; oldest there %v, next there %v", n, err, exists(old), exists(idle))
 	}
-	if n, err = TrimGoCache(dir, 1, now.Add(goTrimEvery+time.Second)); err != nil || exists(idle) || !exists(used) || !exists(other) {
+	if n, err = trimGoCache(dir, 1, now.Add(goTrimEvery+time.Second)); err != nil || exists(idle) || !exists(used) || !exists(other) {
 		t.Fatalf("freed %d, %v; in use there %v, other file there %v", n, err, exists(used), exists(other))
 	}
 	if got := GoCacheOf([]string{"env", "-i", "GOCACHE=/a", "go"}, []string{"GOCACHE=/b"}); got != "/a" {
@@ -359,18 +360,120 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// TestLockedDamagedRecordStopsTheCount keeps a live claim that cannot be read from vanishing.
-func TestLockedDamagedRecordStopsTheCount(t *testing.T) {
+// TestDamagedClaimCountsAsTheLargest has the record of a live job cut off, as a full disk can leave
+// it. Counting nothing would let the others in, and so would an error, which admits without a claim.
+func TestDamagedClaimCountsAsTheLargest(t *testing.T) {
 	t.Parallel()
-	l, _ := testLedger(t, testConfig, 90000)
-	r := mustReserve(t, l, "heavy", 4000)
+	l, _ := testLedger(t, testConfig, 24000)
+	r := mustReserve(t, l, "heavy", 1000)
 	if err := os.WriteFile(r.path, []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := l.Reserve("heavy", 4000, "/work", "job"); err == nil {
-		t.Fatal("a claim was counted as nothing")
+	if st := mustRefuse(t, l, "heavy", 4000); st.ReservedMB != 8000 {
+		t.Fatalf("%d MB reserved, want the largest class's 8000", st.ReservedMB)
 	}
 	if _, ok, _ := flock.TryTake(r.path, true); ok {
 		t.Fatal("the count took the live claim's lock")
 	}
+}
+
+// TestSetChildNeverShortensTheRecord: a write that cuts the file first loses the claim on a full disk.
+func TestSetChildNeverShortensTheRecord(t *testing.T) {
+	t.Parallel()
+	l, _ := testLedger(t, testConfig, 24000)
+	r := mustReserve(t, l, "heavy", 4000)
+	before, _ := os.Stat(r.path)
+	if err := r.SetChild(os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.Stat(r.path)
+	rec, err := readRecord(r.path)
+	if err != nil || rec.Child == nil || before.Size() != after.Size() {
+		t.Fatalf("record %+v, %v; %d bytes became %d", rec, err, before.Size(), after.Size())
+	}
+}
+
+// TestFullDiskRefuses takes away the right to write, with the error a full disk gives, after the
+// gate had been open. Before the fix every job started without a claim then.
+func TestFullDiskRefuses(t *testing.T) {
+	t.Parallel()
+	l, v := testLedger(t, testConfig, 0)
+	v.mb.Store(0)
+	if err := os.MkdirAll(l.heldPath(), 0o755); err != nil { // writing the held file fails
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.heldPath(), "x"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustRefuse(t, l, "heavy", 4000)
+	st := State{}
+	if err := l.fullIsRefusal(&os.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC}, &st); err != nil || !st.Full {
+		t.Fatalf("no space left: %v, %+v; want a refusal", err, st)
+	}
+	if err := l.fullIsRefusal(os.ErrPermission, &st); err == nil {
+		t.Fatal("another fault was turned into an endless wait")
+	}
+}
+
+func TestSpareFileMakesRoom(t *testing.T) {
+	t.Parallel()
+	l, v := testLedger(t, testConfig, 50000)
+	mustReserve(t, l, "heavy", 4000)
+	if fi, err := os.Stat(l.sparePath()); err != nil || fi.Size() != spareMB<<20 {
+		t.Fatalf("spare file: %v, %v", fi, err)
+	}
+	v.mb.Store(3)
+	l.makeRoom()
+	if exists(l.sparePath()) {
+		t.Fatal("the spare file is still there on a full disk")
+	}
+}
+
+func TestSharedGoCacheIsNotTrimmedUnderAnotherJob(t *testing.T) {
+	t.Parallel()
+	l, _ := testLedger(t, testConfig+"[go_cache]\nmax_mb = 1\n", 90000)
+	dir := filepath.Join(t.TempDir(), "gocache")
+	entry := makeGoCache(t, dir, 2<<20, 9*time.Hour)
+	other := exec.Command("sleep", "60")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Process.Kill(); _ = other.Wait() }()
+	r, _, err := l.Reserve(Job{Class: "heavy", NeedMB: 4000, GoCache: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.rec.Holder, _ = OwnerOf(other.Process.Pid)
+	if err := writePadded(r.path, r.rec, 0); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := l.BoundGoCache(dir, time.Now()); n != 0 || err != nil || !exists(entry) {
+		t.Fatalf("freed %d, %v", n, err)
+	}
+	if err := r.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := l.BoundGoCache(dir, time.Now()); n != 2<<20 || err != nil {
+		t.Fatalf("freed %d, %v once the other job had ended", n, err)
+	}
+}
+
+func makeGoCache(t *testing.T, dir string, size int, age time.Duration) (entry string) {
+	t.Helper()
+	for _, d := range []string{"00", "ff"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry = filepath.Join(dir, "00", strings.Repeat("a", 64)+"-d")
+	readme := "This directory holds cached build artifacts from the Go build system.\n"
+	for path, data := range map[string][]byte{entry: make([]byte, size), filepath.Join(dir, "README"): []byte(readme)} {
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, time.Now().Add(-age), time.Now().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return entry
 }

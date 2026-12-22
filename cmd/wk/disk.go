@@ -141,7 +141,9 @@ func (d diskCmd) apply(args []string) (int, error) {
 		return 0, usageError{errors.New("wk disk apply needs one plan")}
 	}
 	var picks []int
-	if *only != "" {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "only" })
+	if given {
 		for _, s := range strings.Split(*only, ",") {
 			n, err := strconv.Atoi(strings.TrimSpace(s))
 			if err != nil || n < 1 {

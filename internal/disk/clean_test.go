@@ -154,7 +154,7 @@ func TestActiveRunLetsOnlyItsCachesGo(t *testing.T) {
 	b.own(true)
 	p := b.plan()
 	if len(p.Remove) != 1 || p.Remove[0].Kind != KindNextCache {
-		t.Fatalf("plan %+v, want the cache alone", p.Remove)
+		t.Fatalf("plan %+v, want the cache alone", p)
 	}
 	b.apply(p)
 	if exists(b.path("tree/web/.next/cache")) || !exists(b.path("tree/web/.next/server/app.js")) {
@@ -176,14 +176,35 @@ func TestCleanKeepsWork(t *testing.T) {
 			b.write("tree/web/.next/fixture.json", "work")
 			b.git("add", "-f", "web/.next/fixture.json")
 		}},
-		{"not ignored", "git does not ignore it", true, func(b *bench) { b.write("tree/.gitignore", "node_modules/\n") }},
+		{"not ignored", "git does not ignore it", false, func(b *bench) { b.write("tree/.gitignore", "node_modules/\n") }},
 		{"no repository", "in no git repository", true, func(b *bench) {
 			if err := os.RemoveAll(b.path("tree/.git")); err != nil {
 				b.t.Fatal(err)
 			}
 		}},
-		{"nested checkout", "a git checkout in it", true, func(b *bench) { b.write("tree/web/.next/clone/.git/HEAD", "ref") }},
-		{"recent change", "under quiet_minutes", false, func(b *bench) { b.c.Now = time.Now }},
+		{"nested checkout", "a git checkout in it", true, func(b *bench) { b.write("tree/web/.next/server/clone/.git/HEAD", "ref") }},
+		{"database beside the build", "it also holds dev.sqlite", true, func(b *bench) { b.write("tree/web/.next/dev.sqlite", "rows") }},
+		{"database in the cache", "dev.sqlite", false, func(b *bench) { b.write("tree/web/.next/cache/dev.sqlite", "rows") }},
+		{"built app inside", "a built app", true, func(b *bench) { b.write("tree/web/.next/server/Phone.app/Info.plist", "{}") }},
+		{"protected by a link", "disk.toml protects", false, func(b *bench) {
+			link := filepath.Join(b.t.TempDir(), "link")
+			if err := os.Symlink(b.path("tree"), link); err != nil {
+				b.t.Fatal(err)
+			}
+			b.led.cfg.Protect = []string{link}
+		}},
+		{"protected in another case", "disk.toml protects", false, func(b *bench) { b.led.cfg.Protect = []string{b.path("TREE")} }},
+		{"unprintable path", "characters lsof does not print", false, func(b *bench) {
+			if err := os.Rename(b.path("tree"), b.path("tr\nee")); err != nil {
+				b.t.Fatal(err)
+			}
+		}},
+		{"broken repository", "git could not read the repository", false, func(b *bench) {
+			if err := os.WriteFile(b.path("tree/.git/config"), []byte("[core\n"), 0o644); err != nil {
+				b.t.Fatal(err)
+			}
+		}},
+		{"recent change", "it must be quiet", false, func(b *bench) { b.c.Now = time.Now }},
 		{"open file", "process 7 node has", false, func(b *bench) {
 			b.open = []procs.Proc{{PID: 7, Command: "node", Cwd: b.path("tree/web")}}
 		}},
@@ -192,8 +213,15 @@ func TestCleanKeepsWork(t *testing.T) {
 				b.t.Fatal(err)
 			}
 		}},
+		{"kept, then registered again", "its owner keeps", false, func(b *bench) {
+			b.own(false, "tree/WEB")
+			b.own(false)
+			if err := b.led.Finish(b.root, "lane", nil); err != nil {
+				b.t.Fatal(err)
+			}
+		}},
 		{"claimed", "has disk reserved", false, func(b *bench) {
-			r, _, err := b.led.Reserve("heavy", 4000, b.path("tree/web"), "next build")
+			r, _, err := b.led.Reserve(Job{Class: "heavy", NeedMB: 4000, Workspace: b.path("tree/web"), Command: "next build"})
 			if err != nil || r == nil {
 				b.t.Fatal(r, err)
 			}
@@ -265,7 +293,7 @@ func TestSymlinksAreNeverFollowed(t *testing.T) {
 	if err := os.WriteFile(precious, []byte("work"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, link := range []string{"tree/web/.next/out", "tree/elsewhere"} {
+	for _, link := range []string{"tree/web/.next/server/out", "tree/elsewhere"} {
 		if err := os.Symlink(outside, b.path(link)); err != nil {
 			t.Fatal(err)
 		}
@@ -461,6 +489,192 @@ func errorsJoin(errs ...error) error {
 		}
 	}
 	return nil
+}
+
+// TestLookalikesStay has folders that match a build by content and are someone's work.
+func TestLookalikesStay(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.write("tree/.gitignore", ".next/\nreleases/\n.cache/\n")
+	b.write("tree/site/build-manifest.json", "{}")
+	b.write("tree/site/cache/lru.go", "package cache")
+	b.build("tree/releases/web-1.4.0")
+	b.build("tree/on-c28-next-old")
+	makeGoCache(t, b.path("tree/.cache"), 1000, 0)
+	b.write("tree/.cache/fix.patch", "work")
+	makeGoCache(t, b.path("gocache"), 1000, 0)
+	b.write("gocache/00/notes-a", "work")
+	b.write("dd/info.plist", "<key>WorkspacePath</key>")
+	b.write("dd/Build/Intermediates.noindex/ArchiveIntermediates/x/App.app/App", "app")
+	b.done()
+	p := b.plan()
+	b.apply(p)
+	for _, f := range []string{"tree/site/cache/lru.go", "tree/releases/web-1.4.0/BUILD_ID", "tree/on-c28-next-old/BUILD_ID", "tree/.cache/fix.patch",
+		"gocache/00/notes-a", "dd/Build/Intermediates.noindex/ArchiveIntermediates/x/App.app/App"} {
+		if !exists(b.path(f)) {
+			t.Errorf("%s is gone", f)
+		}
+	}
+	if len(p.Remove) != 1 {
+		t.Errorf("%d items to remove, want the one real build: %+v", len(p.Remove), p.Remove)
+	}
+}
+
+// TestNewFolderAtAnOldRunsPath: worktree paths are named by row and come back.
+func TestNewFolderAtAnOldRunsPath(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.done()
+	old := b.root + "-old"
+	if err := os.Rename(b.root, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := clone.Dir(old, b.root); err != nil {
+		t.Fatal(err)
+	}
+	b.wantKept("no registered run owns it")
+	if err := b.led.Register(b.root, "the next one", 0, false, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMissingProtectedPathStopsThePlan(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.done()
+	b.led.cfg.Protect = []string{b.path("tre")}
+	if _, err := b.c.Plan([]string{b.root}); err == nil {
+		t.Fatal("a mistyped protect path was passed over")
+	}
+}
+
+// TestUseIsSeenThroughAnyPath runs real lsof against a process inside a run with an accent in its
+// name, registered in the wrong letter case.
+func TestUseIsSeenThroughAnyPath(t *testing.T) {
+	t.Setenv("LC_ALL", "C")
+	b := newBench(t)
+	if err := os.Rename(b.path("tree"), b.path("Café")); err != nil {
+		t.Fatal(err)
+	}
+	makeGoCache(t, b.path("Cache/go"), 1000, 0)
+	b.c.Open = procs.Open
+	for _, d := range []string{"Café/web", "Cache/go/00"} {
+		sleep := exec.Command("sleep", "60")
+		sleep.Dir = b.path(d)
+		if err := sleep.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = sleep.Process.Kill(); _ = sleep.Wait() }()
+	}
+	b.root = filepath.Join(filepath.Dir(b.root), strings.ToUpper(filepath.Base(b.root)))
+	b.done()
+	p := b.plan()
+	if len(p.Remove) != 0 || len(p.Kept) == 0 {
+		t.Fatalf("would remove %+v from a folder in use", p.Remove)
+	}
+	for _, it := range p.Kept {
+		if !strings.Contains(it.Reason, "open") {
+			t.Errorf("%s: %s; want the process named", it.Path, it.Reason)
+		}
+	}
+}
+
+func TestLiveJobKeepsTheGoCachesOfItsRun(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	makeGoCache(t, b.path("gocache"), 1000, 0)
+	b.own(true)
+	r, _, err := b.led.Reserve(Job{Class: "heavy", NeedMB: 4000, Workspace: b.path("elsewhere")})
+	if err != nil || r == nil {
+		t.Fatal(r, err)
+	}
+	keepsCache := func() bool {
+		for _, it := range b.plan().Kept {
+			if it.Kind == KindGoCache {
+				return true
+			}
+		}
+		return false
+	}
+	if !keepsCache() {
+		t.Fatal("the cache of a run with a live job may go")
+	}
+	if err := r.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if keepsCache() {
+		t.Fatal("the cache stays after the job ended")
+	}
+	b.c.Now = func() time.Time { return time.Now().Add(90 * time.Minute) }
+	if !keepsCache() {
+		t.Fatal("a cache marked 90 minutes ago may go, although a build of 31 minutes could be using it")
+	}
+}
+
+// TestInterruptedCleanupAsksAgain crashes right after the move, with a process inside the folder.
+func TestInterruptedCleanupAsksAgain(t *testing.T) {
+	t.Parallel()
+	for _, taken := range []bool{false, true} {
+		b := newBench(t)
+		b.done()
+		p := b.plan()
+		it := p.Remove[0]
+		trash := filepath.Join(filepath.Dir(it.Path), ".wk-trash-x")
+		if err := os.MkdirAll(filepath.Join(b.led.cfg.Dir, "applied"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// A torn line from an even earlier crash comes first.
+		if err := os.WriteFile(b.c.journal(p.ID), []byte(`{"n":1,"st`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.c.log(p.ID, entryLine{N: 1, Step: stepMoving, Path: it.Path, Kind: it.Kind, Trash: trash, Ino: it.Ino}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(it.Path, trash); err != nil {
+			t.Fatal(err)
+		}
+		if taken {
+			b.write("tree/web/.next/BUILD_ID", "a new build")
+		}
+		b.open = []procs.Proc{{PID: 9, Command: "node", Cwd: filepath.Join(trash, "server")}}
+		if res := b.apply(p); res.Kept != 1 || res.Finished != 0 {
+			t.Fatalf("taken %v: %+v", taken, res)
+		}
+		if exists(trash) != taken || !exists(filepath.Join(it.Path, "BUILD_ID")) {
+			t.Fatalf("taken %v: trash there %v", taken, exists(trash))
+		}
+		b.open, b.c.last = nil, nil
+		if b.apply(p); exists(trash) {
+			t.Fatalf("taken %v: the trash is left after the process ended", taken)
+		}
+	}
+}
+
+func TestLinkFromAnotherTreeOfTheRunCounts(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	if err := os.Symlink(b.path("tree/web/.next/server"), b.path("borrowed")); err != nil {
+		t.Fatal(err)
+	}
+	b.done()
+	p, err := b.c.Plan([]string{b.path("tree"), b.path("tree/web")})
+	if err != nil || len(p.Roots) != 1 {
+		t.Fatalf("%v, %v", p.Roots, err)
+	}
+	for _, it := range p.Remove {
+		if it.Kind == KindNextBuild {
+			t.Fatal("would remove a build that the tree beside it links to")
+		}
+	}
+}
+
+func TestCallersGitVariablesDoNotCount(t *testing.T) {
+	b := newBench(t)
+	b.write("tree/web/.next/cache/swc/fixture", "work")
+	b.git("add", "-f", "web/.next/cache/swc/fixture")
+	b.done()
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "none"))
+	b.wantKept("git tracks files in it")
 }
 
 func TestRegisterRespectsAnotherOwner(t *testing.T) {

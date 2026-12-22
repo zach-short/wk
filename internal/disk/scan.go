@@ -22,8 +22,10 @@ type Size struct {
 	// Mounts and Unread keep a tree from being taken for fully counted when it was not.
 	Mounts int64 `json:"mounts,omitempty"`
 	// Repos counts .git entries: a checkout inside build output is someone's work.
-	Repos  int64 `json:"repos,omitempty"`
-	Unread int64 `json:"unread,omitempty"`
+	Repos int64 `json:"repos,omitempty"`
+	// Bundles counts built apps and archives, which can be the only copy of what a phone runs.
+	Bundles int64 `json:"bundles,omitempty"`
+	Unread  int64 `json:"unread,omitempty"`
 }
 
 func (s *Size) add(o Size) {
@@ -35,6 +37,7 @@ func (s *Size) add(o Size) {
 	s.Mounts += o.Mounts
 	s.Unread += o.Unread
 	s.Repos += o.Repos
+	s.Bundles += o.Bundles
 	if o.Newest.After(s.Newest) {
 		s.Newest = o.Newest
 	}
@@ -80,6 +83,9 @@ func Scan(root string) (Size, error) {
 			if e.name == ".git" {
 				total.Repos++
 			}
+			if isBundle(e.name) {
+				total.Bundles++
+			}
 			switch {
 			case e.failed:
 				total.Unread++
@@ -99,6 +105,14 @@ func Scan(root string) (Size, error) {
 		}
 	}
 	return total, nil
+}
+
+func isBundle(name string) bool {
+	switch filepath.Ext(name) {
+	case ".app", ".xcarchive", ".ipa":
+		return true
+	}
+	return false
 }
 
 func (e entry) size() Size {
