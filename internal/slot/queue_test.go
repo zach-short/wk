@@ -34,7 +34,6 @@ func TestQueueRemovesADeadTicketAhead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The dead waiter's lock goes with its process; its file stays in queue/.
 	if err := dead.lock.Release(); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +92,6 @@ func TestQueueSeqSurvivesRuns(t *testing.T) {
 	}
 }
 
-// orderedCmd appends its name to order when it starts, holds briefly, and exits.
 func orderedCmd(order, name string) []string {
 	return []string{"sh", "-c", `echo "$2" >> "$1"; sleep 0.2`, "sh", order, name}
 }
@@ -226,10 +224,6 @@ func TestTicketNamesSortBySeq(t *testing.T) {
 	}
 }
 
-// TestQueueTheFloorGuardsAStartNotAPeak pins the mechanism of row 44: the memory floor is read
-// only when a waiter asks for a place. Three waiters that ask while free memory is just over the
-// floor all start, because none of them has taken memory yet, and nothing reads memory again
-// once they hold their places. Only a later waiter sees the drop.
 func TestQueueTheFloorGuardsAStartNotAPeak(t *testing.T) {
 	t.Parallel()
 	const floor = 8192
@@ -262,8 +256,6 @@ func TestQueueTheFloorGuardsAStartNotAPeak(t *testing.T) {
 	if reads != 3 {
 		t.Fatalf("memory read %d times for three admissions, want 3 (one per pass)", reads)
 	}
-	// The three builds grow. A web build peaks at several GB (docs/bench/ANALYSIS.md), so free
-	// memory falls far under the floor while all three keep their places.
 	free = floor - 3000
 	for i, p := range held {
 		if _, ok, err := flock.TryTake(p.path, true); err != nil || ok {
@@ -273,7 +265,6 @@ func TestQueueTheFloorGuardsAStartNotAPeak(t *testing.T) {
 	if reads != 3 {
 		t.Fatalf("memory read %d times after the holders started, want 3: nothing reads it while they run", reads)
 	}
-	// Only the next waiter sees the drop, and it waits.
 	late, err := q.enqueue(record{PID: 4})
 	if err != nil {
 		t.Fatal(err)
@@ -288,8 +279,6 @@ func TestQueueTheFloorGuardsAStartNotAPeak(t *testing.T) {
 	}
 }
 
-// reserveQueue is the case row 36 measured: heavy capacity 3, a floor of 8192 MB, and one web
-// build taking about 3000 MB as it grows.
 func reserveQueue(t *testing.T, free int) queue {
 	t.Helper()
 	f := newFixture(t, "[slots]\nmin_free_mb = 8192\n\n[slots.heavy]\ncapacity = 3\nreserve_mb = 3000\n")
@@ -312,9 +301,6 @@ func admitOne(t *testing.T, q queue, pid int) (*place, waitState) {
 	return p, st
 }
 
-// TestQueueReserveHoldsTheMeasuredCase: at the 13,074 MB free that the loaded mini started
-// from, the reserve admits two builds and holds the third, which is heavy 2, the capacity that
-// stayed over the floor (docs/bench/ANALYSIS.md).
 func TestQueueReserveHoldsTheMeasuredCase(t *testing.T) {
 	t.Parallel()
 	q := reserveQueue(t, 13074)
@@ -337,8 +323,6 @@ func TestQueueReserveHoldsTheMeasuredCase(t *testing.T) {
 	}
 }
 
-// TestQueueReserveNeverHoldsTheFirstBuild: with no holder the reserve is 0, so a class whose
-// reserve is larger than the room over the floor still runs one build at a time.
 func TestQueueReserveNeverHoldsTheFirstBuild(t *testing.T) {
 	t.Parallel()
 	q := reserveQueue(t, 9000)
@@ -353,8 +337,6 @@ func TestQueueReserveNeverHoldsTheFirstBuild(t *testing.T) {
 	}
 }
 
-// TestQueueReserveForgetsAnOldHolder: after the young window a holder's growth is already in
-// the vm_stat reading, so it no longer counts against the floor.
 func TestQueueReserveForgetsAnOldHolder(t *testing.T) {
 	t.Parallel()
 	q := reserveQueue(t, 10000)
@@ -380,7 +362,6 @@ func TestQueueReserveForgetsAnOldHolder(t *testing.T) {
 	_ = p2.release()
 }
 
-// TestQueueReserveOffWithoutAFloor: a reserve without min_free_mb reads no memory.
 func TestQueueReserveOffWithoutAFloor(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, "[slots.heavy]\ncapacity = 2\nreserve_mb = 3000\n")

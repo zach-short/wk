@@ -27,8 +27,6 @@ spelling = "go test"
 class = "check"
 `
 
-// hooksTestSetup gives the install a user settings file under a temporary HOME, so no test reads
-// the owner's ~/.claude/settings.json, plus a tracked and a local settings file and a slots file.
 func hooksTestSetup(t *testing.T, slotsTOML string) (*Env, testrepo.Fixture, map[string]string) {
 	t.Helper()
 	f := testrepo.New(t)
@@ -85,8 +83,6 @@ func TestHooksInstallWritesTheTwinsOnceBesideTheHook(t *testing.T) {
 	}
 }
 
-// With no slots file the hook wraps nothing, so the twins of an earlier install go and the hook
-// entries stay.
 func TestHooksInstallWithoutASlotsFileRemovesTheTwins(t *testing.T) {
 	e, f, _ := hooksTestSetup(t, hooksTestSlots)
 	if err := e.HooksInstall(hooksTestExe, io.Discard); err != nil {
@@ -104,8 +100,6 @@ func TestHooksInstallWithoutASlotsFileRemovesTheTwins(t *testing.T) {
 	}
 }
 
-// A broken slots file or settings source stops the install before the file changes: a hook
-// written without its deny twins would let a refused gate run with no sign.
 func TestHooksInstallRefusesABrokenSourceAndWritesNothing(t *testing.T) {
 	for name, broken := range map[string]func(f testrepo.Fixture) (string, string){
 		"slots file": func(f testrepo.Fixture) (string, string) {

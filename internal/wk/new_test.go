@@ -13,7 +13,6 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// lockedBuffer lets a test read the log while a call in another goroutine writes it.
 type lockedBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -31,17 +30,11 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// raceHeld holds the admin lock, as a concurrent wk process would, while the shared git
-// directory is in the state that process leaves mid-write. It starts call, waits until call says
-// it is waiting for the lock, then repairs the state and lets the lock go. A call that does not
-// wait meets the half-written state and fails, which is what row 42's two races did.
 func raceHeld(t *testing.T, e *Env, log *lockedBuffer, call func() error, repair func()) error {
 	t.Helper()
 	return raceHeldAt(t, e.adminLockPath(), log, call, repair)
 }
 
-// raceHeldAt is raceHeld for a caller with no Env: the hook fallback finds the lock from the
-// state directory alone.
 func raceHeldAt(t *testing.T, lockPath string, log *lockedBuffer, call func() error, repair func()) error {
 	t.Helper()
 	lock, err := flock.Take(lockPath, true, nil)
@@ -69,10 +62,6 @@ func raceHeldAt(t *testing.T, lockPath string, log *lockedBuffer, call func() er
 	return <-done
 }
 
-// halfMadeSibling makes the state `git worktree add` leaves between opening a new worktree's
-// commondir file and writing it: git reads the empty file as "failed to read
-// .git/worktrees/<name>/commondir: Undefined error: 0". The returned func writes the file, as
-// the sibling's own git would a moment later.
 func halfMadeSibling(t *testing.T, f testrepo.Fixture) func() {
 	t.Helper()
 	admin := filepath.Join(f.Repo, ".git/worktrees/half")
@@ -100,8 +89,6 @@ func halfMadeSibling(t *testing.T, f testrepo.Fixture) func() {
 	}
 }
 
-// Row 42, race 2: a `git worktree add` that meets a half-made sibling dies after it has made its
-// branch, so wk new must not run its add while another wk process is in the middle of one.
 func TestNewWaitsForAHalfMadeSibling(t *testing.T) {
 	f := testrepo.New(t)
 	log := &lockedBuffer{}
@@ -124,7 +111,6 @@ func TestNewWaitsForAHalfMadeSibling(t *testing.T) {
 	assertClean(t, dir)
 }
 
-// Row 42, race 2, in the pool fill: its `git worktree add` shares the admin directory with wk new.
 func TestPoolSlotWaitsForAHalfMadeSibling(t *testing.T) {
 	f := testrepo.New(t)
 	log := &lockedBuffer{}
@@ -145,10 +131,6 @@ func TestPoolSlotWaitsForAHalfMadeSibling(t *testing.T) {
 	read(t, marker)
 }
 
-// Row 42, race 1: the first `git sparse-checkout set` in a repository writes
-// extensions.worktreeConfig to the shared .git/config, and dies when another process holds that
-// file's lock. The race did not reproduce in 2,800 concurrent creates on 400 fresh fixtures, so
-// this test holds .git/config.lock itself, as the sibling's sparse-checkout would.
 func TestSparseCheckoutWaitsForTheSharedConfig(t *testing.T) {
 	f := testrepo.New(t)
 	log := &lockedBuffer{}
@@ -178,8 +160,6 @@ func TestSparseCheckoutWaitsForTheSharedConfig(t *testing.T) {
 	read(t, filepath.Join(dir, "web/page.ts"))
 }
 
-// Once extensions.worktreeConfig is on, a sparse checkout writes only its own worktree's config,
-// so it must not queue behind another workspace's `git worktree add`.
 func TestLaterSparseCheckoutDoesNotWaitForTheAdminLock(t *testing.T) {
 	f := testrepo.New(t)
 	log := &lockedBuffer{}

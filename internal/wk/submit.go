@@ -56,8 +56,6 @@ func (e *Env) Submit(dir, message, row, review string, out io.Writer) error {
 	return nil
 }
 
-// subject is the landing commit's message: `row <n>: <message>` in lowercase, no trailer
-// (option Q), and the message alone when the workspace has no row.
 func subject(row, message string) string {
 	if row == "" {
 		return strings.ToLower(message)
@@ -65,8 +63,6 @@ func subject(row, message string) string {
 	return strings.ToLower("row " + row + ": " + message)
 }
 
-// sayIncluded lists on the log what `add -A` puts in the tree, every path that differs from
-// HEAD (owner amendment, 2026-10-16), so a stray file is seen before it lands.
 func (e *Env) sayIncluded(root string) error {
 	paths, err := gitx.DirtyPaths(root)
 	if err != nil {
@@ -81,8 +77,6 @@ func (e *Env) sayIncluded(root string) error {
 	return nil
 }
 
-// claimedRow is the row the workspace claimed under P2, or "" when it claimed none, claimed
-// --none, or the store cannot be read, which is said on the log and costs only the prefix.
 func (e *Env) claimedRow(root string) string {
 	f, err := loadLeases(e.State)
 	if err != nil {
@@ -95,8 +89,6 @@ func (e *Env) claimedRow(root string) string {
 	return ""
 }
 
-// workspaceOnly is workspaceRoot with D15: the main checkout is reserved for landing, so a
-// submit or a sync from it is refused.
 func (e *Env) workspaceOnly(dir string) (string, error) {
 	root, err := workspaceRoot(dir)
 	if err != nil {

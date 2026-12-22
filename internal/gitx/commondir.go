@@ -8,23 +8,6 @@ import (
 	"strings"
 )
 
-// CommonDir finds what `git rev-parse --path-format=absolute --git-common-dir` prints for dir by
-// reading the files git reads, with no child process. wk's PreToolUse hook runs before every
-// Bash call, and on a machine full of slotted suites its one git run took it past its 200 ms
-// deadline (ezhomesteading errors.log, 42 lines from 2026-10-17 to 2026-10-26), so the gate it
-// stood in front of ran unslotted.
-//
-// It walks up from the real path of dir, checking each level as git does: first d/.git, where a
-// directory is the git directory and a file names one on its "gitdir:" line, then d itself. A
-// git directory with a commondir file (a linked worktree's) points at the common one; a relative
-// commondir or gitdir path is resolved on disk, through any symbolic link, as git resolves it,
-// the git directory must hold a valid HEAD file, and the common directory objects and refs
-// directories. ok is false wherever the files leave the answer open: a relative dir, a GIT_
-// variable that moves or bounds the repository, a level that may itself be a git directory (a
-// bare repository, a submodule's git directory, the inside of .git), no .git up to the root, or
-// a .git, HEAD or commondir that fails those checks, where git would skip to an outer
-// repository or fail. The caller then asks git. Unlike git, the walk does not stop at a file system
-// boundary; no repository wk serves sits above a mount point.
 func CommonDir(dir string) (string, bool) {
 	if !filepath.IsAbs(dir) || gitEnvMovesRepo() {
 		return "", false
@@ -57,7 +40,6 @@ func gitEnvMovesRepo() bool {
 	return false
 }
 
-// commonDirAt reads d/.git. found is false only when there is no .git in d, so the walk goes on.
 func commonDirAt(d string) (common string, found, ok bool) {
 	dotgit := filepath.Join(d, ".git")
 	info, err := os.Stat(dotgit)
@@ -77,8 +59,6 @@ func commonDirAt(d string) (common string, found, ok bool) {
 	return common, true, ok
 }
 
-// readGitFile reads the one "gitdir: <path>" line git writes in a worktree's .git file; a
-// relative path is relative to the file's directory.
 func readGitFile(path string) (string, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -91,8 +71,6 @@ func readGitFile(path string) (string, bool) {
 	return onDisk(filepath.Dir(path), target)
 }
 
-// commonOf is the common directory of a git directory: the one its commondir file names, or
-// itself. git prints it with symbolic links resolved.
 func commonOf(gitdir string) (string, bool) {
 	gitdir, ok := onDisk("", gitdir)
 	if !ok || !validHead(filepath.Join(gitdir, "HEAD")) {
@@ -125,9 +103,6 @@ func onDisk(base, p string) (string, bool) {
 	return real, err == nil
 }
 
-// isGitDir says whether d may be a git directory: HEAD, objects and refs exist. It is looser
-// than git's own test on purpose. CommonDir uses it only to stop and leave the answer to git, so
-// a level that merely looks like a git directory costs one git run, never a wrong answer.
 func isGitDir(d string) bool {
 	return exists(filepath.Join(d, "HEAD")) && exists(filepath.Join(d, "objects")) && exists(filepath.Join(d, "refs"))
 }

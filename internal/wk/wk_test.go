@@ -90,8 +90,6 @@ func TestNewFull(t *testing.T) {
 	assertClean(t, dir)
 }
 
-// A cloned node_modules keeps its relative workspace links, so they resolve to the new
-// workspace's own packages and never into the template (DESIGN.md 1.2).
 func TestClonedWorkspaceLinkResolvesInsideWorkspace(t *testing.T) {
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
@@ -217,7 +215,6 @@ func TestNewDoesNotRefreshAnUnchangedTemplate(t *testing.T) {
 	}
 }
 
-// waitWriter closes seen the first time a write contains want.
 type waitWriter struct {
 	mu   sync.Mutex
 	want string
@@ -360,8 +357,6 @@ func TestOpenSaysOnceWhenConfigIsMissing(t *testing.T) {
 	}
 }
 
-// The pattern form of sparse_exclude leaves out the images under docs/incomplete and keeps
-// every markdown, so a sparse workspace can still grep the design documents (D8 as amended).
 func TestPatternSparseKeepsTextAndDropsImages(t *testing.T) {
 	f := testrepo.New(t)
 	f.Write(t, "docs/incomplete/plan/shots/a.png", "png\n")
@@ -391,8 +386,6 @@ func TestSparseExcludesTurnsDirectoriesAndPatternsIntoNegations(t *testing.T) {
 	}
 }
 
-// A base that moved without a lockfile change gets a light refresh, with no build, and the
-// workspace made at the new head then skips its own post-clone commands.
 func TestNewFollowsTheBaseWithALightRefresh(t *testing.T) {
 	f := testrepo.New(t)
 	mustNew(t, open(t, f, io.Discard), "53", false)
@@ -434,7 +427,6 @@ func TestNewWithoutFollowBaseRunsThePostCloneCommands(t *testing.T) {
 	}
 }
 
-// With every create slot taken, a `wk new` waits and says so, and goes on once one frees.
 func TestNewWaitsForACreateSlot(t *testing.T) {
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)

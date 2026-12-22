@@ -11,11 +11,8 @@ import (
 	"github.com/zach-short/wk/internal/wk"
 )
 
-// Loader reads the current verdicts. wk hive passes the dry-run report, so the view can only
-// read: nothing in this package removes or changes a worktree.
 type Loader func() (wk.Report, error)
 
-// Model is the bubbletea model of the terminal hive.
 type Model struct {
 	load     Loader
 	every    time.Duration
@@ -24,8 +21,8 @@ type Model struct {
 	loaded   bool
 	err      error
 	selected int
-	reads    int // successful reads, so the live mark beats once per read
-	width    int // the terminal's width; 0 until the first resize, and then nothing is centered
+	reads    int
+	width    int
 }
 
 type reportMsg struct {
@@ -35,8 +32,6 @@ type reportMsg struct {
 
 type tickMsg time.Time
 
-// New returns a model that reads load once at start and again every interval after each read
-// lands, so a slow read never stacks reads behind it.
 func New(load Loader, every time.Duration) Model {
 	return Model{load: load, every: every, now: time.Now}
 }
@@ -87,10 +82,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 const (
-	cellWidth   = 11 // a cell is two lines of this many columns
-	halfStep    = 6  // half the distance between neighbours in a row, so rows interlock
-	rowStep     = 3  // two lines of cell and one of gap
-	detailWidth = 76 // the detail card's outer width when the terminal has room for it
+	cellWidth   = 11
+	halfStep    = 6
+	rowStep     = 3
+	detailWidth = 76
 )
 
 var (
@@ -123,8 +118,6 @@ func (m Model) View() string {
 	return b.String()
 }
 
-// header is the brand on the left and the read's state on the right, over a rule. With no
-// width yet the two sides sit next to each other.
 func (m Model) header() string {
 	left := brand.Render("⬢ wk hive")
 	mark := lipgloss.NewStyle().Foreground(palette[Working])
@@ -148,7 +141,6 @@ func (m Model) header() string {
 	return line + "\n" + faint.Render(strings.Repeat("─", m.width))
 }
 
-// center places a block in the middle of the terminal, keeping its lines aligned to each other.
 func (m Model) center(s string) string {
 	if m.width == 0 || lipgloss.Width(s) >= m.width {
 		return s
@@ -156,8 +148,6 @@ func (m Model) center(s string) string {
 	return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, s)
 }
 
-// legend is one pill per style: filled with its count when the hive holds any, an outline when
-// it holds none.
 func (m Model) legend() string {
 	counts := map[Key]int{}
 	for _, it := range m.report.Worktrees {
@@ -176,17 +166,11 @@ func (m Model) legend() string {
 	return strings.Join(parts, "  ")
 }
 
-// placed is one cell's two lines at a column of the honeycomb canvas; w is how many columns
-// the cell takes, which is wider for the framed selection.
 type placed struct {
 	x, y, w    int
 	top, under string
 }
 
-// honeycomb lays the cells out like the page: the hub in the middle and worktrees ring by ring.
-// Axial (q, r) maps to column (2q+r)*halfStep and line r*rowStep, so each row sits half a cell
-// across from the next, the way hexagons interlock. The selected cell takes the one-column gaps
-// at its sides for a frame.
 func (m Model) honeycomb() string {
 	hub := lipgloss.NewStyle().Background(hubFill).Foreground(hubInk).Bold(true).Width(cellWidth).Align(lipgloss.Center)
 	hubSub := hub.Bold(false).Foreground(muted)
@@ -236,7 +220,6 @@ func (m Model) honeycomb() string {
 	return strings.Join(out, "\n")
 }
 
-// detail is a card for the selected worktree, edged in its verdict's color.
 func (m Model) detail() string {
 	if len(m.report.Worktrees) == 0 {
 		return dim.Render("No worktrees yet. wk new <row> makes a warm one.")
@@ -253,7 +236,7 @@ func (m Model) detail() string {
 	if m.width > 0 {
 		width = min(width, m.width-2)
 	}
-	inner := width - 4 // two border columns and one column of padding each side
+	inner := width - 4
 
 	path, badge := title.Render(clip(it.Path, inner-lipgloss.Width(k.Label())-4)), color.Bold(true).Render("⬢ "+k.Label())
 	head := path + strings.Repeat(" ", max(inner-lipgloss.Width(path)-lipgloss.Width(badge), 1)) + badge
@@ -281,7 +264,6 @@ func (m Model) detail() string {
 		Render(b.String())
 }
 
-// keys is the footer of key hints; the selection keys show only when there is a cell to move to.
 func (m Model) keys(selectable bool) string {
 	var hints []string
 	if selectable {
@@ -306,7 +288,6 @@ func clip(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// ago reads like the page: seconds, minutes, hours, then days.
 func ago(now time.Time, stamp string) string {
 	t, err := time.Parse(time.RFC3339, stamp)
 	if stamp == "" || err != nil {

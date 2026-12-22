@@ -15,9 +15,6 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// The self-test runs `wk run` as a separate process: this test binary, started again with
-// runAsEnv set, goes through TestMain into Run. A run that dies of a signal then kills that
-// process, never the test runner.
 const runAsEnv = "WK_SLOT_SELFTEST_RUN"
 
 type spec struct {
@@ -35,8 +32,6 @@ func TestMain(m *testing.M) {
 		os.Exit(runAsWK(encoded, os.Args[1:]))
 	}
 	testrepo.Isolate()
-	// The runner may itself run under wk run. A held place in its environment would make every
-	// run started here a nested run, which takes no place and turns the queue tests red.
 	_ = os.Unsetenv(heldEnv)
 	os.Exit(m.Run())
 }
@@ -67,7 +62,6 @@ func (s spec) options(stdin, stdout, stderr *os.File) RunOptions {
 	return opts
 }
 
-// fixture is a temporary WK_HOME and an empty working directory; no test reads a real one.
 type fixture struct {
 	t     *testing.T
 	home  string
@@ -139,7 +133,6 @@ func readFile(t *testing.T, path string) string {
 	return string(data)
 }
 
-// proc is one `wk run` process under test.
 type proc struct {
 	t      *testing.T
 	cmd    *exec.Cmd
@@ -148,8 +141,6 @@ type proc struct {
 	done   chan struct{}
 }
 
-// start runs `wk run` in a process group of the test's own making, so every signal the test
-// sends goes to that group or to a pid in it, never to the group of the test runner.
 func start(t *testing.T, s spec, argv ...string) *proc {
 	t.Helper()
 	encoded, err := json.Marshal(s)
@@ -192,7 +183,6 @@ func (p *proc) killGroup() {
 	<-p.done
 }
 
-// wait returns the exit code, or the signal the run died of.
 func (p *proc) wait() (code int, sig syscall.Signal) {
 	p.t.Helper()
 	select {
@@ -233,13 +223,10 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// holdCmd marks that it started, then runs until release exists, so a test decides when a
-// holder lets go of its place.
 func holdCmd(started, release string) []string {
 	return []string{"sh", "-c", `touch "$1"; while [ ! -e "$2" ]; do sleep 0.05; done`, "sh", started, release}
 }
 
-// holder starts a run that holds a place of class until the returned function is called.
 func (f fixture) holder(class, name string) (*proc, func()) {
 	f.t.Helper()
 	started, release := f.path(name+".started"), f.path(name+".release")

@@ -21,15 +21,12 @@ func Blame(failedPaths []string, diffs map[string][]string) (id string, unique b
 			hits = append(hits, cs)
 		}
 	}
-	// Several hits return "" rather than one of them: map order would make the pick random.
 	if len(hits) != 1 {
 		return "", false
 	}
 	return hits[0], true
 }
 
-// clean normalises the failed paths and drops the ones that name no changeset: an empty path,
-// and the repository root, which every diff path is under.
 func clean(paths []string) []string {
 	var out []string
 	for _, p := range paths {

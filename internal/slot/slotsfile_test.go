@@ -129,8 +129,6 @@ func TestLoadSlotsFileRefusals(t *testing.T) {
 	}
 }
 
-// A file that does not decode cannot be trusted to say fail_open = false, so it keeps the
-// default and the hook fails open.
 func TestLoadSlotsFileSyntaxErrorKeepsDefaults(t *testing.T) {
 	path := slotsFileTestWrite(t, "[hook]\nfail_open = false\n[[slots.match\n")
 	sf, found, err := LoadSlotsFile(path)

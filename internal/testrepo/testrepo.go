@@ -1,5 +1,3 @@
-// Package testrepo builds throwaway repositories shaped like a bun monorepo for the self-test,
-// in the style of the land-worktrees selftest.sh.
 package testrepo
 
 import (
@@ -10,8 +8,6 @@ import (
 	"testing"
 )
 
-// Isolate points git at no user or system config and a fixed identity, so a test commit in a
-// throwaway repository never reads the owner's hooks, signing or aliases. Call it from TestMain.
 func Isolate() {
 	for k, v := range map[string]string{
 		"GIT_CONFIG_GLOBAL":   os.DevNull,
@@ -31,9 +27,6 @@ type Fixture struct {
 	Home string
 }
 
-// The fake install does what `bun install` does to the tree that matters here: a workspace
-// package linked by a relative symlink, a nested node_modules, and a record of which lockfile
-// it installed from.
 const fakeInstall = `mkdir -p node_modules/@ezh web/node_modules/react &&
 ln -sfn ../../packages/core node_modules/@ezh/core &&
 cp bun.lock node_modules/.installed-from &&
@@ -62,8 +55,6 @@ WK_TEST_GATE = "placeholder"
 sparse_exclude = ["docs/incomplete"]
 `
 
-// New builds the repository under a fresh temporary directory, commits a tracked tree on main,
-// leaves ignored secrets in the main checkout and writes the wk config for it.
 func New(t *testing.T) Fixture {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())

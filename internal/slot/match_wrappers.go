@@ -9,16 +9,11 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// matchGate is where Rewrite inserts the prefix in one simple command, and the entry it takes
-// the class and trims from. A nil word means the command runs no gate.
 type matchGate struct {
 	word  *syntax.Word
 	entry MatchEntry
 }
 
-// gate finds the gate a simple command runs: a spelling as its first words, a spelling behind
-// wrappers whose every word wk reads (matchWrapped), or a `<shell> -c` string whose spellings
-// share one class. A non-empty reason is a gate that stays unslotted, for missed.log.
 func (w *matchWalk) gate(c *syntax.CallExpr) (matchGate, string) {
 	if g, reason, ok := w.spelledAt(c.Args); ok {
 		return g, reason
@@ -66,19 +61,8 @@ var matchWrapperReaders = map[string]func(args []*syntax.Word, i int) (int, bool
 	"gtime":   matchTimeArgs,
 }
 
-// matchTimeoutReason is the missed.log reason for a gate behind timeout, so wk stats shows it.
 const matchTimeoutReason = "after the wrapper timeout: the wait for a place would count against its clock"
 
-// matchWrapped returns the index of the first word after a chain of wrappers that wk reads
-// whole, such as `command time -p env -u X go test`. ok is false when args starts with no such
-// wrapper, or one of them holds a word wk does not read.
-//
-// A wrapper word is read only as a bare name (time, found on PATH) or an absolute path
-// (/usr/bin/time, Homebrew's gtime, a nix store), known by its last path element (row 28, from
-// the row 27 audit N1). A relative path such as ./time or bin/env names a file in the working
-// directory, most likely a project script with arguments of its own, so wk does not insert
-// wk run among them; wrapperReason logs such a line with matchRelativeWrapperReason. Before
-// row 28 any path counted; reversal: read path.Base of every word here.
 func matchWrapped(args []*syntax.Word) (int, bool) {
 	i := 0
 	for i < len(args) {
@@ -96,20 +80,10 @@ func matchWrapped(args []*syntax.Word) (int, bool) {
 	return 0, false
 }
 
-// matchRelativeWrapperReason is the missed.log reason for a gate behind a wrapper's name spelled
-// as a relative path, which matchWrapped does not read.
 const matchRelativeWrapperReason = "after a wrapper name with a relative path: it may be a project script"
 
-// matchHomeWrapperReason is the missed.log reason for a gate behind a wrapper's name spelled
-// under a home directory (~/bin/time, ~ci/bin/env). The path is absolute once the shell expands
-// the tilde, but a home script named time is no time utility, so matchWrapped refuses it as it
-// refuses a relative path (row 29, from the row 28 audit N-C, which logged it as relative).
 const matchHomeWrapperReason = "after a wrapper name under a home directory: it may be a personal script"
 
-// matchWrapperName gives the last path element of word, and relative is true when word is a
-// path that is neither a bare name nor absolute (./time, bin/env); name is "" then. A tilde path
-// counts as relative here, since this parser reads ~ as plain text; matchWrapperMiss gives it
-// matchHomeWrapperReason.
 func matchWrapperName(word string) (name string, relative bool) {
 	if strings.Contains(word, "/") && !strings.HasPrefix(word, "/") {
 		return "", true
@@ -139,9 +113,6 @@ func matchEnvArgs(args []*syntax.Word, at int) (int, bool) {
 	return 0, false
 }
 
-// matchCommandArgs reads `command` with no option or a closing --. It refuses -p, which looks
-// the next word up in a default PATH that wk run would not use for the gate, and -v and -V,
-// which print a path and run nothing.
 func matchCommandArgs(args []*syntax.Word, at int) (int, bool) {
 	i := at + 1
 	if i < len(args) && args[i].Lit() == "--" {
@@ -252,9 +223,6 @@ func matchQuotedZshSplit(q *syntax.DblQuoted) bool {
 
 var matchTimeLongFlags = map[string]bool{"--append": true, "--portability": true, "--quiet": true, "--verbose": true}
 
-// matchShortFlags reads one cluster of short flags such as -lp or -ao: each letter is in bare,
-// or is the last letter and in withArg, so it takes the next word, or is in withArg and the rest
-// of the cluster is its argument (-ofile). skip is 1 when the next word is an argument.
 func matchShortFlags(cluster, bare, withArg string) (skip int, ok bool) {
 	for j, r := range cluster {
 		switch {
@@ -270,7 +238,6 @@ func matchShortFlags(cluster, bare, withArg string) (skip int, ok bool) {
 	return 0, true
 }
 
-// matchEnvOptions reads -u NAME, -uNAME, --unset=NAME and a closing --, from args[i] on.
 func matchEnvOptions(args []*syntax.Word, i int) (int, bool) {
 	for ; i < len(args); i++ {
 		opt := args[i].Lit()
@@ -303,8 +270,6 @@ func matchEnvNameFree(name string) bool {
 	return matchEnvName.MatchString(name) && name != "HOME" && name != "PATH" && !strings.HasPrefix(name, "WK_")
 }
 
-// matchAssignName reads NAME from a NAME=value word whose name is plain text; the value may be
-// quoted or hold expansions, which matchAssignValueUnsplit reads for env.
 func matchAssignName(word *syntax.Word) (string, bool) {
 	if len(word.Parts) == 0 {
 		return "", false
@@ -385,24 +350,6 @@ func matchIndexAll(index syntax.ArithmExpr) bool {
 	return ok && word.Lit() == "@"
 }
 
-// shellGate wraps a whole `<shell> -c <string>` call in one place, because the string is one
-// word to the outer parser and an insertion inside it would have to be quoted for the inner
-// shell. It does so only when the string is plain text with no expansion, parses, and every
-// spelling it mentions has one class, with the trims of all of them; a string holding a heavy
-// and a check gate would otherwise run the heavy one in a check place. ok is false when c is no
-// `<shell> -c` call or its words mention no spelling.
-//
-// A gate counts when the string mentions it as text, wherever it sits. Row 29 tried a parse of
-// the string instead (item 5) and took it out after its audit 4, by the owner's choice of the
-// recommended way: a mention the walk reads as no command can still run (`| env sh`,
-// `| xargs sh -c`, `exec $x`, `> f; sh f`, `| python3 -c`), and no list of such forms is
-// closed, so the text match, which errs toward slotting, stays.
-//
-// A string that runs a gate behind timeout, `sh -c 'timeout 300 go test'`, is wrapped whole like
-// any other (row 27, from the row 25 audit N1): wk run waits for its place before the shell
-// starts, so timeout's clock starts after the wait, and the harm that keeps a gate behind
-// timeout a miss is absent. `timeout 300 sh -c '...'` is the other way round; wrapperReason logs
-// it with matchTimeoutReason.
 func (w *matchWalk) shellGate(c *syntax.CallExpr) (matchGate, string, bool) {
 	name, at, reason := matchShellString(c.Args)
 	if name == "" || !matchMentions(w.text(c.Args[1].Pos(), c.End()), w.spellings) {
@@ -429,9 +376,6 @@ func (w *matchWalk) shellGate(c *syntax.CallExpr) (matchGate, string, bool) {
 	return matchGate{word: c.Args[0], entry: entry}, "", true
 }
 
-// matchShellString finds the string of a `<shell> -c` call: the first word after the shell's
-// short options, where -o and -O take the next word. name is "" when the call is no `-c` call;
-// reason is set when it is one whose options wk does not read.
 func matchShellString(args []*syntax.Word) (name string, at int, reason string) {
 	if len(args) < 2 {
 		return "", 0, ""
@@ -470,8 +414,6 @@ func matchNoString(args []*syntax.Word, at int) string {
 	return "no string after -c"
 }
 
-// matchPlainText is a word's value when it holds no expansion and no backslash outside single
-// quotes, so the value is exactly what the inner shell reads.
 func matchPlainText(word *syntax.Word) (string, bool) {
 	var b strings.Builder
 	for _, part := range word.Parts {
@@ -508,8 +450,6 @@ func matchPlainDouble(p *syntax.DblQuoted, b *strings.Builder) bool {
 	return true
 }
 
-// matchOneClass merges the entries of the spellings found: one class, every trim path once in
-// the order found. ok is false for two classes; an empty list gives an empty entry.
 func matchOneClass(found []matchSpelling) (MatchEntry, bool) {
 	var merged MatchEntry
 	for _, s := range found {

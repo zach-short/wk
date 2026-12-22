@@ -18,8 +18,6 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// PoolMarkerName is the file in a pool slot's private git directory that holds the slot's
-// state. Its presence alone makes gc skip the slot; only `wk pool fill` removes one.
 const PoolMarkerName = "wk-pool"
 
 const (
@@ -27,8 +25,6 @@ const (
 	slotReady   = "ready"
 )
 
-// poolSlot is a slot's marker. Shape records the sparse patterns it was checked out with, so a
-// change to workspace.sparse_exclude never hands out a slot of the old shape.
 type poolSlot struct {
 	State       string    `json:"state"`
 	Sparse      bool      `json:"sparse"`
@@ -77,9 +73,6 @@ func (e *Env) refill() {
 	}
 }
 
-// claim turns a ready pool slot into the workspace at dir. claimed is false when no slot was
-// taken, and the caller then makes the workspace from the template; once a slot has moved to
-// dir, any later failure is the workspace's own and is returned with claimed true.
 func (e *Env) claim(dir, branch, commit string, sparse bool) (path string, claimed bool, err error) {
 	if e.poolWants(sparse) == 0 {
 		return "", false, nil
@@ -133,8 +126,6 @@ func (e *Env) takeSlot(dir string, sparse bool) (*slotEntry, error) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, err
 	}
-	// Under the admin lock: a move that meets a half-written sibling dies, and the agent then
-	// waits for a template create instead of the slot it was given (row 45).
 	if err := e.underAdminLock(func() error {
 		_, err := gitx.Run(e.Repo.Primary, "worktree", "move", pick.path, dir)
 		return err
@@ -144,9 +135,6 @@ func (e *Env) takeSlot(dir string, sparse bool) (*slotEntry, error) {
 	return pick, nil
 }
 
-// finishClaim puts the moved slot on its branch at commit, then runs the post-clone commands
-// only when the tree changed, because an install or a typegen over an unchanged tree changes
-// nothing.
 func (e *Env) finishClaim(dir, branch, commit string, slot poolSlot) error {
 	if err := e.timed("branch "+branch, func() error { return attachBranch(dir, branch, commit, slot.Commit) }); err != nil {
 		return err
@@ -157,11 +145,6 @@ func (e *Env) finishClaim(dir, branch, commit string, slot poolSlot) error {
 	return e.postClone(dir, commit, slot.Commit)
 }
 
-// attachBranch puts the detached slot on a new branch at commit. At the slot's own commit the
-// tree and index are already right, so it only writes the branch ref and points HEAD at it:
-// `git checkout -b` would re-stat every file, which in a burst waits behind other workspaces'
-// clones on the same volume (about 5 s each on 2026-10-16). At any other commit, git writes
-// the files that differ. With branch "" the slot stays detached, moved to commit.
 func attachBranch(dir, branch, commit, at string) error {
 	if branch == "" {
 		return detachAt(dir, commit, at)
@@ -185,8 +168,6 @@ func detachAt(dir, commit, at string) error {
 	return err
 }
 
-// FillPool makes slots until each kind holds its pool size, then returns. One fill runs at a
-// time; a second waits for the first, then finds the pool full and returns.
 func (e *Env) FillPool() error {
 	if e.Cfg.Pool.Size+e.Cfg.Pool.SparseSize == 0 {
 		return nil
@@ -257,8 +238,6 @@ func (e *Env) prunePool() (sparse, need bool, err error) {
 	return false, false, nil
 }
 
-// removeSlot forces the removal: a slot is wk's own, never anyone's work, and one whose fill
-// stopped halfway holds a partial checkout that a plain remove refuses.
 func (e *Env) removeSlot(s slotEntry) error {
 	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", "--force", s.path); err != nil {
 		return err
@@ -306,8 +285,6 @@ func (e *Env) makeSlot(sparse bool) error {
 	return nil
 }
 
-// startSlot adds the slot's worktree and marks it filling at once, so gc skips it from its first
-// moment. It runs under the shared template lock, so the recorded blob names the tree cloned.
 func (e *Env) startSlot(dir string, sparse bool) (poolSlot, string, error) {
 	state, _, err := e.readState()
 	if err != nil {
@@ -338,9 +315,6 @@ func (e *Env) startSlot(dir string, sparse bool) (poolSlot, string, error) {
 	return slot, marker, writeSlot(marker, slot)
 }
 
-// slots lists every worktree that carries a pool marker. The list runs under the admin lock,
-// because a claim reads it right before its move, and a list that meets a half-written sibling
-// dies just as the move would (row 45). The wait is one other process's add at most.
 func (e *Env) slots() ([]slotEntry, error) {
 	var list []gitx.Worktree
 	err := e.underAdminLock(func() error {
@@ -377,8 +351,6 @@ func (e *Env) slots() ([]slotEntry, error) {
 	return out, nil
 }
 
-// privateGitDir reads a linked worktree's .git file instead of asking git, because a claim reads
-// it for every worktree while it holds the pool lock.
 func privateGitDir(wt string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(wt, ".git"))
 	if err == nil {
@@ -412,7 +384,6 @@ func slotID() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// PoolStatus prints one line per slot and the count of ready slots against each pool size.
 func (e *Env) PoolStatus(out io.Writer) error {
 	entries, err := e.slots()
 	if err != nil {

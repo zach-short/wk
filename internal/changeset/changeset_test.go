@@ -16,7 +16,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// workspace is a linked worktree on its own branch, the shape `wk new` hands a session.
 func workspace(t *testing.T, f testrepo.Fixture, name string) string {
 	t.Helper()
 	dir := filepath.Join(f.Root, name)
@@ -101,8 +100,6 @@ func TestTreeLeavesTheIndexAndNoTempFile(t *testing.T) {
 	}
 }
 
-// A sparse workspace (`wk new` with workspace.sparse_exclude) has no file outside its cone.
-// `add -A` must not read that absence as a deletion: the path keeps its HEAD blob.
 func TestTreeKeepsPathsOutsideTheSparseCone(t *testing.T) {
 	f := testrepo.New(t)
 	ws := workspace(t, f, "sparse")

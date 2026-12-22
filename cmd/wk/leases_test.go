@@ -10,8 +10,6 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// The lease hook exits 0 on a deny too: the deny is the JSON on stdout, and a non-zero exit would
-// block a call by accident.
 func TestLeaseHookDeniesWithJSONAndExitsZero(t *testing.T) {
 	f := testrepo.New(t)
 	t.Setenv("WK_HOME", f.Home)
@@ -49,7 +47,6 @@ func TestClaimStatusAndConfigShow(t *testing.T) {
 	}
 }
 
-// panicOnce panics on its first write and keeps every later one.
 type panicOnce struct {
 	bytes.Buffer
 	panicked bool
@@ -63,8 +60,6 @@ func (p *panicOnce) Write(b []byte) (int, error) {
 	return p.Buffer.Write(b)
 }
 
-// Audit 2, N7: a panic outside wk.LeaseHook, here in printing its deny, still prints a deny and
-// exits 0.
 func TestLeaseHookPanicOutsideTheJudgmentDenies(t *testing.T) {
 	feed(t, `{`)
 	var out panicOnce

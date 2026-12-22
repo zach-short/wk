@@ -15,8 +15,6 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// landingFixture is a repository with landing and leases on, a bare origin beside it, and two
-// worktrees a and b on branches of their own. extra is appended to the config.
 func landingFixture(t *testing.T, log io.Writer, extra string) (f testrepo.Fixture, e *Env, a, b string) {
 	t.Helper()
 	f = testrepo.New(t)
@@ -77,9 +75,6 @@ func record(t *testing.T, e *Env, id string) changeset.Record {
 	return changeset.Record{}
 }
 
-// The proof of PLAN-P2-P4.md section 3: two overlapping changesets, the first lands, the
-// second is refused with the path named, wk sync carries the conflict into the tree, and a
-// resubmit after the fix lands. Every landing commit's tree is the predicted tree.
 func TestSubmitLandsInOrderAndRefusesTheOverlap(t *testing.T) {
 	f, e, a, b := landingFixture(t, io.Discard, "")
 	mustClaim(t, e, a, "1")
@@ -146,9 +141,6 @@ func TestSubmitLandsInOrderAndRefusesTheOverlap(t *testing.T) {
 	}
 }
 
-// A landing line whose tree is the tip's tree is the crash between the swap and the landed line
-// (F18): the next pass lands it without a commit. A submit whose tree is the tip's tree lands
-// the same way, so an empty landing commit is never written.
 func TestLoopLandsWhatIsAlreadyOnTheTipWithoutACommit(t *testing.T) {
 	f, e, a, _ := landingFixture(t, io.Discard, "")
 	writeIn(t, a, "web/page.ts", "export const page = 'a';\n")
@@ -187,7 +179,6 @@ func TestRequireReviewRefusesAChangesetWithoutOne(t *testing.T) {
 	if r := record(t, e, reviewed); r.State != changeset.Landed || r.Review != "audit 3" {
 		t.Fatalf("record = %+v", r)
 	}
-	// An empty submit, whose tree is the tip's, is refused like any other (audit 1, N5).
 	empty := submit(t, e, a, "nothing new", "")
 	loop(t, e)
 	if r := record(t, e, empty); r.State != changeset.Refused {
@@ -195,9 +186,6 @@ func TestRequireReviewRefusesAChangesetWithoutOne(t *testing.T) {
 	}
 }
 
-// crashingGit puts a git first on PATH that fails the first swap of the landing ref, which is
-// what a worker killed between its landing line and the swap leaves behind, and passes every
-// other call through.
 func crashingGit(t *testing.T) {
 	t.Helper()
 	real, err := exec.LookPath("git")
@@ -214,9 +202,6 @@ func crashingGit(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// After a crash before the swap, the rerun predicts from the submitted tree again. Predicting
-// from the journalled tree would carry everything the old tip had over the new one: here a's
-// page change, reverted by hand on main in between, would come back (audit 1, F1).
 func TestLoopAfterACrashLandsOnlyTheSubmittedChange(t *testing.T) {
 	f, e, a, b := landingFixture(t, io.Discard, "")
 	writeIn(t, a, "web/page.ts", "export const page = 'a';\n")
@@ -249,8 +234,6 @@ func TestLoopAfterACrashLandsOnlyTheSubmittedChange(t *testing.T) {
 	}
 }
 
-// A push the remote refuses leaves main moved and origin behind; wk land and wk status say so
-// until a later apply pushes it (audit 1, N2).
 func TestLandAndStatusSayWhenThePushWasRefused(t *testing.T) {
 	f, e, a, _ := landingFixture(t, io.Discard, "")
 	f.Git(t, "push", "--quiet", "origin", "main")
@@ -310,7 +293,6 @@ func TestSubmitAndLoopRefusals(t *testing.T) {
 	}
 }
 
-// One worker at a time: a loop that finds landing.lock held leaves without touching the queue.
 func TestLoopLeavesWhenAnotherWorkerHoldsTheLock(t *testing.T) {
 	_, e, a, _ := landingFixture(t, io.Discard, "")
 	writeIn(t, a, "web/page.ts", "export const page = 'a';\n")
@@ -330,8 +312,6 @@ func TestLoopLeavesWhenAnotherWorkerHoldsTheLock(t *testing.T) {
 	}
 }
 
-// A branch with commits of its own is folded: the commits become uncommitted work and the
-// branch moves to the tip (owner amendment, 2026-10-16).
 func TestSyncFoldsABranchWithCommits(t *testing.T) {
 	f, e, a, _ := landingFixture(t, io.Discard, "")
 	var log bytes.Buffer
@@ -397,7 +377,6 @@ func TestLandPrintsThePlanAndApplyMovesAndPushesMain(t *testing.T) {
 	}
 }
 
-// When main and the ref diverge the worker stops with the reason and wk status says what to do.
 func TestStatusListsTheQueueAndNamesADivergedRef(t *testing.T) {
 	f, e, a, _ := landingFixture(t, io.Discard, "")
 	writeIn(t, a, "web/page.ts", "export const page = 'a';\n")

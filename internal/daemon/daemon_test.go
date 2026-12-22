@@ -24,8 +24,6 @@ func paths(t *testing.T) (socket, lock string) {
 	return filepath.Join(dir, "s"), filepath.Join(dir, "l")
 }
 
-// start runs s until the test ends and returns once it answers ping. The returned channel
-// closes when ListenAndServe returns, and *result then holds what it returned.
 func start(t *testing.T, s *Server) (done <-chan struct{}, result *error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -169,7 +167,7 @@ func TestShutdown(t *testing.T) {
 
 func TestTenClients(t *testing.T) {
 	s := echoServer(t)
-	calls := 0 // unguarded on purpose: -race fails if two handlers ever run at once
+	calls := 0
 	s.Handle("count", func(req json.RawMessage) (any, error) {
 		calls++
 		var in echo

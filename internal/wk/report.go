@@ -15,7 +15,6 @@ type Report struct {
 	Worktrees []ReportItem `json:"worktrees"`
 }
 
-// ReportItem is one worktree's verdict as Report lists it.
 type ReportItem struct {
 	Path         string   `json:"path"`
 	Branch       string   `json:"branch,omitempty"`
@@ -25,12 +24,9 @@ type ReportItem struct {
 	Dirty        int      `json:"dirty"`
 	LastActivity string   `json:"last_activity,omitempty"`
 	DeleteBranch bool     `json:"delete_branch"`
-	// Held counts the changed paths that are untracked files the base holds byte for byte;
-	// --apply deletes them with the worktree. It is 0 unless every changed path is held.
-	Held int `json:"held"`
+	Held         int      `json:"held"`
 }
 
-// GCJSON writes the dry-run judgments as one JSON document. Like GC, it changes nothing.
 func (e *Env) GCJSON(out io.Writer) error {
 	judgments, err := e.judgeAll()
 	if err != nil {

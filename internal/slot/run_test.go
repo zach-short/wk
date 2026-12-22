@@ -70,7 +70,6 @@ func TestRunGives128PlusOtherSignals(t *testing.T) {
 	}
 }
 
-// runHere calls Run in the test process for cases that cannot end in a death by signal.
 func runHere(t *testing.T, s spec, argv ...string) (code int, stderr string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -145,7 +144,6 @@ func randomBytes(t *testing.T) []byte {
 	return b
 }
 
-// trapCmd traps sig, counts each delivery in count, and exits 3 on the first.
 func trapCmd(sig, count, ready string) []string {
 	script := `trap 'echo got >> "$1"; exit 3' ` + sig + `; touch "$2"; while :; do sleep 0.05; done`
 	return []string{"sh", "-c", script, "sh", count, ready}
@@ -420,9 +418,6 @@ func TestRunLeavesAnIgnoredSignalIgnored(t *testing.T) {
 	}
 }
 
-// Row 16's A2: with SayStartEnv set, wk run writes "starting <command>" just before the command
-// starts, after a free place and after a fail-open alike, and the command never sees the
-// variable, so a wk run inside it stays quiet.
 func TestRunSaysStartWhenAsked(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

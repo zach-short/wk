@@ -9,8 +9,6 @@ import (
 	"syscall"
 )
 
-// Spawn starts exe with args from / in a session of its own, appends its stdout and stderr to
-// logPath, and lets it go: the caller neither waits for it nor is its terminal's session.
 func Spawn(exe string, args []string, logPath string) error {
 	if transientBinary(exe) {
 		return fmt.Errorf("%s is a go run build, which its build cache deletes; run `go install ./cmd/wk` and start that binary", exe)
@@ -30,8 +28,6 @@ func Spawn(exe string, args []string, logPath string) error {
 	return cmd.Process.Release()
 }
 
-// transientBinary is wk.TransientBinary, copied so this package does not import internal/wk:
-// a `go run` or `go test` build lives in a cache that is deleted under it.
 func transientBinary(exe string) bool {
 	return strings.Contains(exe, string(filepath.Separator)+"go-build")
 }

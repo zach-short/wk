@@ -11,14 +11,12 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// HookDeps is what `wk hook pre-tool-use` hands HookPreToolUse, so a test can run it from a
-// temporary home with a fake clock and resolver.
 type HookDeps struct {
-	Exe     string                                    // the absolute wk binary
-	Home    string                                    // WK_HOME
-	LogDir  string                                    // where missed.log and errors.log go
-	Now     func() time.Time                          // nil means time.Now
-	Resolve func(cwd string) (repo string, err error) // nil means one `git rev-parse --path-format=absolute --git-common-dir` and wk's naming rule
+	Exe     string
+	Home    string
+	LogDir  string
+	Now     func() time.Time
+	Resolve func(cwd string) (repo string, err error)
 }
 
 // Claude Code's foreground maximum for a Bash call while BASH_MAX_TIMEOUT_MS is unset. A
@@ -170,9 +168,6 @@ func hookTimeoutBelowMax(raw json.RawMessage) bool {
 	return ms < hookBashTimeoutMS
 }
 
-// late checks the deadline once, just before the single write, so a document is printed whole
-// or not at all. The git run and the file read count against it; Claude Code's own 5 s timeout
-// on the settings entry bounds a git run that hangs.
 func (h *hookRun) late(hook HookConfig) bool {
 	elapsed := h.deps.Now().Sub(h.start)
 	if elapsed <= time.Duration(hook.TimeoutMS)*time.Millisecond {
@@ -182,7 +177,6 @@ func (h *hookRun) late(hook HookConfig) bool {
 	return true
 }
 
-// encode leaves &, < and > unescaped so the printed command reads as the agent will see it.
 func (h *hookRun) encode(specific hookSpecific) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -198,9 +192,6 @@ func (h *hookRun) logError(msg string) {
 	h.log("errors.log", "hook pre-tool-use "+h.repo+": "+msg)
 }
 
-// log goes through appendLog, wk run's own writer, so every log in the slots directory has one
-// stamp and `wk slots` counts the hook's lines of the last 24 hours. A failure to log is
-// dropped: the hook must still answer.
 func (h *hookRun) log(name, line string) {
 	if h.deps.LogDir == "" {
 		return
@@ -208,11 +199,6 @@ func (h *hookRun) log(name, line string) {
 	_ = appendLog(h.deps.LogDir, name, line)
 }
 
-// hookResolveRepo finds the common git directory the way the first of gitx.Resolve's two git
-// commands does (SLOTS-PLAN.md 0.2) and names the repository by the same rule, so the slots file
-// sits beside the ~/.wk/<repo>.toml that wk reads. It reads files first (gitx.CommonDir) and runs
-// git only where they leave the answer open: the git run was most of the hook's time, and under
-// load it pushed the hook past its deadline (212-N6).
 func hookResolveRepo(cwd string) (string, error) {
 	if !filepath.IsAbs(cwd) {
 		return "", fmt.Errorf("%q is relative; wk takes absolute paths only", cwd)

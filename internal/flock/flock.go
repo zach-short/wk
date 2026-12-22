@@ -1,4 +1,3 @@
-// Package flock takes flock(2) locks on a file, shared or exclusive.
 package flock
 
 import (
@@ -10,7 +9,6 @@ import (
 
 type Lock struct{ f *os.File }
 
-// TryTake locks path only if nobody holds it; ok is false, with no error, when someone does.
 func TryTake(path string, exclusive bool) (lock *Lock, ok bool, err error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
@@ -31,8 +29,6 @@ func TryTake(path string, exclusive bool) (lock *Lock, ok bool, err error) {
 	return &Lock{f: f}, true, nil
 }
 
-// Take locks path, creating it if needed. onWait runs once, before blocking, when the lock is
-// held elsewhere, so the caller can say why it is waiting.
 func Take(path string, exclusive bool, onWait func()) (*Lock, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
@@ -65,7 +61,6 @@ func flockRetryingEINTR(f *os.File, how int) error {
 	}
 }
 
-// Release drops the lock. Closing the file is enough: flock(2) locks belong to the open file.
 func (l *Lock) Release() error {
 	return l.f.Close()
 }

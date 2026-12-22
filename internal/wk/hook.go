@@ -15,11 +15,8 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// HookFailEnv makes the warm path of the hook fail on purpose, so the fallback can be proven in
-// a live session (PLAN.md phase 3). Nothing else reads it.
 const HookFailEnv = "WK_HOOK_FAIL"
 
-// HookInput is the part of Claude Code's WorktreeCreate input that wk reads (PLAN.md 0.1).
 type HookInput struct {
 	Name string `json:"name"`
 	Cwd  string `json:"cwd"`
@@ -50,8 +47,6 @@ func WorktreeCreate(home string, in io.Reader, stderr io.Writer, configure func(
 	}
 	log, closeLog := openHookLog(home, name)
 	defer closeLog()
-	// The first list runs before the fallback exists: a failure here gives the session no
-	// worktree at all (row 45), so it waits for a wk add in another process.
 	repo, err := resolveGuarded(home, input.Cwd, lineTo(stderr, "wk hook: "), lineTo(log, ""))
 	if err != nil {
 		return "", err
@@ -85,8 +80,6 @@ type hookRun struct {
 	stderr io.Writer
 	dir    string
 	branch string
-	// source is where a warm create came from, sourcePool or sourceTemplate; the warm line
-	// ends with it.
 	source string
 }
 
@@ -129,9 +122,6 @@ func (h *hookRun) create(home string, configure func(*Env)) (path, how string, e
 	return h.dir, "plain fallback", nil
 }
 
-// clearStopMarker removes the SubagentStop marker from a reused worktree: a session is in it
-// again, so gc must give it a live worktree's quiet window, not a stopped subagent's short one
-// (F2, 2026-10-16). Nothing else clears the marker; SubagentStop writes it again at the next stop.
 func (h *hookRun) clearStopMarker() {
 	gd, err := privateGitDir(h.dir)
 	if err != nil {
@@ -142,9 +132,6 @@ func (h *hookRun) clearStopMarker() {
 	}
 }
 
-// plain is the worktree Claude Code makes when no hook is set: git alone, no clones and no
-// copied files. A branch left over from an earlier worktree of the same name is checked out
-// again instead of refused, which a new branch could not do.
 func (h *hookRun) plain(home string) error {
 	if err := os.MkdirAll(filepath.Dir(h.dir), 0o755); err != nil {
 		return err
@@ -164,8 +151,6 @@ func isWorktree(primary, dir string) bool {
 	return found
 }
 
-// openHookLog appends to home/<repo>/hook.log. A log that cannot be opened is no reason to fail
-// the hook, so the writes then go nowhere.
 func openHookLog(home, repo string) (io.Writer, func()) {
 	dir := filepath.Join(home, repo)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

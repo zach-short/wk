@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// From 2026-10-17 to 2026-10-26, 42 lines of ezhomesteading's errors.log were the hook's own
-// 200 ms deadline, each a gate that ran unslotted, all while slotted suites filled the machine.
-// The one git run was 85 to 95 percent of the hook's own time when measured, and the only child
-// process it starts, so the resolver reads the files git reads. With no git on PATH the hook
-// must still find the repository and rewrite the gate.
 func TestHookPreToolUseResolvesWithoutGit(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")

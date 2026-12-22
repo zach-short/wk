@@ -9,11 +9,9 @@ import (
 	"time"
 )
 
-// roots finds the subdirectory of a worktree a run ran in. runs.log keeps only the directory,
-// and the worktree it was in may be gone, so this reads the path, not git.
 type roots struct {
-	repos   map[string]bool // the repositories with a <repo>.toml in WK_HOME
-	learned []string        // subdirectories found by the first two rules, longest first
+	repos   map[string]bool
+	learned []string
 }
 
 const worktreesDir = "/.claude/worktrees/"
@@ -30,8 +28,6 @@ func newRoots(home string) *roots {
 	return r
 }
 
-// known applies the two sure rules: a path under .claude/worktrees/<name>/, then a path under a
-// directory named like a repository wk knows. The deepest match wins.
 func (r *roots) known(dir string) (string, bool) {
 	if i := strings.LastIndex(dir, worktreesDir); i >= 0 {
 		_, rest, _ := strings.Cut(dir[i+len(worktreesDir):], "/")
@@ -46,8 +42,6 @@ func (r *roots) known(dir string) (string, bool) {
 	return "", false
 }
 
-// guess serves a directory neither rule knows, such as a landing trial copied to /tmp: it takes
-// the longest subdirectory seen elsewhere that ends the path.
 func (r *roots) guess(dir string) string {
 	for _, sub := range r.learned {
 		if strings.HasSuffix(dir, "/"+sub) {
@@ -145,14 +139,11 @@ func commandStats(rs []timedRun) []CommandStats {
 	return out
 }
 
-// edge is one end of a wait: +1 when a run starts to wait, -1 when it takes its place.
 type edge struct {
 	at    time.Time
 	delta int
 }
 
-// overlap sweeps the waits in time order. At equal instants an end comes before a start, so two
-// waits that only touch never count as queued together.
 func overlap(rs []timedRun) Overlap {
 	var edges []edge
 	var o Overlap
@@ -182,8 +173,6 @@ func overlap(rs []timedRun) Overlap {
 
 type span struct{ from, to time.Time }
 
-// longWaits merges the long waits into disjoint spans first, so a run that held a place while
-// twenty runs waited is counted for its held time once, not twenty times.
 func longWaits(rs []timedRun) LongWaits {
 	var lw LongWaits
 	var spans []span
@@ -277,8 +266,6 @@ func earlier(a, b time.Time) time.Time {
 	return b
 }
 
-// repeats walks each command in each directory in the order the runs were issued. A run issued
-// while the previous one still ran is not a repeat: the two ran side by side.
 func repeats(runs []timedRun) Repeats {
 	byKey := map[commandKey][]timedRun{}
 	for _, tr := range runs {
@@ -287,7 +274,6 @@ func repeats(runs []timedRun) Repeats {
 	}
 	var rep Repeats
 	counts := map[commandKey]int{}
-	// Float sums depend on the order of the terms, so walk the keys in a fixed order.
 	keys := make([]commandKey, 0, len(byKey))
 	for k := range byKey {
 		keys = append(keys, k)
@@ -312,11 +298,6 @@ func repeats(runs []timedRun) Repeats {
 	return rep
 }
 
-// runBefore orders the runs of one command in one directory by when they were issued, then by
-// every other field of the line, so two runs with the same instants keep one order whatever the
-// input order. Row 29: before it the exit was not compared, and the run issued after two such
-// runs was a repeat after a failure or not by the input order. Runs equal in every field compared
-// here are the same line twice, and either order gives the same result.
 func runBefore(x, y timedRun) bool {
 	switch {
 	case !x.queued.Equal(y.queued):
@@ -366,8 +347,6 @@ func rankRepeats(counts map[commandKey]int) []RepeatGroup {
 	return out
 }
 
-// stampedLines returns the text after the stamp of each line of path inside r; a line without a
-// stamp has no known age and is left out.
 func stampedLines(path string, r Range) ([]string, error) {
 	lines, err := readLines(path)
 	var out []string
@@ -380,9 +359,6 @@ func stampedLines(path string, r Range) ([]string, error) {
 	return out, err
 }
 
-// readMissed counts missed.log by its reason, the words between the repository and the first
-// colon: `<repo> <reason>: "<command>" in "<line>"`. A reason's own detail after a colon, such as
-// the parse error of "does not parse", is left out so the same reason counts once.
 func readMissed(path string, r Range) (MissedStats, error) {
 	lines, err := stampedLines(path, r)
 	counts := map[string]int{}

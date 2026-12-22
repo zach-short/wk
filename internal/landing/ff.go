@@ -7,9 +7,6 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// Blockers lists the paths dirty in primary that the move from branch to `to` changes, sorted.
-// `git merge --ff-only` refuses to overwrite them (DESIGN.md section 6), so `wk land` prints
-// them and FastForward refuses while any exist. It is lib.sh blocking_paths.
 func Blockers(primary, branch, to string) ([]string, error) {
 	changed, err := gitx.Run(primary, "diff", "--name-only", "--no-renames", "-z", "refs/heads/"+branch, to)
 	if err != nil {
@@ -32,11 +29,6 @@ func Blockers(primary, branch, to string) ([]string, error) {
 	return blockers, nil
 }
 
-// FastForward moves branch, checked out in primary, to `to` by a fast-forward merge, and only
-// while `to` still resolves to expect, the hash the dry run printed: a landing in between is
-// refused. It refuses while dirty paths in primary block the move, returning them, and while
-// primary has another branch checked out, because merge moves whatever HEAD is. Afterwards
-// branch holds expect, or the error says where it went.
 func FastForward(primary, branch, to, expect string) ([]string, error) {
 	now, err := gitx.Run(primary, "rev-parse", "--verify", to+"^{commit}")
 	if err != nil {
@@ -68,7 +60,6 @@ func FastForward(primary, branch, to, expect string) ([]string, error) {
 	return nil, nil
 }
 
-// checkedOut refuses a primary whose HEAD is not branch.
 func checkedOut(primary, branch string) error {
 	head, err := gitx.Run(primary, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil || head != branch {
@@ -77,8 +68,6 @@ func checkedOut(primary, branch string) error {
 	return nil
 }
 
-// Push sends branch to remote from primary; `wk land --apply` runs it after FastForward when
-// landing.push is set (DESIGN.md D20).
 func Push(primary, remote, branch string) error {
 	_, err := gitx.Run(primary, "push", remote, branch)
 	return err

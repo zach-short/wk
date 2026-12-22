@@ -1,6 +1,3 @@
-// Package daemon is wk's unix-socket server and its client. Each side writes one JSON object
-// per line: a request is {"op": "...", ...fields}, a reply is {"ok": true, "data": ...} or
-// {"ok": false, "error": "..."}.
 package daemon
 
 import (
@@ -21,29 +18,20 @@ import (
 // fails at bind with an error that does not name it.
 const maxSocketPath = 103
 
-// Handler answers one op. req is the whole request object, op included; the value it returns
-// becomes the reply's data, and its error the reply's message.
 type Handler func(req json.RawMessage) (any, error)
 
-// Server listens on Socket while it holds LockPath exclusively, so one daemon runs per lock.
-//
-// Unused: under the files decision of 2026-10-16 (docs/incomplete/integration/KILL-TEST.md) no
-// phase runs a resident daemon, and the lease store is a file. Server and Client are kept for a
-// later row to delete; SaveJSON, LoadJSON and Spawn are in use.
 type Server struct {
 	Socket, LockPath string
 
 	handlers map[string]Handler
-	// mu runs handlers one at a time: the state behind them is one in-memory store.
-	mu     sync.Mutex
-	stop   chan struct{}
-	once   sync.Once
-	connMu sync.Mutex
-	conns  map[net.Conn]struct{}
-	wg     sync.WaitGroup
+	mu       sync.Mutex
+	stop     chan struct{}
+	once     sync.Once
+	connMu   sync.Mutex
+	conns    map[net.Conn]struct{}
+	wg       sync.WaitGroup
 }
 
-// Handle registers fn for op. Call it before ListenAndServe; ping and shutdown are built in.
 func (s *Server) Handle(op string, fn Handler) {
 	if s.handlers == nil {
 		s.handlers = map[string]Handler{}
@@ -51,8 +39,6 @@ func (s *Server) Handle(op string, fn Handler) {
 	s.handlers[op] = fn
 }
 
-// ListenAndServe takes the lock, replaces any stale socket file, and serves until ctx ends or
-// a client sends shutdown, when it returns nil. It refuses when another daemon holds the lock.
 func (s *Server) ListenAndServe(ctx context.Context) error {
 	if len(s.Socket) > maxSocketPath {
 		return fmt.Errorf("socket path %s is %d bytes; macOS allows %d", s.Socket, len(s.Socket), maxSocketPath)
@@ -79,13 +65,11 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		case <-ctx.Done():
 		case <-s.stop:
 		}
-		_ = ln.Close() // also removes the socket file
+		_ = ln.Close()
 	}()
 	return s.accept(ln)
 }
 
-// accept serves connections until the listener closes, then closes every open connection and
-// waits for its handler, so the caller can release the lock with nothing left running.
 func (s *Server) accept(ln net.Listener) error {
 	var err error
 	for {
@@ -124,7 +108,6 @@ func (s *Server) track(conn net.Conn, add bool) {
 
 func (s *Server) shutdown() { s.once.Do(func() { close(s.stop) }) }
 
-// serve answers requests on one connection until the client closes it or sends bad JSON.
 func (s *Server) serve(conn net.Conn) {
 	defer s.wg.Done()
 	defer s.track(conn, false)

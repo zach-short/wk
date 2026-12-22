@@ -22,7 +22,6 @@ const leaseBoard = `# Board
 | 3 | other | ` + "`README.md`; `nothing/*.go`" + ` | Opus |
 `
 
-// leaseFixture is a repository with leases on, a board, and two worktrees a and b.
 func leaseFixture(t *testing.T) (f testrepo.Fixture, e *Env, a, b string) {
 	t.Helper()
 	f = testrepo.New(t)
@@ -126,7 +125,6 @@ func TestAStaleTempFileIsReaped(t *testing.T) {
 	}
 }
 
-// hook runs the lease hook on one call and returns the deny reason, empty on an allow.
 func hook(t *testing.T, f testrepo.Fixture, tool, cwd, pathOrCommand string) string {
 	t.Helper()
 	ti := map[string]string{"file_path": pathOrCommand}
@@ -177,8 +175,6 @@ func TestHookJudgesEditsAndBash(t *testing.T) {
 	}
 }
 
-// A worktree made after the last claim is not in the store's roots; the hook finds it on disk, so
-// it is unclaimed rather than part of the main checkout.
 func TestHookFindsAWorktreeTheStoreDoesNotList(t *testing.T) {
 	f, e, a, _ := leaseFixture(t)
 	if err := e.ClaimNone(f.Repo, io.Discard); err != nil {
@@ -192,7 +188,6 @@ func TestHookFindsAWorktreeTheStoreDoesNotList(t *testing.T) {
 	}
 }
 
-// A path through a symlink is judged where it leads (row 7 close-out, "Canonical paths").
 func TestHookPlacesPathsThroughSymlinks(t *testing.T) {
 	f, e, a, b := leaseFixture(t)
 	mustClaim(t, e, a, "1")
@@ -265,13 +260,10 @@ func TestHooksInstallWritesTheLeaseEntriesOnlyWhenEnabled(t *testing.T) {
 	}
 }
 
-// containsFold is strings.Contains without letter case: on a volume that ignores case the hook
-// folds every path, so its messages name them in lower case.
 func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }
 
-// Audit 1, B1: on a volume that ignores case, another spelling of a leased file is that file.
 func TestHookFoldsCaseOnACaseInsensitiveVolume(t *testing.T) {
 	f, e, a, b := leaseFixture(t)
 	if _, err := os.Stat(filepath.Join(f.Repo, ".GIT")); err != nil {
@@ -287,7 +279,6 @@ func TestHookFoldsCaseOnACaseInsensitiveVolume(t *testing.T) {
 	}
 }
 
-// Audit 1, B2: a session whose cwd is in no worktree may write no worktree.
 func TestHookDeniesAWriteFromOutsideEveryWorkspace(t *testing.T) {
 	f, e, a, _ := leaseFixture(t)
 	mustClaim(t, e, a, "1")
@@ -302,8 +293,6 @@ func TestHookDeniesAWriteFromOutsideEveryWorkspace(t *testing.T) {
 	}
 }
 
-// Audit 1, B3 and B4: a dangling link and a link followed by `..` are judged where the kernel
-// writes; a link loop denies.
 func TestHookFollowsLinksAsTheKernelDoes(t *testing.T) {
 	f, e, a, b := leaseFixture(t)
 	mustClaim(t, e, a, "1")
@@ -337,7 +326,6 @@ func TestHookFollowsLinksAsTheKernelDoes(t *testing.T) {
 	}
 }
 
-// Audit 1, N2: a panic inside the hook is a deny, never silence.
 func TestHookPanicIsADeny(t *testing.T) {
 	f, _, _, _ := leaseFixture(t)
 	var out bytes.Buffer
@@ -347,8 +335,6 @@ func TestHookPanicIsADeny(t *testing.T) {
 	}
 }
 
-// Audit 2, B5, B6 and B7: a cd through a link and then `..`, a link at a leased path, and an edit
-// path a tool may clean by text before it writes.
 func TestHookJudgesEverySpellingOfAPath(t *testing.T) {
 	f, e, a, b := leaseFixture(t)
 	mustClaim(t, e, a, "1")
@@ -387,7 +373,6 @@ func TestHookJudgesEverySpellingOfAPath(t *testing.T) {
 	if got := hook(t, f, "Bash", b+"/web", "cd q && rm ../lnk"); !containsFold(got, docs) {
 		t.Errorf("cd q && rm ../lnk from web: hook = %q; want %q", got, docs)
 	}
-	// Audit 3, N11: a shell never cleans `..` by text, so this writes outside every worktree.
 	if got := hook(t, f, "Bash", b, "echo x > out/../web/page.ts"); got != "" {
 		t.Errorf("a Bash write through a link to outside: hook = %q; want an allow", got)
 	}

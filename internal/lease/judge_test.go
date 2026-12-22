@@ -7,7 +7,7 @@ import (
 
 const (
 	mainRoot = "/r/main"
-	rootA    = "/r/main/.claude/worktrees/a" // nested under the main checkout, as wk's worktrees are
+	rootA    = "/r/main/.claude/worktrees/a"
 	rootB    = "/r/b"
 	rootC    = "/r/c"
 )
@@ -122,8 +122,6 @@ func TestJudge(t *testing.T) {
 	}
 }
 
-// A write of the whole worktree is allowed while no other root holds a lease, single-writer
-// paths aside.
 func TestJudgeRepoWrite(t *testing.T) {
 	var s Store
 	mustClaim(t, &s, rootB, "8", "api/")

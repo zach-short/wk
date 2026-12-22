@@ -30,7 +30,7 @@ func TestRemoveDeadRemovesARemovableWorktreeByItsRelativePath(t *testing.T) {
 
 func TestRemoveDeadKeepsAWorktreeThatIsNotDead(t *testing.T) {
 	f := testrepo.New(t)
-	e := open(t, f, io.Discard) // the real clock: a worktree made just now is still busy
+	e := open(t, f, io.Discard)
 	dir := addWorktree(t, f, "fresh")
 
 	var out bytes.Buffer

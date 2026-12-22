@@ -1,5 +1,3 @@
-// Package viz serves the hive page, the live gc report it reads, and the one action the page
-// takes: removing a dead worktree.
 package viz
 
 import (
@@ -15,9 +13,6 @@ import (
 //go:embed index.html assets/*.webp
 var assets embed.FS
 
-// Handler serves the page at /, its artwork under /assets/, the live report at /gc.json and the
-// removal at POST /remove. report writes the JSON for one request, so every load shows the
-// current state of the worktrees. remove deletes one worktree by path and writes what it did.
 func Handler(report func(io.Writer) error, remove func(out io.Writer, path string) error) http.Handler {
 	page, err := assets.ReadFile("index.html")
 	if err != nil {

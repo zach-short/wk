@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// Stats is what `wk stats` reports about the places: how the runs of runs.log waited and ran,
-// and what missed.log and errors.log say about the hook, over one date range. It replaces the
-// one-off scripts the slot reviews of 2026-10-26 were done with.
 type Stats struct {
 	Dir       string        `json:"dir"`
 	Since     string        `json:"since,omitempty"`
@@ -25,7 +22,6 @@ type Stats struct {
 	Deadlines DeadlineStats `json:"deadlines"`
 }
 
-// ClassStats is one class's runs. Commands is ranked by total wait, the costliest first.
 type ClassStats struct {
 	Name      string         `json:"name"`
 	Runs      int            `json:"runs"`
@@ -37,8 +33,6 @@ type ClassStats struct {
 	Commands  []CommandStats `json:"commands"`
 }
 
-// CommandStats groups the runs of one command in one subdirectory of the worktrees, so the same
-// `go test ./...` in backend/ of forty worktrees is one row.
 type CommandStats struct {
 	Subdir  string       `json:"subdir"`
 	Command string       `json:"command"`
@@ -48,8 +42,6 @@ type CommandStats struct {
 	Run     Distribution `json:"run"`
 }
 
-// Overlap says how the waits of a class stacked: AgentSeconds is every wait added up, WallSeconds
-// the clock time in which at least one run waited, PeakQueued the most that waited at once.
 type Overlap struct {
 	AgentSeconds float64   `json:"agent_seconds"`
 	WallSeconds  float64   `json:"wall_seconds"`
@@ -57,8 +49,6 @@ type Overlap struct {
 	PeakAt       time.Time `json:"peak_at,omitzero"`
 }
 
-// LongWaits are the waits over longWait, and the runs that held the class's places while one of
-// them went on, ranked by the time they held a place inside those waits.
 type LongWaits struct {
 	Count        int      `json:"count"`
 	TotalSeconds float64  `json:"total_seconds"`
@@ -72,8 +62,6 @@ type Holder struct {
 	HeldSeconds float64 `json:"held_seconds"`
 }
 
-// Repeats counts runs issued again in the same directory within repeatWindow of the previous
-// run of that command ending. AfterFailure is how many followed a nonzero exit.
 type Repeats struct {
 	Count        int           `json:"count"`
 	AfterFailure int           `json:"after_failure"`
@@ -81,9 +69,6 @@ type Repeats struct {
 	Commands     []RepeatGroup `json:"commands"`
 }
 
-// CacheStats counts the gate-cache hits (row 33). A hit ran nothing, so it is left out of the
-// classes and the repeats, and SavedSeconds is the run time of the passes the hits stood in for.
-// The wait a hit saved is not known: it depends on who held the places at the time.
 type CacheStats struct {
 	Hits         int           `json:"hits"`
 	SavedSeconds float64       `json:"saved_run_seconds"`
@@ -106,8 +91,6 @@ type ReasonCount struct {
 	Count  int    `json:"count"`
 }
 
-// DeadlineStats are the hook's deadline misses in errors.log, with the latency each one saw.
-// Other counts the lines of errors.log that are not a deadline miss.
 type DeadlineStats struct {
 	Count      int `json:"count"`
 	DeadlineMS int `json:"deadline_ms,omitempty"`
@@ -116,8 +99,6 @@ type DeadlineStats struct {
 	Other      int `json:"other"`
 }
 
-// Distribution summarizes durations in seconds. Median and P90 are nearest-rank percentiles,
-// so each is a value that was observed.
 type Distribution struct {
 	Count  int     `json:"count"`
 	Total  float64 `json:"total_seconds"`
@@ -130,7 +111,6 @@ const (
 	repeatWindow = 10 * time.Minute
 )
 
-// Distribute summarizes values; it does not change the slice it is given.
 func Distribute(values []float64) Distribution {
 	sorted := append([]float64(nil), values...)
 	sort.Float64s(sorted)
@@ -141,8 +121,6 @@ func Distribute(values []float64) Distribution {
 	return d
 }
 
-// percentile is the nearest-rank percentile of sorted values: the smallest value with at least
-// p percent of the values at or below it. Zero values give zero.
 func percentile(sorted []float64, p float64) float64 {
 	if len(sorted) == 0 {
 		return 0
@@ -151,15 +129,13 @@ func percentile(sorted []float64, p float64) float64 {
 	return sorted[min(max(rank, 1), len(sorted))-1]
 }
 
-// Range is a span of local days; a zero end leaves that side open.
 type Range struct {
-	Since time.Time // first instant inside
-	Until time.Time // first instant after
+	Since time.Time
+	Until time.Time
 }
 
 const dayLayout = "2006-01-02"
 
-// ParseRange reads --since and --until as local dates, both days included.
 func ParseRange(since, until string) (Range, error) {
 	var r Range
 	var err error
@@ -216,8 +192,6 @@ func ReadStats(home string, r Range) (Stats, error) {
 	return s, err
 }
 
-// timedRun is a run with its three instants: queued when wk run began to wait, started when it
-// took a place, ended when the line was written.
 type timedRun struct {
 	RunRecord
 	queued, started, ended time.Time
@@ -248,8 +222,6 @@ func cacheStats(hits []timedRun) CacheStats {
 
 func (tr timedRun) failed() bool { return tr.Exit != "0" }
 
-// parseRuns keeps the runs that ended inside r and counts the lines it could not read. A blank
-// line is not counted: an interrupted append leaves one.
 func parseRuns(lines []string, r Range) ([]timedRun, int) {
 	var runs []timedRun
 	malformed := 0

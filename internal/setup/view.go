@@ -23,8 +23,8 @@ var (
 
 const (
 	railWidth  = 20
-	railHeight = 16 // one line of padding, then eight steps and the seven lines joining them
-	panelWidth = 64 // the panel's outer width when the terminal has room
+	railHeight = 16
+	panelWidth = 64
 )
 
 var spinner = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -59,8 +59,6 @@ func (m Model) center(s string) string {
 	return lipgloss.PlaceHorizontal(m.width, lipgloss.Center, s)
 }
 
-// rail lists the steps with a filled hex for each one done, the current one lit, and a line
-// joining them.
 func (m Model) rail() string {
 	failedRun := m.failure() != nil
 	var lines []string
@@ -89,7 +87,6 @@ func (m Model) rail() string {
 	return lipgloss.NewStyle().Width(railWidth).PaddingTop(1).Render(strings.Join(lines, "\n"))
 }
 
-// inner is the panel's text width: its outer width less two border and four padding columns.
 func (m Model) inner() int {
 	w := panelWidth
 	if m.width > 0 {
@@ -116,19 +113,17 @@ func (m Model) panel(s string) string {
 		Padding(1, 2).
 		Width(m.inner() + 4)
 	if m.step != stepHome {
-		st = st.Height(railHeight - 1) // a little taller than the rail, so the box keeps its size from step to step
+		st = st.Height(railHeight - 1)
 	}
 	return st.Render(s)
 }
 
-// wrap fits prose to the panel.
 func (m Model) wrap(st lipgloss.Style, s string) string {
 	return st.Width(m.inner()).Render(s)
 }
 
-// heading is a step's title with its place in the wizard.
 func (m Model) heading(title string) string {
-	n := int(m.step) // the welcome step is not counted
+	n := int(m.step)
 	count := dim.Render(fmt.Sprintf("step %d of %d", n, len(rail)-2))
 	gap := max(m.inner()-lipgloss.Width(title)-lipgloss.Width(count), 1)
 	return bold.Render(title) + strings.Repeat(" ", gap) + count
@@ -166,7 +161,6 @@ func (m Model) content() string {
 	return ""
 }
 
-// logo is a small honeycomb in the verdict colors, the hub in the middle.
 func logo(lit bool) string {
 	c := func(col lipgloss.AdaptiveColor, glyph string) string {
 		if !lit {
@@ -227,8 +221,6 @@ func (m Model) pointer(i int) string {
 	return "  "
 }
 
-// review shows the file setup will write, colored like an editor would, and scrolls when the
-// terminal is short.
 func (m Model) review() string {
 	text := Render(m.plan.Repo, m.Choices())
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
@@ -398,7 +390,6 @@ func clip(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// tilde shortens a path under the home folder for display.
 func tilde(p string) string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(p, home+"/") {
 		return "~" + p[len(home):]

@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// script writes a shell script under dir and returns the gate that runs it.
 func script(t *testing.T, dir, name, body string) Gate {
 	t.Helper()
 	writeFile(t, filepath.Join(dir, name+".sh"), "set -e\n"+body)
@@ -90,9 +89,6 @@ func TestRunSkipsOnUnsetEnv(t *testing.T) {
 	}
 }
 
-// Row 5's N4: a needs_env variable set only in the env Run is given (the
-// worker's [gates.env]) counts, so the gate runs; set nowhere, it skips. Skips,
-// which the worker's start check reads, says the same.
 func TestRunNeedsEnvReadsGatesEnv(t *testing.T) {
 	const v = "WK_GATE_TEST_DB"
 	t.Setenv(v, "")
@@ -123,8 +119,6 @@ func TestRunNeedsEnvReadsGatesEnv(t *testing.T) {
 	}
 }
 
-// A gate that runs past its timeout is killed with its whole process group: the
-// background child is gone too, and the result is a fail that says why.
 func TestRunKillsAGateThatRunsPastItsTimeout(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "bg.pid")
@@ -158,9 +152,6 @@ func TestRunKillsAGateThatRunsPastItsTimeout(t *testing.T) {
 	}
 }
 
-// The review's N2: a gate whose leader exits by itself is not timed out, even when the limit
-// runs out while Wait still reads the pipe a background child holds. The kill still clears the
-// child.
 func TestRunTimeoutAfterTheLeaderExitedIsNotATimeout(t *testing.T) {
 	g := Gate{Name: "bg", Run: []string{"sh", "-c", "sleep 5 & exit 0"}, Timeout: time.Second}
 	res, err := Run(t.TempDir(), []Gate{g}, nil, nil, &strings.Builder{})
@@ -172,8 +163,6 @@ func TestRunTimeoutAfterTheLeaderExitedIsNotATimeout(t *testing.T) {
 	}
 }
 
-// Each run gets one fresh empty directory per cache variable, shared by its
-// gates and removed afterwards; the next run gets another.
 func TestRunFreshCaches(t *testing.T) {
 	t.Setenv("WK_GATE_CACHE", "/inherited")
 	dir := t.TempDir()
@@ -214,8 +203,6 @@ func TestRunRefusesUnstartableGate(t *testing.T) {
 	}
 }
 
-// A child the gate leaves in the background keeps the output pipe open; Run
-// returns once the gate itself exits, after pipeGrace at most.
 func TestRunDoesNotWaitForBackgroundChild(t *testing.T) {
 	g := script(t, t.TempDir(), "bg", "sleep 5 &\necho started\nexit 0\n")
 	start := time.Now()

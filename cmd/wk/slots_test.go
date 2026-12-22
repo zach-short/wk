@@ -45,10 +45,6 @@ func TestSlotVerbsRefuseBadArguments(t *testing.T) {
 	}
 }
 
-// The command's own status comes back, and the run went through the place of the machine file
-// in WK_HOME, so the wiring hands slot.Run the home and the class. The gate itself may run under
-// wk run --slot, and an inherited WK_SLOT_HELD makes this run a nested one, which takes no place
-// and writes no runs.log line, so the test clears it.
 func TestRunPassesTheExitStatusThroughAPlace(t *testing.T) {
 	isolated(t)
 	t.Setenv("WK_SLOT_HELD", "")
@@ -86,8 +82,6 @@ func TestSlotsPrintsTheStatus(t *testing.T) {
 	}
 }
 
-// Exit 2 from a PreToolUse hook blocks the Bash call, so no input, home or flag may make the hook
-// exit non-zero or print anything but a decision.
 func TestHookPreToolUseAlwaysExitsZero(t *testing.T) {
 	isolated(t)
 	for name, tc := range map[string]struct {

@@ -7,8 +7,6 @@ import (
 	"testing"
 )
 
-// The spellings are ezhomesteading's (SLOTS-PLAN.md section 3); they live here and in its
-// slots file, never in wk's code (D19).
 const matchTestSlotsTOML = `
 [[slots.match]]
 spelling = "next build"
@@ -199,9 +197,6 @@ var matchTestRewrites = []matchTestCase{
 		"/x/wk run --slot heavy --trim web/.next/cache -- bun  run \tbuild", nil},
 }
 
-// The cases for $( ), backticks, bash -c, sh -ec, time and env that stood here until
-// 2026-10-26 encoded the refusals match_wrappers.go lifts; each moved to
-// match_wrappers_test.go with its rewritten form.
 var matchTestUntouched = []matchTestCase{
 	{"<( )", `diff <(bun run lint) lint.txt`, `diff <(bun run lint) lint.txt`,
 		[]Missed{{"bun run lint", "inside a process substitution"}}},

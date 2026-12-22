@@ -16,8 +16,6 @@ import (
 	"github.com/zach-short/wk/internal/flock"
 )
 
-// record is written into a place file by its holder and into a ticket by its waiter. A reader
-// trusts a record only while its file is locked: a released file keeps its last record.
 type record struct {
 	PID       int       `json:"pid"`
 	Workspace string    `json:"workspace"`
@@ -25,8 +23,6 @@ type record struct {
 	Start     time.Time `json:"start"`
 }
 
-// queue is one class under <slots.dir>/<class>/ (SB-5): place-<i>.lock for each place,
-// admit.lock, a seq counter, and queue/<seq>.ticket for each waiter.
 type queue struct {
 	dir       string
 	class     string
@@ -54,15 +50,14 @@ type place struct {
 	path string
 }
 
-// waitState is what one pass saw, for the line a waiter prints and for its next poll.
 type waitState struct {
 	ahead     int
 	holders   []record
 	memLow    bool
 	memMB     int
 	memErr    error
-	young     int // holders younger than reserveYoung, when the reserve made the wait
-	reserveMB int // young x the class's reserve_mb
+	young     int
+	reserveMB int
 }
 
 type queuedTicket struct {
@@ -102,9 +97,6 @@ func (q queue) prepare() error {
 	return nil
 }
 
-// withAdmit runs fn under the exclusive admit.lock. Every admission and every status probe
-// happens under it, so no later waiter can win a race for a place and no probe takes a place
-// from a waiter.
 func (q queue) withAdmit(fn func() error) error {
 	lock, err := flock.Take(q.admitPath(), true, nil)
 	if err != nil {
@@ -117,7 +109,6 @@ func (q queue) withAdmit(fn func() error) error {
 	return err
 }
 
-// enqueue gives the run its ticket. order = "any" takes none, so its waiters only poll.
 func (q queue) enqueue(rec record) (*ticket, error) {
 	if !q.fifo {
 		return nil, nil
@@ -148,7 +139,6 @@ func (q queue) nextSeq() (int64, error) {
 	return seq, writeByRename(q.seqPath(), []byte(strconv.FormatInt(seq, 10)+"\n"))
 }
 
-// writeByRename replaces path whole, so a run killed mid-write never leaves a torn counter.
 func writeByRename(path string, data []byte) error {
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
@@ -184,8 +174,6 @@ func (q queue) writeTicket(seq int64, rec record) (*ticket, error) {
 	return t, nil
 }
 
-// cancel removes the ticket before it drops the lock, so nobody sees it unlocked while it is
-// still in queue/. It is safe to call twice and on a nil ticket.
 func (t *ticket) cancel() {
 	if t == nil || t.lock == nil {
 		return
@@ -195,8 +183,6 @@ func (t *ticket) cancel() {
 	t.lock = nil
 }
 
-// tryAdmit is one pass. The run takes a place only when fewer live tickets are ahead of it
-// than there are free places, and the memory dial allows it (SB-5, SB-19).
 func (q queue) tryAdmit(t *ticket, rec record) (*place, waitState, error) {
 	var p *place
 	var st waitState
@@ -251,9 +237,6 @@ func (q queue) admits(free int, st *waitState) bool {
 	return true
 }
 
-// youngHolders counts the holders whose growth the vm_stat reading may not show yet. A holder
-// whose record cannot be read has no start time and is not counted: its place file is written
-// under admit.lock, so that happens only when the file is damaged.
 func (q queue) youngHolders(holders []record, now time.Time) int {
 	if q.reserveMB <= 0 {
 		return 0
@@ -267,8 +250,6 @@ func (q queue) youngHolders(holders []record, now time.Time) int {
 	return n
 }
 
-// hold writes the holder's record while admit.lock is still held, so a status probe never reads
-// a half-written one, and only then gives up the ticket.
 func (q queue) hold(p *place, t *ticket, rec record) error {
 	rec.Start = time.Now()
 	data, err := json.Marshal(rec)
@@ -283,7 +264,6 @@ func (q queue) hold(p *place, t *ticket, rec record) error {
 	return nil
 }
 
-// liveAhead counts the live tickets ahead of t and removes the dead ones among them.
 func (q queue) liveAhead(t *ticket) (int, error) {
 	if t == nil {
 		return 0, nil
@@ -308,7 +288,6 @@ func (q queue) liveAhead(t *ticket) (int, error) {
 	return ahead, nil
 }
 
-// tickets lists queue/ in seq order: the names are zero-padded, and ReadDir sorts by name.
 func (q queue) tickets() ([]queuedTicket, error) {
 	entries, err := os.ReadDir(q.queueDir())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -328,8 +307,6 @@ func (q queue) tickets() ([]queuedTicket, error) {
 	return out, nil
 }
 
-// ticketLive reports whether a waiter still holds the ticket. A ticket anyone can lock belongs
-// to a waiter that died without cleaning up, so it is removed here.
 func ticketLive(path string) (bool, error) {
 	lock, ok, err := flock.TryTake(path, true)
 	if err != nil {
@@ -348,8 +325,6 @@ func ticketLive(path string) (bool, error) {
 	return false, err
 }
 
-// probePlaces tries every place. Taking a place's lock is the only way to know it is free, so
-// a free place comes back locked and the caller keeps it or releases it.
 func (q queue) probePlaces() (free []*place, holders []record, err error) {
 	for i := range q.capacity {
 		path := q.placePath(i)
@@ -373,8 +348,6 @@ func releaseAll(places []*place) {
 	}
 }
 
-// readRecord returns the zero record when the file cannot be read, which prints as an unknown
-// holder rather than failing the run that only wanted to describe it.
 func readRecord(path string) record {
 	var rec record
 	if data, err := os.ReadFile(path); err == nil {
@@ -383,8 +356,6 @@ func readRecord(path string) record {
 	return rec
 }
 
-// interval is the wait before the next pass: a waiter within reach of a place polls as often as
-// takeCreateSlot does, and the rest every second, so a long queue costs little.
 func (st waitState) interval(capacity int) time.Duration {
 	if st.withinReach(capacity) {
 		return 100 * time.Millisecond
@@ -395,8 +366,6 @@ func (st waitState) interval(capacity int) time.Duration {
 var vmStatLine = regexp.MustCompile(`^Pages (free|inactive|speculative):\s+(\d+)\.?$`)
 var vmStatPageSize = regexp.MustCompile(`page size of (\d+) bytes`)
 
-// vmStatFreeMB is the memory dial's reading: free, inactive and speculative pages, which macOS
-// hands out without swapping (SB-19).
 func vmStatFreeMB() (int, error) {
 	out, err := exec.Command("/usr/bin/vm_stat").Output()
 	if err != nil {

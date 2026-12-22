@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 )
 
-// SaveJSON writes v to path through a temporary file in the same directory and a rename, so a
-// reader sees the old file or the new one, never part of one. The file's mode is 0644.
 func SaveJSON(path string, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
@@ -31,11 +29,10 @@ func SaveJSON(path string, v any) error {
 	return nil
 }
 
-// writeAndClose syncs before the rename, so a crash cannot leave the new name on empty data.
 func writeAndClose(f *os.File, data []byte) error {
 	_, err := f.Write(data)
 	if err == nil {
-		err = f.Chmod(0o644) // CreateTemp makes 0600
+		err = f.Chmod(0o644)
 	}
 	if err == nil {
 		err = f.Sync()
@@ -43,7 +40,6 @@ func writeAndClose(f *os.File, data []byte) error {
 	return errors.Join(err, f.Close())
 }
 
-// LoadJSON decodes path into v. A missing file is found == false with no error.
 func LoadJSON(path string, v any) (found bool, err error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {

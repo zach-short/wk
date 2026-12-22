@@ -9,19 +9,12 @@ import (
 	"time"
 )
 
-// ErrDown is wrapped in Call's error when no daemon listens on the socket: the file is missing
-// or the connect is refused. Any other error means a daemon answered, or failed mid-call.
 var ErrDown = errors.New("the wk daemon is not running")
 
-// deadline bounds the dial and the whole exchange (PD-13).
 const deadline = 2 * time.Second
 
-// Client calls the daemon listening on Socket, one connection per call. Unused, like Server:
-// see Server's comment.
 type Client struct{ Socket string }
 
-// Call sends op with in's fields beside it and decodes the reply's data into out; out may be
-// nil. A reply of ok: false comes back as an error carrying the daemon's message as is.
 func (c Client) Call(op string, in any, out any) error {
 	req, err := request(op, in)
 	if err != nil {
@@ -62,7 +55,6 @@ func decodeReply(dec *json.Decoder, op string, out any) error {
 	return json.Unmarshal(r.Data, out)
 }
 
-// request puts op beside in's fields; in must encode as a JSON object, or be nil.
 func request(op string, in any) ([]byte, error) {
 	fields := map[string]any{}
 	if in != nil {

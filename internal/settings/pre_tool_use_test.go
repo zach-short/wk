@@ -8,7 +8,6 @@ import (
 
 const guarded = exe + " hook pre-tool-use || true"
 
-// The owner's commit guard is the Bash hook that already sits on PreToolUse (SLOTS-PLAN.md 0.2).
 const commitGuard = `{
   "hooks": {
     "PreToolUse": [
@@ -41,8 +40,6 @@ func TestInstallAddsThePreToolUseEntryBesideTheOwnersHook(t *testing.T) {
 	}
 }
 
-// The matcher leads the group, as in Claude Code's own files, and the hook keeps the sorted keys
-// earlier wk versions wrote.
 func TestThePreToolUseGroupsBytes(t *testing.T) {
 	p := file(t, "")
 	if _, err := Install(p, exe); err != nil {
@@ -107,7 +104,6 @@ func TestUninstallRemovesThePreToolUseEntryAndKeepsTheOwnersHook(t *testing.T) {
 	}
 }
 
-// A group another tool shares with wk keeps that tool's hook and its matcher when wk's goes.
 func TestUninstallFromASharedPreToolUseGroup(t *testing.T) {
 	p := file(t, `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"/x/commit-guard.sh"},{"type":"command","command":"`+guarded+`","timeout":5}]}]}}`)
 	if _, err := Uninstall(p); err != nil {

@@ -11,13 +11,8 @@ import (
 	"unicode/utf8"
 )
 
-// safeSet is every byte the walk reads, the allowlist of the commit guard's `raw_words`. Outside
-// it are `$`, the backtick, `(`, `)`, `{`, `}`, `[`, `]`, `*`, `?`, the backslash and every
-// non-ASCII byte: where the shell expands, substitutes, globs or escapes, and a word walk cannot
-// follow it.
 const safeSet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 \t\n-_./=:,+@~%'\"|&;<>#!"
 
-// zshRange is zsh's numeric glob (`x<1-9>.ts`), the one glob spelled in safe characters.
 var zshRange = regexp.MustCompile(`<[0-9]*-[0-9]*>`)
 
 // WriteTargets returns the files a shell command writes, by the spellings the walk recognises
@@ -57,8 +52,6 @@ func WriteTargets(cwd, command string) []string {
 	return out
 }
 
-// target is one write. A repo write (`git checkout`, `git reset --hard`) rewrites the whole
-// worktree that holds path, so the judgment widens it to the root.
 type target struct {
 	path string
 	repo bool
@@ -86,7 +79,6 @@ func printable(r rune) string {
 	return strings.Trim(strconv.QuoteRune(r), "'")
 }
 
-// The targets that name no file but a reason the walk cannot read the command.
 const (
 	openQuote         = "<open quote>"
 	openHeredoc       = "<open heredoc>"
@@ -101,7 +93,6 @@ const (
 	transportPrefix   = "<git transport "
 )
 
-// prefixed are the denials for the targets that carry what the walk could not read.
 var prefixed = []struct{ prefix, format string }{
 	{pathspecPrefix, "wk: cannot tell which file this writes: git removes a `..` in a pathspec by text and reads a leading `:` as magic, so `%s` cannot be placed; give the path from the worktree's top without either"},
 	{fromFilePrefix, "wk: cannot tell which file this writes: with `%s` git reads the paths from a file or standard input, which the lease walk does not read; give the paths on the command line"},
@@ -114,7 +105,6 @@ var prefixed = []struct{ prefix, format string }{
 	{unreadablePrefix, "wk: cannot tell which file this writes: the command holds `%s`, which the lease walk does not read; write it without that character or ask for the path in full"},
 }
 
-// refusal returns the denial for a target that names no file.
 func refusal(path string) (string, bool) {
 	switch path {
 	case openQuote:
@@ -139,16 +129,12 @@ type word struct {
 	expands bool
 }
 
-// literal is a word cut out of another, such as the value of `of=`.
 func literal(s string) word {
 	return word{text: s, expands: s != "" && (s[0] == '=' || strings.ContainsAny(s, "~#"))}
 }
 
-// unseen is a write the walk knows of but cannot name, which the judgment refuses.
 func unseen(what string) word { return word{text: "<" + what + ">", expands: true} }
 
-// unread is a target that names what the walk could not read, under one of the prefixes refusal
-// knows.
 func unread(prefix, what string) word { return word{text: prefix + what + ">", expands: true} }
 
 // redirection kinds: a write names a target, a dup may (`>&file`) or may not (`>&2`), a read
@@ -168,8 +154,8 @@ var redirections = map[string]int{
 }
 
 type walker struct {
-	dirs    []string // every directory the command may be in; "" for one the walk cannot tell
-	whole   string   // the whole command, for the variables that move git and cd (GIT_, CDPATH)
+	dirs    []string
+	whole   string
 	argv    []word
 	targets []target
 }
@@ -200,7 +186,6 @@ func (w *walker) redirect(kind int, target word) {
 	}
 }
 
-// end judges the simple command gathered so far.
 func (w *walker) end() {
 	argv := w.unwrap(w.argv)
 	w.argv = nil
@@ -233,7 +218,6 @@ func (w *walker) command(verb string, args []word) {
 	}
 }
 
-// add records each word as a target at every directory, once when it needs none.
 func (w *walker) add(dirs []string, words ...word) {
 	for _, t := range words {
 		for _, d := range dirs {
@@ -275,14 +259,8 @@ func absOrUnknown(dir string) string {
 	return ""
 }
 
-// maxDirs bounds the directories one command tracks; past it the walk cannot tell.
 const maxDirs = 16
 
-// cd adds the directory a `cd` or `pushd` moves to and keeps every one before it, so a later
-// relative target is judged at each: the change may not run (`test -f x && cd docs`, `cd nope`),
-// or may run in a subshell (`cd web | true`). A change the walk cannot follow (`popd`, `cd -`, a
-// bare `cd`, `pushd +1`, zsh's `cd old new`, a relative `cd` beside CDPATH) adds an unknown
-// directory.
 func (w *walker) cd(verb string, args []word) {
 	ops := operands(args)
 	next := []string{""}
@@ -326,8 +304,6 @@ func moved(dirs []string, to word) []string {
 	return out
 }
 
-// nested walks a program the command runs (`sh -c`, `eval`) from dirs. A quote that never
-// closes refuses the program: bash runs every complete line before it reports the open quote.
 func (w *walker) nested(dirs []string, program string) {
 	words, failed := split(program)
 	if failed != "" {
@@ -339,8 +315,6 @@ func (w *walker) nested(dirs []string, program string) {
 	w.targets = append(w.targets, sub.targets...)
 }
 
-// deferred walks a program the shell keeps to run later, a trap's or an alias's, from a
-// directory the walk cannot know.
 func (w *walker) deferred(verb string, args []word) {
 	for _, a := range operands(args) {
 		program := a.text
@@ -354,9 +328,6 @@ func (w *walker) deferred(verb string, args []word) {
 	}
 }
 
-// shell walks the program of `sh -c` and its kin: a flag cluster holding `c` (`-c`, `-lc`) makes
-// the first operand after it the program. Without `-c` the shell reads its program from a file,
-// which the walk does not read, or from standard input (`echo rm x | sh`), which it cannot see.
 func (w *walker) shell(args []word) {
 	for i, a := range args {
 		if len(a.text) > 1 && a.text[0] == '-' && a.text[1] != '-' && strings.ContainsRune(a.text, 'c') {
@@ -392,9 +363,9 @@ var keywords = map[string]bool{
 // the command, because it may change what runs or where (`env -C dir`, `sudo -D dir`).
 type wrapper struct {
 	values, flags string
-	skip          int  // `timeout`'s duration, zsh's `repeat` count
-	assigns       bool // `env`: NAME=value words before the command
-	input         bool // `xargs`: the command gets operands the walk cannot see
+	skip          int
+	assigns       bool
+	input         bool
 }
 
 var wrappers = map[string]wrapper{
@@ -407,8 +378,6 @@ var wrappers = map[string]wrapper{
 	"xargs":   {values: "EILJPRSadns", flags: "0oprtx", input: true},
 }
 
-// unwrap drops what comes before the verb: keywords, assignments, and wrappers with their
-// options. A wrapper option the walk does not know becomes an unseen write.
 func (w *walker) unwrap(argv []word) []word {
 	for {
 		argv = skipPrefix(argv)
@@ -432,8 +401,6 @@ func (w *walker) unwrap(argv []word) []word {
 	}
 }
 
-// strip drops the wrapper's options and the words it reads before the command. ok is false for
-// an option it does not know, a long one included.
 func (wr wrapper) strip(args []word) ([]word, bool) {
 	for len(args) > 0 {
 		a := args[0].text
@@ -452,7 +419,6 @@ func (wr wrapper) strip(args []word) ([]word, bool) {
 	return nil, true
 }
 
-// option reads one cluster and returns how many words it takes, its value included.
 func (wr wrapper) option(cluster string) (int, bool) {
 	for i := 0; i < len(cluster); i++ {
 		switch c := cluster[i]; {
@@ -490,7 +456,6 @@ func isAssignment(s string) bool {
 	return strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == ""
 }
 
-// writtenBy returns the operands a file-writing verb writes, or nothing for any other verb.
 func writtenBy(verb string, args []word) []word {
 	switch verb {
 	case "rm", "unlink", "rmdir", "touch", "tee", "truncate", "rsync", "chmod":
@@ -516,20 +481,16 @@ func writtenBy(verb string, args []word) []word {
 	return nil
 }
 
-// flag is a short flag letter, found in any cluster, and its long name.
 type flag struct {
 	short byte
 	long  string
 }
 
-// flagWriters write every operand when they carry the flag.
 var flagWriters = map[string]flag{
 	"gofmt": {'w', ""}, "goimports": {'w', ""}, "prettier": {'w', "write"},
 	"perl": {'i', ""}, "awk": {'i', "include"}, "gawk": {'i', "include"},
 }
 
-// flagged reports whether args carry f, and returns the values written into the same word
-// (`-tweb`, `--target-directory=web`).
 func flagged(args []word, f flag) (found bool, values []word) {
 	for _, a := range args {
 		t := a.text
@@ -555,9 +516,6 @@ func appendValue(values []word, v string) []word {
 	return append(values, literal(v))
 }
 
-// copied returns what `cp`, `ln`, `install` and `mv` write: the last operand, or the directory
-// `-t` names, and for `mv` every source too, since a moved file leaves its place. `ln` with one
-// operand links it into the working directory under its own name.
 func copied(verb string, args []word) []word {
 	ops := operands(args)
 	t, dirs := flagged(args, flag{'t', "target-directory"})
@@ -582,8 +540,6 @@ func ddFiles(args []word) []word {
 	return out
 }
 
-// findWrites: `-delete` removes what find matches under its starting points; `-exec` and its
-// kin run a command the walk cannot see, and `-fprint` and its kin write a file.
 func findWrites(args []word) []word {
 	is := func(names ...string) bool {
 		return slices.ContainsFunc(args, func(a word) bool { return slices.Contains(names, a.text) })
@@ -597,7 +553,6 @@ func findWrites(args []word) []word {
 	return nil
 }
 
-// startingPoints are the words before find's expression, after its own options; "." when none.
 func startingPoints(args []word) []word {
 	for len(args) > 0 && len(args[0].text) == 2 && args[0].text[0] == '-' {
 		args = args[1:]
@@ -612,8 +567,6 @@ func startingPoints(args []word) []word {
 	return args[:end]
 }
 
-// tarWrites returns every operand (an archive tar creates is one) and, when it extracts, the
-// directory it runs in and one `-C` names in the same word (`-Cdir`, `--directory=dir`).
 func tarWrites(args []word) []word {
 	out := operands(args)
 	extract := false
@@ -634,9 +587,6 @@ func tarWrites(args []word) []word {
 	return out
 }
 
-// git walks past git's global options to the subcommand. `-C <dir>` moves where git runs;
-// `--git-dir`, `--work-tree` and a GIT_ variable move it where the walk does not follow, and a
-// GIT_ variable (gitVariable) or a `--config-env`, whose value is in the environment, refuses it.
 func (w *walker) git(args []word) {
 	dirs := w.dirs
 	if strings.Contains(w.whole, "GIT_") {
@@ -675,9 +625,6 @@ func (w *walker) git(args []word) {
 	}
 }
 
-// gitConfig judges one `-c` key and value, in any case, and reports whether the walk goes on. An
-// `alias.` key makes a verb the walk cannot read (audit 5, B13) and stops it. A programKeys key, or
-// an `ext::` URL in the key or value (audit 2, B2), refuses; any other value is walked as a command.
 func (w *walker) gitConfig(dirs []string, kv string) bool {
 	k, v, _ := strings.Cut(kv, "=")
 	key := strings.ToLower(k)
@@ -693,15 +640,12 @@ func (w *walker) gitConfig(dirs []string, kv string) bool {
 	return true
 }
 
-// programKeys are the config keys, in lower case, that name a program git runs or a file it reads.
 var programKeys = regexp.MustCompile(`^(include\.path|includeif\..*|core\.(hookspath|sshcommand|editor|askpass|gitproxy)|` +
 	`sequence\.editor|protocol\.(.*\.)?allow|diff\.(external|.*\.(command|textconv))|merge\.(tool|.*\.driver)|` +
 	`(mergetool|difftool|filter)\..*|credential\..*helper|remote\..*\.(uploadpack|receivepack)|gpg\.(.*\.)?program)$`)
 
 var gitVariableName = regexp.MustCompile(`GIT_[A-Za-z0-9_]*`)
 
-// gitVariable refuses a git command beside a GIT_ variable (GIT_SSH_COMMAND, GIT_CONFIG_COUNT)
-// unless a target since from, one the walk could not place, refuses it already.
 func (w *walker) gitVariable(from int) {
 	name := gitVariableName.FindString(w.whole)
 	if name == "" || slices.ContainsFunc(w.targets[from:], func(t target) bool { return !filepath.IsAbs(t.path) }) {
@@ -710,8 +654,6 @@ func (w *walker) gitVariable(from int) {
 	w.add(w.dirs, unread(gitVariablePrefix, name))
 }
 
-// gitCommand judges one git verb. A verb the walk does not know, such as a stored alias (`git
-// config alias.x rm`, then `git x`), refuses the command.
 func (w *walker) gitCommand(dirs []string, sub string, args []word) {
 	if t, ok := gitRuns(sub, args); ok {
 		w.add(dirs, t)
@@ -734,15 +676,10 @@ func (w *walker) gitCommand(dirs []string, sub string, args []word) {
 	}
 }
 
-// pathspecVerbs are the git verbs that take `--pathspec-from-file` (`git mv` does not).
 var pathspecVerbs = []string{"rm", "add", "checkout", "restore", "reset", "stash", "commit"}
 
-// transports are the git verbs that reach another repository and take a command for it.
 var transports = []string{"fetch", "pull", "push", "ls-remote", "clone", "archive"}
 
-// gitRuns returns the target of an option through which git reads paths from a file (audit 5,
-// B12) or runs a command the walk does not read: `git grep -O`, a transport's `--upload-pack`,
-// `--receive-pack` or `--exec`, and an `ext::` URL.
 func gitRuns(sub string, args []word) (word, bool) {
 	if o, ok := option(args, "", "--pathspec-from-file"); ok && slices.Contains(pathspecVerbs, sub) {
 		return unread(fromFilePrefix, o), true
@@ -763,7 +700,6 @@ func gitRuns(sub string, args []word) (word, bool) {
 	return word{}, false
 }
 
-// worktreePath is the directory `git worktree add` checks a whole tree out into.
 func worktreePath(args []word) []word {
 	if _, ops := worktreeValues.split(args); len(ops) > 1 {
 		return ops[1:2]
@@ -797,9 +733,6 @@ func pathspecs(sub string, ops []word) []word {
 	return out
 }
 
-// gitReaders are the git verbs that write no worktree file but through `--output` (outputs): read
-// porcelain and plumbing, and `add`, `commit` and `push`, whose hooks the walk cannot see. With
-// gitWritesTree's verbs and gitReads' forms, they are the edge of the walk's allowlist.
 var gitReaders = map[string]bool{
 	"status": true, "log": true, "diff": true, "show": true, "blame": true, "grep": true,
 	"ls-files": true, "ls-tree": true, "rev-parse": true, "rev-list": true, "cat-file": true,
@@ -810,15 +743,12 @@ var gitReaders = map[string]bool{
 	"add": true, "commit": true, "push": true,
 }
 
-// gitReadForms are the first operands with which a git verb reads only; with no operand it lists.
 var gitReadForms = map[string][]string{
 	"remote":    {"show", "get-url"},
 	"reflog":    {"show", "list", "exists"},
 	"submodule": {"status"},
 }
 
-// gitReads reports a git verb, past gitWritesTree, that writes no worktree file and changes no
-// branch or tag name, remote, reflog, submodule, symbolic ref or config (where a verb can hide).
 func gitReads(sub string, args []word) bool {
 	ops := operands(args)
 	switch sub {
@@ -852,9 +782,6 @@ func configReads(args []word) bool {
 	return len(ops) == 1 && !hasOption(opts, "e", "--unset-all", "--remove-section", "--rename-section", "--replace-all", "--add", "--edit")
 }
 
-// valueOptions are a git verb's options that take a value: short letters, each ending its cluster
-// and taking the rest of it or the next word, and long names, whole or abbreviated as git allows,
-// taking the next word without `=`. stop ends the options at the first operand.
 type valueOptions struct {
 	shorts string
 	longs  []string
@@ -867,8 +794,6 @@ var (
 	checkoutValues = valueOptions{shorts: "bB", longs: []string{"--orphan", "--conflict"}}
 )
 
-// split returns a verb's options and operands as git reads them. A value is in neither: a short
-// option keeps its cluster up to its letter (`-f`), a long one joins it (`--file=v`).
 func (v valueOptions) split(args []word) (opts, ops []word) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -901,8 +826,6 @@ func hasOption(args []word, shorts string, longs ...string) bool {
 	return ok
 }
 
-// option returns the first argument before any `--` that is a short option of shorts, alone or
-// in a cluster, or one of longs, whole or abbreviated as git allows (`--del` for `--delete`).
 func option(args []word, shorts string, longs ...string) (string, bool) {
 	for _, a := range args {
 		name, _, _ := strings.Cut(a.text, "=")
@@ -920,18 +843,14 @@ func option(args []word, shorts string, longs ...string) (string, bool) {
 	return "", false
 }
 
-// treeWriters are the git subcommands that rewrite files across the worktree whatever their
-// arguments.
 var treeWriters = map[string]bool{
 	"clean": true, "switch": true, "restore": true, "merge": true, "pull": true, "rebase": true,
 	"apply": true, "am": true, "cherry-pick": true, "revert": true, "bisect": true,
 	"checkout-index": true, "read-tree": true, "sparse-checkout": true, "mergetool": true,
 }
 
-// gitWritesTree reports a subcommand that rewrites files across the worktree. A bare `git stash`
-// is `git stash push`. `reset` options match abbreviated (`--har`, and `--m`, which git refuses).
 func gitWritesTree(sub string, args []word) bool {
-	first := append(operands(args), word{})[0].text // the first operand, or ""
+	first := append(operands(args), word{})[0].text
 	switch sub {
 	case "reset":
 		return hasOption(args, "", "--hard", "--merge", "--keep")
@@ -945,14 +864,11 @@ func gitWritesTree(sub string, args []word) bool {
 	return treeWriters[sub]
 }
 
-// checkoutWrites: every `git checkout` rewrites the worktree (`<ref>`, `-`, `-- <path>`) except
-// `git checkout -b <new>` with no start point and no `-f` (`-qf`) or `--force` (`--forc`).
 func checkoutWrites(args []word) bool {
 	opts, ops := checkoutValues.split(args)
 	return len(ops) > 0 || hasOption(opts, "f", "--force") || !hasOption(opts, "bB", "--orphan")
 }
 
-// operands drops flags; after `--` every word is an operand.
 func operands(args []word) []word {
 	var out []word
 	for i, a := range args {
@@ -966,9 +882,6 @@ func operands(args []word) []word {
 	return out
 }
 
-// sedFiles returns the files `sed` edits in place, or nothing without `-i` or `-I`. The first
-// operand is the script unless `-e` or `-f` gave one. A bare `-i` or `-I` followed by an empty
-// word is the macOS form, and the empty word is its backup suffix.
 func sedFiles(args []word) []word {
 	inPlace, script := false, false
 	var rest []word
@@ -1001,8 +914,6 @@ func sedFiles(args []word) []word {
 	return rest
 }
 
-// sedLong reads one long option: `--in-place` edits in place, and `--expression` or `--file`
-// give the script, from the next word when no `=` joins them.
 func sedLong(a string) (inPlace, script, next bool) {
 	switch {
 	case strings.HasPrefix(a, "--in-place"):
@@ -1015,8 +926,6 @@ func sedLong(a string) (inPlace, script, next bool) {
 	return false, false, false
 }
 
-// sedCluster reads one short-flag cluster as sed does: `i` or `I` takes the rest as its suffix,
-// and `e` or `f` take the rest, or the next word when they end the cluster.
 func sedCluster(letters string) (inPlace, script, next bool) {
 	for j := 0; j < len(letters); j++ {
 		switch letters[j] {
@@ -1029,30 +938,23 @@ func sedCluster(letters string) (inPlace, script, next bool) {
 	return inPlace, script, false
 }
 
-// Operators, longest first so `&&` is never read as two `&`.
 var operators = []string{
 	"&>>", ">>&", ">>|", ">>!", "&>|", "&>!", ">&|", ">&!", "<<<", "<<-",
 	"&&", "||", "|&", ">>", ">|", ">!", ">&", "&>", "<<", "<&", "<>", ";", "&", "|", "<", ">",
 }
 
-// splitter turns a command into words and operators. Quotes join a word and keep what they hold.
-// A newline ends a command, and a `#` at the start of a word starts a comment. A heredoc body is
-// not shell text to the command around it: its lines, up to the terminator, are cut out first, so
-// no quote in them pairs with one outside, and then each line is read as commands, never skipped.
-// A data body that looks like a write refuses, and a body fed to a shell (`cat <<EOF | sh`) is
-// walked.
 type splitter struct {
 	s       string
 	i       int
 	out     []word
 	cur     strings.Builder
-	in      bool // a word is open, even an empty quoted one
+	in      bool
 	quoted  bool
 	expands bool
-	body    bool     // one heredoc body line, where `<<` opens nothing
-	pending *heredoc // a `<<` waiting for its delimiter word
+	body    bool
+	pending *heredoc
 	open    []heredoc
-	failed  string // openQuote or openHeredoc
+	failed  string
 }
 
 type heredoc struct {
@@ -1060,7 +962,6 @@ type heredoc struct {
 	tabs  bool
 }
 
-// split returns the words of s, or the target that refuses it.
 func split(s string) ([]word, string) {
 	p := splitter{s: s}
 	return p.run()
@@ -1112,7 +1013,6 @@ func (p *splitter) step() bool {
 	return true
 }
 
-// quote reads a quoted run into the open word. A quote that never closes fails the split.
 func (p *splitter) quote(q byte) bool {
 	end := strings.IndexByte(p.s[p.i+1:], q)
 	if end < 0 {
@@ -1125,8 +1025,6 @@ func (p *splitter) quote(q byte) bool {
 	return true
 }
 
-// operator reads one operator. Unquoted digits right before a redirection are its file
-// descriptor (`2>err`), not a word.
 func (p *splitter) operator() {
 	op := ""
 	for _, o := range operators {
@@ -1150,9 +1048,6 @@ func (p *splitter) operator() {
 	}
 }
 
-// flush ends the open word. The first word after `<<`, spaces and tabs allowed between them, is
-// its delimiter. A `<<` followed by an operator, a newline or the end of the input has none, and
-// refuses the command like a heredoc with no end.
 func (p *splitter) flush() {
 	if p.in {
 		p.out = append(p.out, word{text: p.cur.String(), expands: p.expands})
@@ -1164,8 +1059,6 @@ func (p *splitter) flush() {
 	p.reset()
 }
 
-// bodies cuts out the bodies of the heredocs opened on the line just ended, in order, each up to
-// its terminator: the delimiter alone on a line, after leading tabs for `<<-`.
 func (p *splitter) bodies() bool {
 	for _, h := range p.open {
 		if !p.cutBody(h) {
@@ -1192,8 +1085,6 @@ func (p *splitter) cutBody(h heredoc) bool {
 	return false
 }
 
-// bodyLine reads one body line as commands. A quote that does not close on the line is taken out,
-// and the line read again.
 func bodyLine(line string) []word {
 	q := splitter{s: line, body: true}
 	if words, failed := q.run(); failed == "" {

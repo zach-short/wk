@@ -1,4 +1,3 @@
-// Command wk makes warm git workspaces for parallel agents.
 package main
 
 import (
@@ -265,7 +264,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return fail(stderr, nil, exitUsage)
 }
 
-// stdin is swapped by the self-test, which feeds the hook its JSON.
 var stdin io.Reader = os.Stdin
 
 // runWorktreeCreate exits 2 on failure, which Claude Code reads as a blocking hook error, and
@@ -331,7 +329,6 @@ func runLeaseHook(args []string, stdout io.Writer) (code int) {
 	return exitOK
 }
 
-// runLeases serves claim, lease add, release and status for the workspace holding repoDir.
 func runLeases(home, repoDir string, rest []string, stdout, stderr io.Writer) int {
 	env, err := wk.Open(home, repoDir, stderr)
 	if err != nil {
@@ -354,7 +351,6 @@ func runLeases(home, repoDir string, rest []string, stdout, stderr io.Writer) in
 	return fail(stderr, err, exitError)
 }
 
-// runLanding opens the repository and runs one landing command through it.
 func runLanding(home, repoDir string, stderr io.Writer, cmd func(*wk.Env) error) int {
 	env, err := wk.Open(home, repoDir, stderr)
 	if err != nil {
@@ -363,8 +359,6 @@ func runLanding(home, repoDir string, stderr io.Writer, cmd func(*wk.Env) error)
 	return fail(stderr, cmd(env), exitError)
 }
 
-// runSubmit is wk submit: the id is the only line on stdout, and the worker is started after
-// the line is appended, so a submit never waits on a landing.
 func runSubmit(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	flags, err := parseSubmit(args)
 	if err != nil {
@@ -379,7 +373,6 @@ func runSubmit(home, repoDir string, args []string, stdout, stderr io.Writer) in
 	})
 }
 
-// parseSubmit reads -m, --row and --review, each with one value that does not start with "-".
 func parseSubmit(args []string) (map[string]string, error) {
 	flags := map[string]string{}
 	for i := 0; i < len(args); i += 2 {
@@ -395,8 +388,6 @@ func parseSubmit(args []string) (map[string]string, error) {
 	return flags, nil
 }
 
-// runLand is wk land: the dry run alone, --loop for the worker, --apply --expect <hash> for
-// the fast-forward. --apply without --expect is a usage error, never a move.
 func runLand(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	what := strings.Join(args, " ")
 	switch {
@@ -413,9 +404,6 @@ func runLand(home, repoDir string, args []string, stdout, stderr io.Writer) int 
 	return fail(stderr, fmt.Errorf("unexpected arguments to wk land: %q", what), exitUsage)
 }
 
-// spawnLand starts `wk land --loop` detached, as spawnFill does, with its output in
-// landing.log. A test binary never forks itself; a failure to start is said, because the
-// launchd timer runs the worker later and the changeset is already in the queue.
 func spawnLand(env *wk.Env, stderr io.Writer) {
 	exe, err := installedExe()
 	if err != nil || wk.TransientBinary(exe) {
@@ -426,8 +414,6 @@ func spawnLand(env *wk.Env, stderr io.Writer) {
 	}
 }
 
-// slotExe is the binary the worker routes a gate through with wk run --slot (PD-10), or ""
-// for a go run build, whose path is gone once it exits; the gates then run as they are.
 func slotExe() string {
 	exe, err := installedExe()
 	if err != nil || wk.TransientBinary(exe) {
@@ -436,8 +422,6 @@ func slotExe() string {
 	return exe
 }
 
-// runConfigShow prints the effective config, or why the file cannot be read (D26). It is the one
-// place that reports retired keys: a person runs it, and no hook does.
 func runConfigShow(home, repoDir string, stdout, stderr io.Writer) int {
 	repo, err := wk.Resolve(home, repoDir, stderr)
 	if err != nil {
@@ -454,8 +438,6 @@ func runConfigShow(home, repoDir string, stdout, stderr io.Writer) int {
 	return fail(stderr, config.Show(stdout, cfg, path, found), exitError)
 }
 
-// skipRepoFlag drops a leading --repo and its value unchecked. wk run and wk hook pre-tool-use
-// take no repository, and a bad flag or a deleted working directory must not stop either one.
 func skipRepoFlag(args []string) []string {
 	if len(args) >= 2 && args[0] == "--repo" {
 		return args[2:]
@@ -467,9 +449,6 @@ func isPreToolUse(rest []string) bool {
 	return len(rest) == 2 && rest[0] == "hook" && rest[1] == "pre-tool-use"
 }
 
-// runInFront serves the two verbs that stand in front of every gate and every Bash call, so wk's
-// own state may not stop them: a bad WK_HOME goes to internal/slot as it is, where wk run fails
-// open on it (SLOTS-PLAN.md SB-9) and the hook answers nothing.
 func runInFront(rest []string, stdout, stderr io.Writer) int {
 	home, err := wkHome()
 	if err != nil {
@@ -529,8 +508,6 @@ func parseRun(args []string) (runArgs, error) {
 	return ra, errors.New("wk run needs -- before the command")
 }
 
-// set refuses a value that starts with "-", because a missing value would otherwise swallow the
-// next flag or the --, and the run would go unslotted or untrimmed with one easily missed line.
 func (ra *runArgs) set(flag, value string) error {
 	switch {
 	case value == "" || strings.HasPrefix(value, "-"):
@@ -570,7 +547,6 @@ func runSlots(home string, args []string, stdout, stderr io.Writer) int {
 	return fail(stderr, enc.Encode(st), exitError)
 }
 
-// runDoctor exits 1 when a repository needs action, so that a scheduled check can use it.
 func runDoctor(home string, args []string, stdout, stderr io.Writer) int {
 	asJSON := len(args) == 1 && args[0] == "--json"
 	if len(args) > 0 && !asJSON {
@@ -616,7 +592,7 @@ func runStats(home string, args []string, stdout, stderr io.Writer) int {
 
 func parseStats(args []string) (r slot.Range, asJSON bool, err error) {
 	dates := map[string]string{}
-	seen := map[string]bool{} // a given empty value still counts, so it cannot be given twice
+	seen := map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		switch flag := args[i]; {
 		case flag == "--json" && !asJSON:
@@ -646,8 +622,6 @@ func runPreToolUse(home string, stdout io.Writer) (code int) {
 	return exitOK
 }
 
-// slotsLogDir puts the hook's missed.log and errors.log beside wk run's logs, where wk slots
-// counts them. A relative home logs nowhere, never into the session's working directory.
 func slotsLogDir(home string) string {
 	if !filepath.IsAbs(home) {
 		return ""
@@ -658,9 +632,6 @@ func slotsLogDir(home string) string {
 	return filepath.Join(home, "slots")
 }
 
-// spawnFill starts `wk pool fill` in a session of its own, from /, with its output in
-// pool.log: it outlives the wk new or hook that started it, nobody waits on it, and its cwd is
-// inside no worktree. A test binary never forks itself.
 func spawnFill(env *wk.Env) func() {
 	return func() {
 		exe, err := installedExe()
@@ -682,8 +653,6 @@ func spawnFill(env *wk.Env) func() {
 	}
 }
 
-// installedExe is swapped by the self-test: a test binary is a go-build binary, which every
-// installer refuses.
 var installedExe = realInstalledExe
 
 func realInstalledExe() (string, error) {
@@ -698,7 +667,6 @@ func realInstalledExe() (string, error) {
 	return wk.StablePath(exe), nil
 }
 
-// launchd is swapped by the self-test, so no test loads an agent into the owner's session.
 var launchd = realLaunchd
 
 func realLaunchd() (wk.Launchd, error) {
@@ -716,8 +684,6 @@ func realLaunchd() (wk.Launchd, error) {
 			}
 			return nil
 		},
-		// A hung launchctl must not hold up the dry run: after the timeout the context kills it,
-		// Output returns an error, and the check prints nothing.
 		Print: func(target string) (string, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
@@ -731,7 +697,6 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	what := strings.Join(args, " ")
 	switch what {
 	case "scheduled":
-		// The agent's own run: it covers every scheduled repository, so it opens none here.
 		return fail(stderr, wk.GCScheduled(home, time.Now(), stdout), exitError)
 	case "", "--apply", "--json", "schedule install", "schedule uninstall":
 	default:
@@ -749,8 +714,6 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 		if err := env.GC(stdout); err != nil {
 			return fail(stderr, err, exitError)
 		}
-		// A broken agent is silent otherwise: gc stops and worktrees pile up. Reading it needs
-		// launchctl, so where launchd cannot be reached the dry run prints nothing more.
 		if l, err := launchd(); err == nil {
 			env.ScheduleCheck(l, stdout)
 		}
@@ -770,8 +733,6 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	return fail(stderr, scheduleInstall(env, l, stdout), exitError)
 }
 
-// uninstallGone takes out a repository whose folder was removed, which wk.Open cannot resolve, so
-// that the owner need not wait for the agent to forget it.
 func uninstallGone(home, dir string, stdout, stderr io.Writer) int {
 	l, err := launchd()
 	if err != nil {
@@ -788,8 +749,6 @@ func scheduleInstall(env *wk.Env, l wk.Launchd, out io.Writer) error {
 	return env.ScheduleInstall(exe, l, out)
 }
 
-// interactive is true when both ends are a terminal, so a bare wk may draw setup. A pipe or a
-// test gets the usage text, as before setup existed. The self-test swaps it.
 var interactive = func() bool {
 	for _, f := range []*os.File{os.Stdin, os.Stdout} {
 		info, err := f.Stat()
@@ -800,8 +759,6 @@ var interactive = func() bool {
 	return true
 }
 
-// runSetup opens setup for the repository holding repoDir: the wizard when it has no config,
-// the home screen when it has one. Leaving with "Open the hive" opens wk hive.
 func runSetup(home, repoDir string, stderr io.Writer) int {
 	plan, err := setupPlan(home, repoDir, stderr)
 	if err != nil {
@@ -837,9 +794,6 @@ func runSetup(home, repoDir string, stderr io.Writer) int {
 	return exitOK
 }
 
-// runSetupYes is the guided setup with its defaults taken and no terminal: the config is the one
-// the wizard would write with every key left alone. It never overwrites a config. The written
-// path is the only line on stdout, as with wk new; the choices go to stderr.
 func runSetupYes(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	printOnly, err := parseSetup(args)
 	if err != nil {
@@ -866,8 +820,6 @@ func runSetupYes(home, repoDir string, args []string, stdout, stderr io.Writer) 
 	return exitOK
 }
 
-// parseSetup reports whether --print was given. wk setup needs --yes or --print: the guided
-// setup is a bare wk.
 func parseSetup(args []string) (printOnly bool, err error) {
 	var yes bool
 	for _, a := range args {
@@ -906,8 +858,6 @@ func runInit(home, repoDir string, args []string, stdout, stderr io.Writer) int 
 	return exitOK
 }
 
-// initSteps opens the repository in the template step and not before, because wk.Open reads the
-// config that the first step writes.
 func initSteps(home, path string, repo gitx.Repo, log io.Writer) []setup.Step {
 	var env *wk.Env
 	return []setup.Step{
@@ -935,15 +885,12 @@ func initSteps(home, path string, repo gitx.Repo, log io.Writer) []setup.Step {
 	}
 }
 
-// oneLine joins what an installer prints, so that its step reports on one line.
 func oneLine(install func(io.Writer) error) (string, error) {
 	var out bytes.Buffer
 	err := install(&out)
 	return strings.ReplaceAll(strings.TrimSpace(out.String()), "\n", "; "), err
 }
 
-// setupPlan reads what setup starts from. The repository is only read for the wizard; the home
-// screen needs the config alone.
 func setupPlan(home, repoDir string, stderr io.Writer) (setup.Plan, error) {
 	repo, err := wk.Resolve(home, repoDir, stderr)
 	if err != nil {
@@ -982,8 +929,6 @@ func orNone(s string) string {
 
 const defaultVizAddr = "127.0.0.1:8787"
 
-// runViz serves the hive page until the process stops. Its report is built per request, so the
-// page never shows a stale snapshot.
 func runViz(home, repoDir string, args []string, stderr io.Writer) int {
 	addr := defaultVizAddr
 	switch {
@@ -1004,8 +949,6 @@ func runViz(home, repoDir string, args []string, stderr io.Writer) int {
 
 const hiveEvery = 3 * time.Second
 
-// runHive draws the terminal hive until q. It reads through hiveLoader only, which is the dry
-// run, so the view cannot remove anything.
 func runHive(home, repoDir string, args []string, stderr io.Writer) int {
 	if len(args) != 0 {
 		return fail(stderr, fmt.Errorf("unexpected arguments to wk hive: %q", strings.Join(args, " ")), exitUsage)
@@ -1018,8 +961,6 @@ func runHive(home, repoDir string, args []string, stderr io.Writer) int {
 	return fail(stderr, err, exitError)
 }
 
-// hiveLoader reads the report the page reads, through the same JSON, so both views keep one
-// contract.
 func hiveLoader(env *wk.Env) hive.Loader {
 	return func() (wk.Report, error) {
 		var buf bytes.Buffer
@@ -1032,8 +973,6 @@ func hiveLoader(env *wk.Env) hive.Loader {
 	}
 }
 
-// fail prints err and returns code, or returns exitOK when err is nil and code is not a usage
-// error. A usage error always prints the usage text.
 func fail(stderr io.Writer, err error, code int) int {
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "wk: %v\n", err)

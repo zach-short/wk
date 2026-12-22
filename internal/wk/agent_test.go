@@ -42,8 +42,6 @@ func stoppedMarker(t *testing.T, dir string) string {
 	return filepath.Join(gd, StoppedMarkerName)
 }
 
-// openAt opens the fixture with its clock d after now, so a worktree made by the test has been
-// quiet for d.
 func openAt(t *testing.T, f testrepo.Fixture, d time.Duration) *Env {
 	t.Helper()
 	e := open(t, f, io.Discard)
@@ -95,8 +93,6 @@ func markStopped(t *testing.T, f testrepo.Fixture, dir string) {
 	}
 }
 
-// A stopped subagent's clean worktree goes after the short window even though main does not
-// hold its commits; the branch stays for /land-worktrees (BD-11).
 func TestGCRemovesAStoppedSubagentWorktreeAndKeepsItsBranch(t *testing.T) {
 	f := testrepo.New(t)
 	dir := addWorktree(t, f, "agent-"+agentID)
@@ -125,8 +121,6 @@ func TestGCKeepsADirtyStoppedSubagentWorktree(t *testing.T) {
 	expect(t, openAt(t, f, 2*time.Hour), dir, KeptForLanding, "1 changed path")
 }
 
-// A running subagent leaves no process in its worktree between tool calls, so without a stop
-// marker its worktree waits a day even when it is absorbed and clean.
 func TestGCGivesAnUnmarkedSubagentWorktreeADay(t *testing.T) {
 	f := testrepo.New(t)
 	dir := addWorktree(t, f, "agent-"+agentID)
@@ -187,8 +181,6 @@ func TestWorktreeRemoveRefusals(t *testing.T) {
 	read(t, filepath.Join(e.TemplateDir(), "README.md"))
 }
 
-// A stopped subagent on a detached HEAD has no branch to keep its commits, so the stopped
-// exception does not apply: gc keeps the worktree until main holds the commit (F1, 2026-10-16).
 func TestGCKeepsAStoppedDetachedSubagentWorktreeWithUnlandedCommits(t *testing.T) {
 	f := testrepo.New(t)
 	dir := filepath.Join(f.Repo, ".claude/worktrees", "agent-"+agentID)

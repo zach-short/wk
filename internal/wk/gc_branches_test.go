@@ -10,8 +10,6 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// orphan makes branch b with no worktree. With work, it carries one commit main does not hold,
-// made in a worktree that is then removed, as gc leaves a stopped subagent's branch.
 func orphan(t *testing.T, f testrepo.Fixture, b string, work bool) {
 	t.Helper()
 	if !work {
@@ -34,7 +32,6 @@ func dryRun(t *testing.T, e *Env) string {
 	return out.String()
 }
 
-// branchLine is the line gc printed for branch b, or "" when it printed none.
 func branchLine(out, b string) string {
 	for line := range strings.SplitSeq(out, "\n") {
 		if strings.Contains(line, " branch "+b+" ") {
@@ -86,8 +83,6 @@ func TestGCKeepsAnUnmergedOrphanBranch(t *testing.T) {
 	}
 }
 
-// A pool claim writes its branch before the slot's HEAD points at it, so a branch that moved
-// inside the quiet window is kept even when it is an orphan at the base.
 func TestGCKeepsAnOrphanBranchThatJustMoved(t *testing.T) {
 	f := testrepo.New(t)
 	orphan(t, f, "worktree-claiming", false)

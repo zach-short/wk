@@ -18,7 +18,6 @@ import (
 
 const hookTestGateLine = `cd web && bunx tsc --noEmit && bun run lint && bun run build`
 
-// The fields of a real PreToolUse input (SLOTS-PLAN.md 0.2), from a subagent's call.
 func hookTestInput(toolName, toolInput string) string {
 	return `{"session_id":"s-1","transcript_path":"/t/s-1.jsonl","cwd":"/r/ezhomesteading","scratchpad_dir":"/t/scratch",` +
 		`"prompt_id":"p-1","permission_mode":"auto","effort":"high","hook_event_name":"PreToolUse",` +
@@ -62,7 +61,6 @@ func (e *hookTestEnv) run(t *testing.T, input string) string {
 	return out.String()
 }
 
-// logLines drops each line's RFC 3339 time, checking it is there.
 func (e *hookTestEnv) logLines(t *testing.T, name string) []string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(e.deps.LogDir, name))
@@ -209,8 +207,6 @@ func TestHookPreToolUseLogsMisses(t *testing.T) {
 	}
 }
 
-// The hook writes through appendLog, so wk slots counts its lines beside wk run's own; a line in
-// another stamp format would be read as having no age and never counted.
 func TestHookPreToolUseLinesCountInStatus(t *testing.T) {
 	env := hookTestSetup(t, matchTestSlotsTOML)
 	env.run(t, hookTestInput("Bash", `{"command":"cat <(bun run build)"}`))
@@ -256,9 +252,6 @@ func TestHookPreToolUseFailsOpenOnResolveErrorAndPanic(t *testing.T) {
 	}
 }
 
-// The done-when measurement of row 212: the real git resolver against a throwaway repository,
-// 20 runs, with the timing printed. Git reads no user or system config (testrepo.Isolate's
-// variables, set per test because TestMain is not this file's to define).
 func TestHookPreToolUseTiming(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
@@ -270,8 +263,6 @@ func TestHookPreToolUseTiming(t *testing.T) {
 	if err := os.MkdirAll(web, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// A 5 s deadline, so the stdout check proves the real-git rewrite at any machine load; the
-	// 200 ms deadline is TestHookPreToolUseDeadline's, with a stub resolver.
 	slots := strings.Replace(matchTestSlotsTOML, "timeout_ms = 200", "timeout_ms = 5000", 1)
 	if slots == matchTestSlotsTOML {
 		t.Fatal("matchTestSlotsTOML no longer holds timeout_ms = 200, so the 5 s deadline was not set")
@@ -302,9 +293,6 @@ func TestHookPreToolUseTiming(t *testing.T) {
 	if cpu >= hookTestCPUBound {
 		t.Errorf("mean CPU time %v per run over 20 runs; the bound is %v", cpu, hookTestCPUBound)
 	}
-	// The shortest run, not the mean, meets the production deadline: a loaded machine stretches
-	// some of the 20 runs but not all, while a resolver slower than the deadline stretches every
-	// one, and in production that hook fails open on every Bash call with only errors.log to show.
 	if deadline := time.Duration(slotsFileHookDefaults().TimeoutMS) * time.Millisecond; shortest >= deadline {
 		t.Errorf("shortest of 20 runs took %v; the production deadline is %v", shortest, deadline)
 	}
@@ -312,9 +300,6 @@ func TestHookPreToolUseTiming(t *testing.T) {
 
 const hookTestCPUBound = 50 * time.Millisecond
 
-// The bound is CPU time because wall time on a loaded machine measures the wait for a core, not
-// the hook (ezhomesteading row 234). The children's share counts the resolver's git run, which
-// gitx.Run reaps, and nothing else runs meanwhile: no parallel test runs beside a sequential one.
 func hookTestCPU(t *testing.T) time.Duration {
 	t.Helper()
 	var total time.Duration

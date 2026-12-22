@@ -8,9 +8,6 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// heldFixture commits the files HeldBlob compares against, then leaves the working tree at the
-// commit before them, as an /audit agent's worktree is: made before the lead committed its
-// finding files on main.
 func heldFixture(t *testing.T) (testrepo.Fixture, string, string) {
 	t.Helper()
 	f := testrepo.New(t)
@@ -110,8 +107,6 @@ func TestHeldBlobHoldsOnlyAByteEqualRegularFile(t *testing.T) {
 	}
 }
 
-// A tree can name a blob the store lacks: a corrupt store, or a partial clone whose blob is only
-// at a remote. The bytes on disk would then be the only copy, so the file is not held.
 func TestHeldBlobNeedsTheBlobInTheStore(t *testing.T) {
 	f, wt, base := heldFixture(t)
 	put(t, wt, "docs/audit/finding.md", "a finding\n", 0o644)

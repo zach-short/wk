@@ -6,7 +6,6 @@ import (
 	"text/tabwriter"
 )
 
-// The text shows the head of each ranking; --json lists every row.
 const (
 	commandsShown = 15
 	holdersShown  = 10
@@ -14,7 +13,6 @@ const (
 	commandWidth  = 90
 )
 
-// Text is the report for a terminal. Durations read as seconds, minutes or hours by size.
 func (s Stats) Text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "runs.log in %s, %s: %s, %s\n", s.Dir, s.span(), plural(s.Runs, "run"), plural(s.Malformed, "unreadable line"))
@@ -113,7 +111,6 @@ func (ds DeadlineStats) text(b *strings.Builder) {
 	fmt.Fprintf(b, "; %s\n", plural(ds.Other, "other line"))
 }
 
-// Text is a distribution on one line.
 func (d Distribution) Text() string {
 	if d.Count == 0 {
 		return "none"

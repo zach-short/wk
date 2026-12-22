@@ -1,6 +1,3 @@
-// Package gate runs a repository's configured gate commands over a working
-// tree, reads the file paths a failing gate prints, and waits for free memory
-// before a gate starts. It decides nothing about batches or attribution.
 package gate
 
 import (
@@ -18,44 +15,29 @@ import (
 	"time"
 )
 
-// The three values of Result.Status. A skipped gate never counts as passed.
 const (
 	Pass = "pass"
 	Fail = "fail"
 	Skip = "skip"
 )
 
-// tailLines is how much of each gate's output reaches the log (PD-13).
 const tailLines = 20
 
-// Gate is one configured command: Run is the argument vector, Dir is relative
-// to the root, and NeedsEnv names variables without which it is skipped: unset
-// in the environment it runs with, the process's own with Run's env over it. A
-// gate still running after Timeout is killed with its children and fails; 0 is
-// no limit.
 type Gate struct {
 	Name, Dir     string
 	Run, NeedsEnv []string
 	Timeout       time.Duration
-	// AfterFunc starts the clock that kills a gate past its Timeout. nil is time.AfterFunc;
-	// tests only.
-	AfterFunc func(time.Duration, func()) Timer
+	AfterFunc     func(time.Duration, func()) Timer
 }
 
-// Timer is the clock Gate.AfterFunc starts. *time.Timer is one.
 type Timer interface{ Stop() bool }
 
-// Result is one gate's outcome. Output holds stdout and stderr together.
 type Result struct {
 	Name, Status, Reason string
 	Output               []byte
 	Seconds              float64
 }
 
-// Run runs gates in order in root and stops after the first fail. env is added
-// to the process environment; each variable in caches points at a fresh empty
-// directory for the whole run, removed afterwards. The error reports a gate the
-// runner could not start, which says nothing about the tree.
 func Run(root string, gates []Gate, env map[string]string, caches []string, log io.Writer) ([]Result, error) {
 	cacheEnv, err := freshCaches(caches)
 	defer removeCaches(cacheEnv, log)
@@ -91,15 +73,11 @@ func runOne(root string, g Gate, env []string) (Result, error) {
 	return execute(root, g, env)
 }
 
-// Skips is whether Run would skip g with env added to the process environment,
-// so a caller that checks a gate before Run reads needs_env as Run does.
 func Skips(g Gate, env map[string]string) bool {
 	_, ok := unmet(g, environ(env, nil))
 	return ok
 }
 
-// unmet is the first variable of g.NeedsEnv that env, the environment the gate
-// runs with, does not set, so a variable set only in [gates.env] counts.
 func unmet(g Gate, env []string) (string, bool) {
 	for _, v := range g.NeedsEnv {
 		if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, v+"=") }) {
@@ -109,9 +87,6 @@ func unmet(g Gate, env []string) (string, bool) {
 	return "", false
 }
 
-// pipeGrace is how long Wait keeps reading after the gate process exits. A
-// child the gate left in the background (`sleep 3 &`) holds the output pipe
-// open, and without a limit Run would wait for that child too.
 const pipeGrace = 2 * time.Second
 
 func execute(root string, g Gate, env []string) (Result, error) {
@@ -134,10 +109,6 @@ func execute(root string, g Gate, env []string) (Result, error) {
 	return r, nil
 }
 
-// runFor runs cmd. With a limit, cmd leads a process group of its own, and the
-// whole group is killed when the limit runs out, because go test and bun leave
-// children that would hold the CPU and the output pipe after the leader dies.
-// Without one, cmd stays in the worker's group, as before the limit existed.
 func runFor(cmd *exec.Cmd, limit time.Duration, after func(time.Duration, func()) Timer) (timedOut bool, err error) {
 	if limit <= 0 {
 		return false, cmd.Run()
@@ -151,8 +122,6 @@ func runFor(cmd *exec.Cmd, limit time.Duration, after func(time.Duration, func()
 	}
 	timer := after(limit, func() { _ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
 	err = cmd.Wait()
-	// A leader that exited by itself before the kill was not timed out, even when the kill came
-	// while Wait still read the pipe a background child held.
 	return !timer.Stop() && killed(cmd.ProcessState), err
 }
 
@@ -161,8 +130,6 @@ func killed(ps *os.ProcessState) bool {
 	return ok && ws.Signaled()
 }
 
-// freshCaches makes one directory per variable. On error it still returns the
-// pairs made so far, so the caller can remove them.
 func freshCaches(vars []string) ([][2]string, error) {
 	var made [][2]string
 	for _, v := range vars {
@@ -183,8 +150,6 @@ func removeCaches(caches [][2]string, log io.Writer) {
 	}
 }
 
-// environ appends env in sorted order, then the caches, so a cache variable
-// wins over the same name in env: exec keeps the last value of a duplicate.
 func environ(env map[string]string, caches [][2]string) []string {
 	out := os.Environ()
 	keys := make([]string, 0, len(env))
@@ -212,7 +177,6 @@ func echo(log io.Writer, r Result) {
 	}
 }
 
-// Tail is the end of a gate's output as Run echoes it to the log.
 func Tail(out []byte) []string { return tail(out, tailLines) }
 
 func tail(out []byte, n int) []string {

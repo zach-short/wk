@@ -38,7 +38,6 @@ func TestParseVMStat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// (85360 + 274815 + 17767) pages * 16384 bytes / 1 MiB = 5905 MiB.
 	if got != 5905 {
 		t.Errorf("parseVMStat = %d, want 5905", got)
 	}

@@ -35,13 +35,11 @@ type ClassStatus struct {
 	LastRuns []RunRecord   `json:"last_runs"`
 }
 
-// PlaceStatus is one place of a class; Holder is nil while the place is free.
 type PlaceStatus struct {
 	Index  int       `json:"index"`
 	Holder *Occupant `json:"holder"`
 }
 
-// Occupant is a run that holds a place or waits for one; Seconds is how long it has done so.
 type Occupant struct {
 	PID       int       `json:"pid"`
 	Workspace string    `json:"workspace"`
@@ -50,23 +48,19 @@ type Occupant struct {
 	Seconds   float64   `json:"seconds"`
 }
 
-// RunRecord is one line of runs.log.
 type RunRecord struct {
-	Time        time.Time `json:"time"`
-	Class       string    `json:"class"`
-	PID         int       `json:"pid"`
-	Exit        string    `json:"exit"`
-	WaitSeconds float64   `json:"wait_seconds"`
-	RunSeconds  float64   `json:"run_seconds"`
-	Workspace   string    `json:"workspace"`
-	Command     string    `json:"command"`
-	// Cached is a gate-cache hit (row 33): nothing ran, and SavedSeconds is the run time of the
-	// stored pass it stood in for.
-	Cached       bool    `json:"cached,omitempty"`
-	SavedSeconds float64 `json:"saved_seconds,omitempty"`
+	Time         time.Time `json:"time"`
+	Class        string    `json:"class"`
+	PID          int       `json:"pid"`
+	Exit         string    `json:"exit"`
+	WaitSeconds  float64   `json:"wait_seconds"`
+	RunSeconds   float64   `json:"run_seconds"`
+	Workspace    string    `json:"workspace"`
+	Command      string    `json:"command"`
+	Cached       bool      `json:"cached,omitempty"`
+	SavedSeconds float64   `json:"saved_seconds,omitempty"`
 }
 
-// LogSummary is a log's lines of the last 24 hours: how many, and the newest.
 type LogSummary struct {
 	Last24h int    `json:"last_24h"`
 	Newest  string `json:"newest,omitempty"`
@@ -74,7 +68,6 @@ type LogSummary struct {
 
 const lastRunsShown = 5
 
-// ReadStatus reads the places, the queue and the logs under admit.lock (SB-18).
 func ReadStatus(home string) (Status, error) {
 	m, found, err := LoadMachine(home)
 	if err != nil {
@@ -137,8 +130,6 @@ func (q queue) fill(cs *ClassStatus, now time.Time) error {
 	return err
 }
 
-// heldElsewhere probes a lock with a shared, non-blocking flock on a file it opens read-only, so
-// a status read neither creates a ticket nor removes a dead one: only waiters change the queue.
 func heldElsewhere(path string) (bool, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -189,7 +180,6 @@ func readRuns(path string) ([]RunRecord, error) {
 	return runs, err
 }
 
-// parseRun reads a line logRun wrote; a line it cannot read is left out of the status.
 func parseRun(line string) (RunRecord, bool) {
 	fields := strings.Split(line, "\t")
 	at, err := time.Parse(logTimeLayout, fields[0])
@@ -242,8 +232,6 @@ func lastRuns(runs []RunRecord, class string) []RunRecord {
 	return out[max(0, len(out)-lastRunsShown):]
 }
 
-// summarizeLog counts by the stamp appendLog puts first on every line; a line without one is
-// not counted, since its age is unknown.
 func summarizeLog(path string, now time.Time) (LogSummary, error) {
 	lines, err := readLines(path)
 	var sum LogSummary
@@ -258,8 +246,6 @@ func summarizeLog(path string, now time.Time) (LogSummary, error) {
 	return sum, err
 }
 
-// Text is the status for a terminal. Every line names a place with its class, because "slot"
-// already means a pool slot or a create slot in wk.
 func (s Status) Text() string {
 	var b strings.Builder
 	if !s.Found {

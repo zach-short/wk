@@ -15,9 +15,6 @@ import (
 	"github.com/zach-short/wk/internal/lease"
 )
 
-// leaseInput is the part of Claude Code's PreToolUse input the lease hook reads (verified on
-// 2.1.301, PLAN-P2-P4.md section 0): Edit, Write and MultiEdit carry file_path, NotebookEdit
-// carries notebook_path, Bash carries command.
 type leaseInput struct {
 	Cwd       string `json:"cwd"`
 	ToolName  string `json:"tool_name"`
@@ -28,8 +25,6 @@ type leaseInput struct {
 	} `json:"tool_input"`
 }
 
-// hookDenial is the PreToolUse deny shape verified on 2.1.301: Claude Code refuses the call and
-// shows the reason to the model as the tool's error.
 type hookDenial struct {
 	HookSpecificOutput struct {
 		HookEventName            string `json:"hookEventName"`
@@ -54,8 +49,6 @@ func LeaseHook(home string, args []string, in io.Reader, out io.Writer) {
 	h.logLine(d, time.Since(start))
 }
 
-// LeaseDeny prints Claude Code's PreToolUse deny with reason on out. The command line calls it for
-// a panic outside LeaseHook, so every failure of the hook verb refuses the call.
 func LeaseDeny(out io.Writer, reason string) {
 	var o hookDenial
 	o.HookSpecificOutput.HookEventName = "PreToolUse"
@@ -64,7 +57,6 @@ func LeaseDeny(out io.Writer, reason string) {
 	_ = json.NewEncoder(out).Encode(o)
 }
 
-// leaseHook carries one call's state, so the log line can name what was judged.
 type leaseHook struct {
 	home, name string
 	input      leaseInput
@@ -91,8 +83,6 @@ func (h *leaseHook) decide(args []string, in io.Reader) (d lease.Decision) {
 	return h.judge(primary)
 }
 
-// hookPrimary reads `--repo <primary>`; the hook takes its repository from the command line, never
-// from git.
 func hookPrimary(args []string, home string) (string, error) {
 	if len(args) != 2 || args[0] != "--repo" || !filepath.IsAbs(args[1]) {
 		return "", fmt.Errorf("the lease hook needs --repo <absolute main checkout>; got %q; run `wk hooks install` again", strings.Join(args, " "))
@@ -103,23 +93,17 @@ func hookPrimary(args []string, home string) (string, error) {
 	return args[1], nil
 }
 
-// skipsBash allows, before any file is read, a command that runs only the wk binary, so `wk claim`
-// can never be locked out, and a command with no write target the walk recognises (owner
-// amendments, 2026-10-16).
 func (h *leaseHook) skipsBash() bool {
 	cmd := h.input.ToolInput.Command
 	return runsOnlyWK(cmd) || len(lease.WriteTargets(h.input.Cwd, cmd)) == 0
 }
 
-// runsOnlyWK is true for a single wk command: the first word is the wk binary and no operator,
-// redirection or substitution follows, so `wk claim 3; rm web/x.ts` is judged like any command.
 func runsOnlyWK(cmd string) bool {
 	fields := strings.Fields(cmd)
 	return len(fields) > 0 && filepath.Base(strings.Trim(fields[0], `'"`)) == "wk" &&
 		!strings.ContainsAny(cmd, ";&|<>\n`") && !strings.Contains(cmd, "$(")
 }
 
-// judge reads the config and the store and judges the call. With leases off it allows and logs.
 func (h *leaseHook) judge(primary string) lease.Decision {
 	cfgPath := filepath.Join(h.home, h.name+".toml")
 	cfg, _, err := config.Load(cfgPath)
@@ -140,9 +124,6 @@ func (h *leaseHook) judge(primary string) lease.Decision {
 	return h.judgeFolded(f, cfg.Leases, primary)
 }
 
-// judgeFolded judges the call under each spelling of its paths, with every path folded to lower
-// case on a volume that ignores case (audit 1, B1): there `WEB/Page.ts` is the file `web/page.ts`
-// leases, and the judgment compares bytes. One deny denies the call.
 func (h *leaseHook) judgeFolded(f leaseFile, l config.Leases, primary string) lease.Decision {
 	insensitive := caseInsensitive(primary)
 	fold := func(p string) string { return p }
@@ -168,11 +149,6 @@ func (h *leaseHook) judgeFolded(f leaseFile, l config.Leases, primary string) le
 	return lease.Decision{Allow: true}
 }
 
-// spellings are the paths one written path of tool may reach. kernelPath follows every link as
-// the kernel does (audit 1, B3 and B4). entryPath follows the parent and stops before the last
-// component, the directory entry that rm, mv, ln and git rm act on when it is a link (audit 2, B6;
-// audit 3, B8). cleanedPath removes a `..` by text first, as an edit tool that normalises its path
-// before it writes would (audit 2, B7); a shell never does, so Bash does not get it (audit 3, N11).
 func spellings(tool string) []func(string) (string, bool) {
 	if tool == "Bash" {
 		return []func(string) (string, bool){kernelPath, entryPath}
@@ -180,8 +156,6 @@ func spellings(tool string) []func(string) (string, bool) {
 	return []func(string) (string, bool){kernelPath, entryPath, cleanedPath}
 }
 
-// entryPath splits the raw path at its last "/", so a `..` in the parent is applied after the
-// links before it; a last component of ".", ".." or nothing names no entry of its own.
 func entryPath(p string) (string, bool) {
 	i := strings.LastIndex(p, "/")
 	if i < 0 || p[i+1:] == "" || p[i+1:] == "." || p[i+1:] == ".." {
@@ -200,9 +174,6 @@ func folded(req lease.Request, fold func(string) string) lease.Request {
 	return req
 }
 
-// caseInsensitive reports whether the volume holding primary ignores letter case, as APFS and HFS+
-// do by default: `.git` and `.GIT` name one entry. When it cannot tell it says yes, because
-// folding on a case-sensitive volume only refuses more.
 func caseInsensitive(primary string) bool {
 	a, errA := os.Lstat(filepath.Join(primary, ".git"))
 	b, errB := os.Lstat(filepath.Join(primary, ".GIT"))
@@ -226,9 +197,6 @@ func foldStore(s lease.Store, fold func(string) string) lease.Store {
 	return out
 }
 
-// request builds the judgment's request with the edit's path and each Bash target read by spell,
-// and the cwd as the kernel reads it; a link loop or an unreadable link is an error for an edit
-// and an unplaceable target for Bash, so both deny.
 func (h *leaseHook) request(spell func(string) (string, bool)) (lease.Request, error) {
 	ti := h.input.ToolInput
 	mark := func(spell func(string) (string, bool), p string) string {
@@ -252,8 +220,6 @@ func (h *leaseHook) request(spell func(string) (string, bool)) (lease.Request, e
 	return req, nil
 }
 
-// targets are the absolute paths the call writes, as the kernel reads them: the edit's file, or
-// every placed target of the Bash walk.
 func targets(req lease.Request) []string {
 	var out []string
 	if req.Tool != "Bash" {
@@ -270,9 +236,6 @@ func targets(req lease.Request) []string {
 	return out
 }
 
-// roots are the store's roots, the main checkout, and any worktree of this repository found on
-// disk around the session's directory or a target, so a worktree made since the last claim is
-// its own root, and unclaimed, rather than part of the main checkout.
 func (h *leaseHook) roots(f leaseFile, primary string, req lease.Request) []string {
 	roots := append(slices.Clone(f.Roots), canonical(primary))
 	common := f.CommonDir
@@ -290,8 +253,6 @@ func (h *leaseHook) roots(f leaseFile, primary string, req lease.Request) []stri
 	return roots
 }
 
-// worktreeOf finds the nearest directory at or above p holding a .git entry, and reports
-// whether that entry is the common git directory or a worktree's link into it.
 func worktreeOf(p, common string) (string, bool) {
 	for d := p; ; d = filepath.Dir(d) {
 		gitPath := filepath.Join(d, ".git")
@@ -304,7 +265,6 @@ func worktreeOf(p, common string) (string, bool) {
 	}
 }
 
-// linksInto reads a worktree's .git file, "gitdir: <common>/worktrees/<name>".
 func linksInto(gitFile, dir, common string) bool {
 	data, err := os.ReadFile(gitFile)
 	if err != nil {
@@ -320,11 +280,6 @@ func linksInto(gitFile, dir, common string) bool {
 	return strings.HasPrefix(canonical(target), common+string(filepath.Separator)+"worktrees"+string(filepath.Separator))
 }
 
-// checkTargets denies a write into another worktree than the session's own: the judgment keys a
-// path to the root that holds it, so without this a session could edit another worktree's files
-// under that worktree's claim (row 7 close-out). A session whose cwd is in no worktree of the
-// repository may write no worktree at all (audit 1, B2). On a case-folding volume it also denies a
-// non-ASCII path, whose other spellings (Unicode normalisation) it cannot compare.
 func checkTargets(roots []string, req lease.Request, insensitive bool) lease.Decision {
 	own, _, _ := lease.Resolve(roots, "", req.Cwd)
 	for _, t := range targets(req) {
@@ -342,8 +297,6 @@ func checkTargets(roots []string, req lease.Request, insensitive bool) lease.Dec
 	return lease.Decision{Allow: true}
 }
 
-// logLine writes one line to hook.log for each deny and each allow with leases off. Other allows
-// are not logged: the hook runs on every edit of every session.
 func (h *leaseHook) logLine(d lease.Decision, took time.Duration) {
 	if d.Allow && h.note == "" || h.name == "" {
 		return

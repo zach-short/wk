@@ -13,27 +13,17 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// StoppedMarkerName is the file the SubagentStop hook leaves in a subagent worktree's private
-// git directory. gc reads it as: the agent that owned this worktree has finished a turn, so a
-// short quiet window is enough (gc.stopped_quiet_minutes).
 const StoppedMarkerName = "wk-agent-stopped"
 
-// agentWorktree is how Claude Code 2.1.301 names a subagent's worktree: "agent-" and the agent
-// id, which is "a" and 16 hex digits (the regex in the binary; PLAN.md phase 3 As-built).
 var agentWorktree = regexp.MustCompile(`^agent-a[0-9a-f]{16}$`)
 
 func isAgentWorktree(path string) bool { return agentWorktree.MatchString(filepath.Base(path)) }
 
-// SubagentStopInput is the part of the SubagentStop input wk reads. cwd is the subagent's own
-// working directory: its worktree when it ran with isolation, its parent's otherwise.
 type SubagentStopInput struct {
 	AgentID string `json:"agent_id"`
 	Cwd     string `json:"cwd"`
 }
 
-// SubagentStop marks the stopped subagent's worktree. It marks nothing unless the worktree
-// that holds cwd is named for this very agent, so a subagent that ran without isolation never
-// marks its parent's worktree. It never fails the stop: it returns what it did, for the log.
 func SubagentStop(home string, in io.Reader) string {
 	var input SubagentStopInput
 	if err := json.NewDecoder(in).Decode(&input); err != nil {
@@ -62,7 +52,6 @@ func SubagentStop(home string, in io.Reader) string {
 	return "marked " + top
 }
 
-// WorktreeRemoveInput is the WorktreeRemove input wk reads (PLAN.md 0.1).
 type WorktreeRemoveInput struct {
 	WorktreePath string `json:"worktree_path"`
 }
@@ -141,8 +130,6 @@ func worktreeAt(primary, dir string) (gitx.Worktree, bool) {
 	return gitx.Worktree{}, false
 }
 
-// openHookLogFor opens hook.log for the repository that holds dir. It needs the name alone, which
-// rev-parse gives without listing the worktrees, so it cannot die on a half-made sibling (row 46).
 func openHookLogFor(home, dir string) (io.Writer, func()) {
 	name, err := repoName(dir)
 	if err != nil {

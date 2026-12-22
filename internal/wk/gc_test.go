@@ -18,8 +18,6 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// idle opens the fixture with a clock two hours ahead, so every worktree made by the test is
-// past the 60-minute quiet window unless the test touches it later than that.
 func idle(t *testing.T, f testrepo.Fixture) *Env {
 	t.Helper()
 	e := open(t, f, io.Discard)
@@ -121,9 +119,6 @@ func TestGCRemovesAnAncestorAndItsBranch(t *testing.T) {
 	}
 }
 
-// Work that reached main by another commit (a squash or a copy) is absorbed by content: the
-// worktree goes, and its branch stays for /land-worktrees, because `git branch -d` would call
-// it unmerged and BD-11 never forces it.
 func TestGCKeepsTheBranchOfWorkAbsorbedByContent(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -179,8 +174,6 @@ func TestGCKeepsDirtyAbsorbedWorktreesForLandWorktrees(t *testing.T) {
 	}
 }
 
-// Ignored files are not work: node_modules and a copied .env go with the worktree, and
-// `git worktree remove` without --force agrees.
 func TestGCRemovesAWorktreeWithOnlyIgnoredChanges(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -203,8 +196,6 @@ func TestGCKeepsALockedWorktree(t *testing.T) {
 	assertStays(t, dir)
 }
 
-// A live session is not locked (PLAN.md section 0.2), so a process standing in the worktree
-// is the only thing between gc and removing it. Here it stands in a subdirectory.
 func TestGCKeepsAWorktreeWithAProcessInside(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -221,8 +212,6 @@ func TestGCKeepsAWorktreeWithAProcessInside(t *testing.T) {
 	assertStays(t, dir)
 }
 
-// BD-10: with no HEAD reflog, lib.sh reads a worktree as decades idle. gc reads the files too.
-// The worktree is detached because on a branch git falls back to the branch's own reflog.
 func TestGCReadsAnEmptyReflogWithRecentFilesAsBusy(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -255,8 +244,6 @@ func TestGCKeepsAWorktreeMadeJustNow(t *testing.T) {
 	expect(t, e, dir, Kept, "it changed 0 minutes ago")
 }
 
-// gc's own reads must not count as activity: `git diff HEAD` rewrites the index unless
-// GIT_OPTIONAL_LOCKS=0, and the index mtime is one of BD-10's clocks.
 func TestGCReadsDoNotTouchTheIndex(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -325,7 +312,6 @@ func TestGCPrunesAnEntryWhoseDirectoryIsGone(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "vanished")
-	// Unlanded work, so the branch pass keeps the orphan too and only prune is under test.
 	writeIn(t, dir, "work.txt", "unlanded\n")
 	commitIn(t, dir, "unlanded work")
 	if err := os.RemoveAll(dir); err != nil {
@@ -339,8 +325,6 @@ func TestGCPrunesAnEntryWhoseDirectoryIsGone(t *testing.T) {
 	}
 }
 
-// The judgment of a pass can go stale before its removal runs: a session may start in the
-// worktree. The removal judges again and keeps it.
 func TestGCApplyJudgesAgainAtTheMomentOfRemoval(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -358,8 +342,6 @@ func TestGCApplyJudgesAgainAtTheMomentOfRemoval(t *testing.T) {
 	}
 }
 
-// A `wk new` holding the template lock does not hold up removals, so gc never stalls the
-// creates of a burst; only the prune waits (BD-5 as amended).
 func TestGCApplyRemovesWhileAWkNewHoldsTheLock(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -448,8 +430,6 @@ func TestGCDryRunChangesNothing(t *testing.T) {
 
 const finding = "docs/incomplete/audit/finding.md"
 
-// auditWorktree is an /audit agent's worktree after the lead copied its finding file into the
-// main checkout and committed it on main: the worktree still has its own untracked copy.
 func auditWorktree(t *testing.T, f testrepo.Fixture, name, content string) string {
 	t.Helper()
 	dir := addWorktree(t, f, name)
@@ -512,8 +492,6 @@ func TestGCKeepsAHeldFileBesideATrackedEdit(t *testing.T) {
 	}
 }
 
-// After `git rm --cached`, a path is a staged deletion and an untracked file with the base's
-// bytes. The staged deletion is a tracked change, so the file is not held (rule 1 of row 31).
 func TestGCKeepsAnUntrackedFileWhoseDeletionIsStaged(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -540,8 +518,6 @@ func TestGCKeepsAnUntrackedFileWhoseDeletionIsStaged(t *testing.T) {
 	}
 }
 
-// A change only in the index leaves the working tree equal to HEAD, so `git diff HEAD` sees
-// nothing, and `git worktree remove` still refuses. gc must keep the worktree and delete nothing.
 func TestGCKeepsAHeldFileBesideAChangeOnlyInTheIndex(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -742,8 +718,6 @@ func TestGCApplyKeepsAHeldFileThatChangesBeforeRemoval(t *testing.T) {
 	}
 }
 
-// The re-judge can pass and the file still change before the delete; deleteHeld checks every
-// file again and deletes none of them when one fails.
 func TestGCDeleteHeldDeletesNothingWhenOneFileChanged(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -807,7 +781,6 @@ func TestScheduleInstallWritesAndLoadsTheAgent(t *testing.T) {
 	e := open(t, f, io.Discard)
 	r := &recorder{}
 	l := Launchd{AgentsDir: filepath.Join(f.Root, "LaunchAgents"), Domain: "gui/501", Control: r.control}
-	// The per-repository agent of an older wk, which install replaces.
 	legacy := filepath.Join(l.AgentsDir, "com.github.zach-short.wk.gc.demo.plist")
 	write(t, legacy, "old")
 	var out bytes.Buffer
@@ -846,7 +819,6 @@ func TestScheduleInstallWritesAndLoadsTheAgent(t *testing.T) {
 		t.Fatalf("launchctl calls = %q, want %q", r.calls, wantCalls)
 	}
 
-	// A healthy agent with the same plist is not reloaded: that would kill a run in progress.
 	r.calls = nil
 	l.Print = func(string) (string, error) { return "\tlast exit code = 0\n", nil }
 	if err := e.ScheduleInstall("/opt/wk/bin/wk", l, &out); err != nil {
@@ -855,7 +827,6 @@ func TestScheduleInstallWritesAndLoadsTheAgent(t *testing.T) {
 	if len(r.calls) != 0 {
 		t.Fatalf("a second install called launchctl %q", r.calls)
 	}
-	// A refused one is reloaded, which is the fix ScheduleCheck names.
 	l.Print = func(string) (string, error) { return "\tlast exit code = 78: EX_CONFIG\n", nil }
 	if err := e.ScheduleInstall("/opt/wk/bin/wk", l, &out); err != nil {
 		t.Fatal(err)
@@ -864,7 +835,6 @@ func TestScheduleInstallWritesAndLoadsTheAgent(t *testing.T) {
 		t.Fatalf("reinstalling a refused agent called %q", r.calls)
 	}
 
-	// Another repository keeps the agent alive; the last one to leave deletes it.
 	write(t, filepath.Join(f.Home, "other", "scheduled"), filepath.Join(f.Root, "other")+"\n")
 	r.calls = nil
 	if err := e.ScheduleUninstall(l, &out); err != nil {
@@ -900,7 +870,6 @@ func TestGCScheduledRunsEachRepository(t *testing.T) {
 	f := testrepo.New(t)
 	write(t, filepath.Join(f.Home, "demo", "scheduled"), f.Repo+"\n")
 	write(t, filepath.Join(f.Home, "gone", "scheduled"), filepath.Join(f.Root, "gone")+"\n")
-	// Not a git repository, so gc fails there. It sorts first, and demo must still run.
 	broken := filepath.Join(f.Root, "broken")
 	write(t, filepath.Join(broken, "x"), "")
 	write(t, filepath.Join(f.Home, "broken", "scheduled"), broken+"\n")
@@ -917,8 +886,6 @@ func TestGCScheduledRunsEachRepository(t *testing.T) {
 	}
 }
 
-// A removed repository has nothing to clean, so its short interval must not run the agent more
-// often than a present repository asks.
 func TestScheduleIntervalIgnoresAGoneRepository(t *testing.T) {
 	home := t.TempDir()
 	write(t, filepath.Join(home, "removed.toml"), "[gc]\napply_interval_minutes = 15\n")
@@ -936,8 +903,6 @@ var day0 = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 func days(n float64) time.Time { return day0.Add(time.Duration(n * 24 * float64(time.Hour))) }
 
-// goneHome is a home with one scheduled repository, removed, whose folder never existed here. Its
-// config and gc.log stand for the state that forgetting must leave.
 func goneHome(t *testing.T) (home, primary string) {
 	home = t.TempDir()
 	primary = filepath.Join(home, "checkouts", "removed")
@@ -1004,8 +969,6 @@ func TestGCScheduledForgetsARepositoryGoneFor7Days(t *testing.T) {
 	}
 }
 
-// The 7 days run between passes, so the first pass after a Mac was off for longer only starts
-// the count. A later pass 7 days after a recorded one is the second pass the rule asks for.
 func TestGCScheduledNeedsTwoPassesThatFoundItGone(t *testing.T) {
 	home, _ := goneHome(t)
 	if out := pass(t, home, days(30)); !strings.Contains(out, "removed: skipped") || !scheduled(home, "removed") {
@@ -1048,8 +1011,6 @@ func TestGCScheduledResetsTheCountWhenTheFolderReturns(t *testing.T) {
 	move(away, f.Repo)
 }
 
-// A folder that stat cannot read, such as one under a directory without search permission, is
-// not gone: gc runs and fails there, and the count neither starts nor resets.
 func TestGCScheduledCountsOnlyNotExistAsGone(t *testing.T) {
 	home := t.TempDir()
 	locked := filepath.Join(t.TempDir(), "locked")
@@ -1081,8 +1042,6 @@ func TestGCScheduledCountsOnlyNotExistAsGone(t *testing.T) {
 	}
 }
 
-// The agent cannot unload itself from inside its own run, so with the last repository forgotten
-// it stays loaded and its later passes print nothing.
 func TestGCScheduledLeavesTheAgentWhenItForgetsTheLast(t *testing.T) {
 	home, _ := goneHome(t)
 	pass(t, home, days(0))

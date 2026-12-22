@@ -10,28 +10,23 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// Plan is what the wizard starts from: the repository, where its config goes, and what wk found.
 type Plan struct {
 	Repo       string
 	Primary    string
 	ConfigPath string
-	Existing   bool   // the config file is there, so the home screen opens, never the wizard
-	LoadErr    error  // the existing config does not load
-	Summary    []Fact // the existing config's main dials, for the home screen
+	Existing   bool
+	LoadErr    error
+	Summary    []Fact
 	Found      Found
 }
 
-// Fact is one label and value on the home screen.
 type Fact struct{ Label, Value string }
 
-// Actions are the steps with effects outside the config file. Each writes its progress to log.
-// Schedule is nil where wk cannot install the agent.
 type Actions struct {
 	Warm     func(log io.Writer) error
 	Schedule func(log io.Writer) error
 }
 
-// Result is what the person asked for on leaving.
 type Result int
 
 const (
@@ -54,7 +49,6 @@ const (
 	stepHome
 )
 
-// rail is the wizard's steps as the side rail names them, in order.
 var rail = []struct {
 	step  step
 	label string
@@ -69,7 +63,6 @@ var rail = []struct {
 	{stepRun, "Set up"},
 }
 
-// task is one effect of the run step.
 type task struct {
 	name  string
 	run   func(log io.Writer) error
@@ -87,7 +80,6 @@ const (
 	failed
 )
 
-// Model is the bubbletea model of setup and of the home screen.
 type Model struct {
 	plan    Plan
 	acts    Actions
@@ -98,7 +90,7 @@ type Model struct {
 	clone   []Option
 	copy    []Option
 	install []Option
-	extras  []Option // warm, then schedule when there is one
+	extras  []Option
 	scroll  int
 
 	tasks   []task
@@ -107,14 +99,13 @@ type Model struct {
 	log     []string
 	events  chan runMsg
 	frame   int
-	flash   string // the home screen's note after a refresh
+	flash   string
 
 	result Result
 	width  int
 	height int
 }
 
-// New returns the model: the home screen when the config exists, else the wizard's welcome.
 func New(plan Plan, acts Actions) Model {
 	m := Model{plan: plan, acts: acts, now: time.Now, cursor: map[step]int{}}
 	m.clone = slices.Clone(plan.Found.CloneDirs)
@@ -130,10 +121,8 @@ func New(plan Plan, acts Actions) Model {
 	return m
 }
 
-// Result is what the person chose on leaving; main opens the hive for OpenHive.
 func (m Model) Result() Result { return m.result }
 
-// Choices reads the wizard's picks.
 func (m Model) Choices() Choices {
 	c := Choices{Base: m.plan.Found.Branches[m.base], CloneDirs: []string{}, CopyFiles: []string{}}
 	for _, o := range m.clone {
@@ -158,7 +147,6 @@ func (m Model) Choices() Choices {
 
 func (m Model) Init() tea.Cmd { return nil }
 
-// runMsg is one line of a task's log, or, with done set, its end.
 type runMsg struct {
 	line string
 	done bool
@@ -195,7 +183,7 @@ func (m Model) onKey(key string) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	if m.step == stepRun {
-		return m, nil // the run cannot be stopped half way, except by ctrl+c
+		return m, nil
 	}
 	switch key {
 	case "q":
@@ -224,7 +212,6 @@ func (m Model) onKey(key string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// options is the toggle list of the step, if it has one.
 func (m *Model) options() []Option {
 	switch m.step {
 	case stepClone:
@@ -239,7 +226,6 @@ func (m *Model) options() []Option {
 	return nil
 }
 
-// rows is how many lines the cursor moves over on this step.
 func (m *Model) rows() int {
 	switch m.step {
 	case stepBase:
@@ -304,7 +290,6 @@ const (
 	menuQuit    = "Quit"
 )
 
-// menu is the home screen's choices; a config that does not load leaves only quit.
 func (m Model) menu() []string {
 	if m.plan.LoadErr != nil {
 		return []string{menuQuit}
@@ -312,8 +297,6 @@ func (m Model) menu() []string {
 	return []string{menuHive, menuRefresh, menuQuit}
 }
 
-// startRun lists the tasks and starts the first. From the wizard it writes the config first;
-// from the home screen it only refreshes the template.
 func (m Model) startRun(wizard bool) (tea.Model, tea.Cmd) {
 	m.tasks = nil
 	if wizard {
@@ -335,8 +318,6 @@ func (m Model) startRun(wizard bool) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(m.begin(), spin())
 }
 
-// begin starts the current task in its own goroutine; its log lines and its end come back as
-// runMsg through one channel, read one message at a time.
 func (m *Model) begin() tea.Cmd {
 	t := &m.tasks[m.current]
 	t.state = running
@@ -356,7 +337,6 @@ func wait(events chan runMsg) tea.Cmd {
 	return func() tea.Msg { return <-events }
 }
 
-// keepLog is how many of the running task's last log lines show.
 const keepLog = 6
 
 func (m Model) onRun(msg runMsg) (tea.Model, tea.Cmd) {
@@ -389,7 +369,6 @@ func (m Model) onRun(msg runMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// failure is the task that failed, if one did.
 func (m Model) failure() *task {
 	for i := range m.tasks {
 		if m.tasks[i].state == failed {
@@ -399,7 +378,6 @@ func (m Model) failure() *task {
 	return nil
 }
 
-// lineWriter turns a task's log into lines. wk's own lines start "wk: ", which the view drops.
 type lineWriter struct {
 	out  chan<- runMsg
 	part string

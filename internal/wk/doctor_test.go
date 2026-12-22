@@ -24,9 +24,6 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-// doctorFixture is one home with four repositories: demo is whole, gone has no folder, bare has
-// no hooks and no template, and loose was never scheduled. machine.toml and a slots file sit
-// beside them and are no repository's config.
 func doctorFixture(t *testing.T) testrepo.Fixture {
 	t.Helper()
 	f := testrepo.New(t)

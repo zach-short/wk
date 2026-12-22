@@ -30,27 +30,20 @@ const GateTrialMarkerName = "wk-trial"
 type Verdict string
 
 const (
-	Removable Verdict = "removable"
-	Kept      Verdict = "kept"
-	// KeptForLanding is a worktree whose commits main already holds but whose tree has
-	// changes: sorting those is the judgment /land-worktrees keeps (D9, option E2).
+	Removable      Verdict = "removable"
+	Kept           Verdict = "kept"
 	KeptForLanding Verdict = "kept, run /land-worktrees"
 	Skipped        Verdict = "skip"
 	Prunable       Verdict = "prunable"
 )
 
-// Judgment is gc's answer for one worktree.
 type Judgment struct {
-	Worktree gitx.Worktree
-	Verdict  Verdict
-	Reasons  []string
-	// DeleteBranch is BD-11: the branch goes with its worktree only when it is an ancestor of
-	// the base. A branch absorbed by content alone is kept for /land-worktrees.
+	Worktree     gitx.Worktree
+	Verdict      Verdict
+	Reasons      []string
 	DeleteBranch bool
-	// Dirty counts the changed paths and Activity is the newest activity time gc read. Both
-	// feed the --json report; a zero Activity means it could not be read.
-	Dirty    int
-	Activity time.Time
+	Dirty        int
+	Activity     time.Time
 	// held lists the changed paths when every one is an untracked file the base commit holds
 	// byte for byte, and base is that commit. Such a worktree is not kept for its changes:
 	// removeOne checks the files again and deletes them, so `git worktree remove` can run
@@ -64,7 +57,6 @@ type heldFile struct {
 	blob string
 }
 
-// survey is what gc reads once per pass and asks every worktree about.
 type survey struct {
 	base          string
 	procs         []procs.Proc
@@ -97,8 +89,6 @@ func (e *Env) takeSurvey() (survey, error) {
 	}, nil
 }
 
-// GC judges every worktree but the main checkout and prints one line for each, then one line
-// for each orphan branch gc owns (gc_branches.go). It changes nothing.
 func (e *Env) GC(out io.Writer) error {
 	judgments, err := e.judgeAll()
 	if err != nil {
@@ -134,8 +124,6 @@ func (e *Env) judgeAll() ([]Judgment, error) {
 	return judgments, nil
 }
 
-// judge applies every test of PLAN.md phase 2 item 1 and keeps every reason that fails, so a
-// kept line says all of why, not just the first.
 func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
 	j := Judgment{Worktree: w}
 	if w.Prunable {
@@ -179,9 +167,6 @@ func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
 		j.Activity = last
 	}
 	absorbed, ancestor := gitx.IsAbsorbed(e.Repo.Primary, w.Head, s.base)
-	// A stopped subagent's commits are kept on its branch, which /land-worktrees lands from
-	// refs/heads, so its worktree can go whether or not the base holds them yet. A detached
-	// HEAD has no branch to keep them, so it gets no such pass (F1, 2026-10-16).
 	keptOnBranch := stopped && w.Branch != ""
 	if !absorbed && !keptOnBranch {
 		if w.Branch != "" {
@@ -295,8 +280,6 @@ func (s survey) quietFor(path string) (time.Duration, bool, string) {
 	return max(s.quiet, s.unmarkedQuiet), false, fmt.Sprintf("a subagent worktree with no stop marker waits %d hours", int(s.unmarkedQuiet.Hours()))
 }
 
-// stoppedReason is the removable line for a stopped subagent whose branch keeps its commits;
-// judge never reaches it for a detached HEAD.
 func stoppedReason(base, branch string) string {
 	return "stopped subagent, clean and idle; branch " + branch + " is kept, with commits " + base + " does not hold"
 }
@@ -397,8 +380,6 @@ func (e *Env) GCApply(out io.Writer) error {
 		}
 	}
 	_, _ = fmt.Fprintf(out, "%d of %d removed\n", removed, len(judgments))
-	// After the worktrees, so a branch whose worktree this pass removed is judged as the orphan
-	// it now is.
 	if err := e.applyBranches(out); err != nil {
 		failures = append(failures, err)
 	}
@@ -428,8 +409,6 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 	if ok, err := e.deleteHeld(out, j); !ok {
 		return false, err
 	}
-	// No --force: git refuses a worktree with tracked changes or untracked files, a second
-	// guard behind the re-check above. Ignored files go with the directory.
 	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", j.Worktree.Path); err != nil {
 		reason := "git worktree remove refused: " + err.Error()
 		if len(j.held) > 0 {
@@ -454,9 +433,6 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 	return true, nil
 }
 
-// deleteHeld checks every held file of j once more, right before the delete, and keeps the
-// worktree whole when any one changed since the re-judge. Only then does it delete them, one
-// file at a time and never recursively, so nothing but a file the base holds can go.
 func (e *Env) deleteHeld(out io.Writer, j Judgment) (bool, error) {
 	for _, h := range j.held {
 		blob, err := gitx.HeldBlob(j.Worktree.Path, j.base, h.path)
@@ -478,10 +454,6 @@ func (e *Env) deleteHeld(out io.Writer, j Judgment) (bool, error) {
 	return true, nil
 }
 
-// RemoveDead removes the one worktree at path when gc judges it removable, or prunes it when its
-// directory is gone. It judges the worktree again at the moment of removal, never forces, and
-// refuses any path that is not a worktree of this repository or is not dead. The hive page calls
-// it from its remove button; path is absolute, or relative to the main checkout.
 func (e *Env) RemoveDead(out io.Writer, path string) error {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(e.Repo.Primary, path)
@@ -522,7 +494,6 @@ func (e *Env) RemoveDead(out io.Writer, path string) error {
 	}
 }
 
-// rejudge reads the worktree list, the base and the processes again and judges w alone.
 func (e *Env) rejudge(w gitx.Worktree) (Judgment, error) {
 	s, err := e.takeSurvey()
 	if err != nil {
@@ -548,8 +519,6 @@ func (e *Env) printLine(out io.Writer, verdict Verdict, w gitx.Worktree, reason 
 	_, _ = fmt.Fprintf(out, "%-26s %-44s %s\n", verdict, e.display(w.Path), reason)
 }
 
-// display shows a worktree under the main checkout by its relative path, which is how the
-// config names them, and any other by its absolute path.
 func (e *Env) display(path string) string {
 	if rel, err := filepath.Rel(e.Repo.Primary, path); err == nil && !strings.HasPrefix(rel, "..") {
 		return rel

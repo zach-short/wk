@@ -16,8 +16,6 @@ func TestGatesDefaults(t *testing.T) {
 	}
 }
 
-// The live ezhomesteading file opens [gates.env] before any other gates key, so the [gates]
-// table and the [[gates.run]] entries come after it; the load must take that order.
 func TestGatesSectionIsAdditive(t *testing.T) {
 	cfg, _, err := Load(write(t, `
 [gates.env]
@@ -74,7 +72,6 @@ func TestGatesValidation(t *testing.T) {
 			t.Errorf("%q loaded; want a refusal", body)
 		}
 	}
-	// Row 15 (row 5's N2 and the timeout): each refusal names the entry it refuses.
 	const vet = "[[gates.run]]\nname = \"vet\"\nrun = [\"go\", \"vet\"]\n"
 	for _, tc := range []struct{ body, want string }{
 		{vet + "needs_env = [\"\"]", "gates.run[0].needs_env[0] (vet)"},

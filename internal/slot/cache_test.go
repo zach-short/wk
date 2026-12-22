@@ -13,9 +13,6 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// cacheFixture is a throwaway repository named demo, a WK_HOME with a machine file and a slots
-// file, and a counter file outside the repository, so a run that counts itself does not change
-// the tree it is keyed on.
 type cacheFixture struct {
 	t       *testing.T
 	repo    testrepo.Fixture
@@ -49,13 +46,10 @@ func newCacheFixture(t *testing.T, slotsTOML string) cacheFixture {
 	return cacheFixture{t: t, repo: repo, counter: filepath.Join(repo.Root, "counter")}
 }
 
-// run runs `wk run --slot check` in the repository with env added to the test's own, and
-// returns the exit code and stderr.
 func (f cacheFixture) run(env []string, argv ...string) (int, string) {
 	f.t.Helper()
 	dir := f.t.TempDir()
 	out, errOut := createFile(f.t, filepath.Join(dir, "stdout")), createFile(f.t, filepath.Join(dir, "stderr"))
-	// A caller's own NoCacheEnv or SayStartEnv would turn every hit here into a miss.
 	base := slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, NoCacheEnv+"=") || strings.HasPrefix(kv, SayStartEnv+"=")
 	})
@@ -65,7 +59,6 @@ func (f cacheFixture) run(env []string, argv ...string) (int, string) {
 	return code, readFile(f.t, errOut.Name())
 }
 
-// counted is a command in the "sh" spelling that appends one line to the counter and exits code.
 func (f cacheFixture) counted(code string) []string {
 	return []string{"sh", "-e", "-c", "echo ran >> '" + f.counter + "'; exit " + code}
 }
@@ -115,7 +108,7 @@ func TestCacheSkipsAPassOnTheSameTree(t *testing.T) {
 func TestCacheRunsAgainWhenTheKeyChanges(t *testing.T) {
 	cases := []struct {
 		name   string
-		change func(f cacheFixture) []string // returns the env of the second run
+		change func(f cacheFixture) []string
 	}{
 		{"tracked file", func(f cacheFixture) []string { f.repo.Write(t, "web/page.ts", "export const page = 2;\n"); return nil }},
 		{"untracked file", func(f cacheFixture) []string { f.repo.Write(t, "web/new.ts", "new\n"); return nil }},
@@ -162,7 +155,6 @@ func TestCacheNeverStoresAFailure(t *testing.T) {
 
 func TestCacheOnlyForASpellingThatOptsIn(t *testing.T) {
 	f := newCacheFixture(t, cacheSlotsTOML)
-	// "sh -c" is longer than "sh" and has no cache key, so it decides.
 	argv := []string{"sh", "-c", "echo ran >> '" + f.counter + "'"}
 	f.run(nil, argv...)
 	f.run(nil, argv...)

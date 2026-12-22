@@ -1,5 +1,3 @@
-// Package wk makes warm workspaces: git worktrees whose dependency trees are copy-on-write
-// clones of a template's.
 package wk
 
 import (
@@ -20,27 +18,18 @@ import (
 )
 
 type Env struct {
-	Repo  gitx.Repo
-	Cfg   config.Config
-	State string
-	// Refill starts a pool fill that outlives this process. Open leaves it nil, so a library
-	// caller or a test never forks; the command line sets it to a detached `wk pool fill`.
-	Refill func()
-	// WKExe is the wk binary a gate is routed through, by `wk run --slot`, when the slots file
-	// recognises its command (PD-10). Open leaves it "", and the gate then runs as it is; the
-	// command line sets it for the landing worker.
-	WKExe string
-	home  string
-	log   *syncWriter
-	clock func() time.Time
-	sleep func(time.Duration)
-	// gateAfter is the clock that kills a gate past its timeout, copied into each gate by
-	// gateList. Open leaves it nil, which is time.AfterFunc; tests only.
+	Repo      gitx.Repo
+	Cfg       config.Config
+	State     string
+	Refill    func()
+	WKExe     string
+	home      string
+	log       *syncWriter
+	clock     func() time.Time
+	sleep     func(time.Duration)
 	gateAfter func(time.Duration, func()) gate.Timer
 }
 
-// Open resolves the repository holding dir and reads its config from home/<repo>.toml. All
-// progress goes to log; stdout belongs to the caller, which prints one path there.
 func Open(home, dir string, log io.Writer) (*Env, error) {
 	if !filepath.IsAbs(home) {
 		return nil, fmt.Errorf("%q is relative; wk takes absolute paths only", home)
@@ -53,8 +42,6 @@ func Open(home, dir string, log io.Writer) (*Env, error) {
 	return openRepo(home, repo, log)
 }
 
-// openRepo is Open for a repository already resolved: the hook resolves it under the admin lock
-// before it opens its Env, and need not do it twice.
 func openRepo(home string, repo gitx.Repo, log io.Writer) (*Env, error) {
 	path := filepath.Join(home, repo.Name+".toml")
 	cfg, found, err := config.Load(path)
@@ -71,8 +58,6 @@ func openRepo(home string, repo gitx.Repo, log io.Writer) (*Env, error) {
 	return e, nil
 }
 
-// Resolve is gitx.Resolve under the admin lock, for a command that needs the repository without
-// an Env. A wait notice goes to log, never to stdout.
 func Resolve(home, dir string, log io.Writer) (gitx.Repo, error) {
 	say := lineTo(log, "wk: ")
 	return resolveGuarded(home, dir, say, say)
@@ -110,8 +95,6 @@ func resolveGuarded(home, dir string, wait, note func(string)) (gitx.Repo, error
 	return gitx.Repo{Primary: list[0].Path, CommonDir: common, Name: name}, nil
 }
 
-// repoName is the Name gitx.Resolve gives, from `git rev-parse --git-common-dir` alone: it does
-// not read the other worktrees, so a half-made sibling cannot fail it.
 func repoName(dir string) (string, error) {
 	common, err := commonDir(dir)
 	if err != nil {
@@ -124,9 +107,6 @@ func commonDir(dir string) (string, error) {
 	return gitx.Run(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
-// adminWaitBound bounds how long a reader or the hook fallback waits for the admin lock. A
-// holder keeps it for one git call, so a longer wait means a stuck holder, and the caller must
-// still go on.
 var adminWaitBound = 5 * time.Second
 
 // takeAdminLockBounded takes the admin lock of the state directory for one git call that must
@@ -167,7 +147,6 @@ func release(lock *flock.Lock) {
 	}
 }
 
-// lineTo writes each message to w as one line that starts with prefix.
 func lineTo(w io.Writer, prefix string) func(string) {
 	return func(msg string) { _, _ = fmt.Fprintf(w, "%s%s\n", prefix, msg) }
 }
@@ -262,7 +241,6 @@ func displayDir(rel string) string {
 	return rel
 }
 
-// syncWriter serialises writes: clones report from several goroutines at once.
 type syncWriter struct {
 	mu sync.Mutex
 	w  io.Writer

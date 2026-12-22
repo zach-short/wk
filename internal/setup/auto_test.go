@@ -14,7 +14,6 @@ import (
 
 func TestDefaultsTakeEachOptionsOn(t *testing.T) {
 	dir := monorepo(t)
-	// A second lockfile makes a second install, which the wizard offers but leaves off.
 	if err := os.WriteFile(filepath.Join(dir, "go.sum"), []byte("sum"), 0o644); err != nil {
 		t.Fatal(err)
 	}

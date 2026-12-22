@@ -6,8 +6,6 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// Row 45: the template's first add, and the list right before it, meet a half-made sibling the
-// way a wk new does, so the refresh waits for the admin lock instead of dying.
 func TestTemplateRefreshWaitsForAHalfMadeSibling(t *testing.T) {
 	f := testrepo.New(t)
 	log := &lockedBuffer{}

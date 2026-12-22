@@ -16,14 +16,10 @@ import (
 	"github.com/zach-short/wk/internal/settings"
 )
 
-// Doctor is `wk doctor`: the setup of every repository with a config under home.
 type Doctor struct {
 	Repos []RepoHealth `json:"repos"`
 }
 
-// RepoHealth is one repository's setup. A nil FolderExists or HooksInstalled means wk cannot
-// tell, which is not the same as no: only the scheduled file says where a main checkout is.
-// Fix is empty when the setup is whole.
 type RepoHealth struct {
 	Name              string     `json:"name"`
 	Path              string     `json:"path"`
@@ -36,8 +32,6 @@ type RepoHealth struct {
 	Fix               string     `json:"fix"`
 }
 
-// ReadDoctor only reads: it takes no lock, runs no git and, unlike Open, makes no state
-// directory. A home that does not exist configures nothing.
 func ReadDoctor(home string) (Doctor, error) {
 	d := Doctor{Repos: []RepoHealth{}}
 	entries, err := os.ReadDir(home)
@@ -100,8 +94,6 @@ func readScheduled(state string) (primary string, scheduled bool, err error) {
 	return strings.TrimSuffix(string(b), "\n"), true, nil
 }
 
-// lastRefresh reads a template.json that does not parse as no refresh, because the refresh that
-// the fix runs writes the file again.
 func lastRefresh(state string) (*time.Time, error) {
 	b, err := os.ReadFile(filepath.Join(state, "template.json"))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -117,8 +109,6 @@ func lastRefresh(state string) (*time.Time, error) {
 	return &s.RefreshedAt, nil
 }
 
-// lastHookCall is the stamp of the last line of hook.log that starts with one: a create also
-// writes its progress there, in lines with no stamp.
 func lastHookCall(state string) (*time.Time, error) {
 	b, err := os.ReadFile(filepath.Join(state, "hook.log"))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -136,8 +126,6 @@ func lastHookCall(state string) (*time.Time, error) {
 	return nil, nil
 }
 
-// readCheckout fills the two fields that need the main checkout. Its error is a settings file wk
-// cannot read, which is that repository's fault to name and no reason to drop the table.
 func (r *RepoHealth) readCheckout() error {
 	if !filepath.IsAbs(r.Path) {
 		r.Path = ""
@@ -163,7 +151,6 @@ type hookGroups map[string][]struct {
 	} `json:"hooks"`
 }
 
-// hooksInstalled says whether the file holds a wk command for each of settings.Entries.
 func hooksInstalled(path string) (bool, error) {
 	b, err := readSource(path)
 	if err != nil || len(b) == 0 {
@@ -195,8 +182,6 @@ func (g hookGroups) runs(en settings.Entry) bool {
 	return false
 }
 
-// fix is the one line a repository needs, in the order the faults block each other: wk init
-// stops on a config that does not load, and needs a checkout to run in.
 func (r RepoHealth) fix(home string, hooksErr error) string {
 	configPath := filepath.Join(home, r.Name+".toml")
 	if _, _, err := config.Load(configPath); err != nil {
@@ -227,8 +212,6 @@ func (r RepoHealth) initCommand() string {
 	return "wk --repo " + shellWord(r.Path) + " init"
 }
 
-// goneFix moves the state aside and deletes nothing, because a config can hold hand-written
-// notes.
 func (r RepoHealth) goneFix(home string) string {
 	archive := filepath.Join(home, "archive")
 	moved := []string{filepath.Join(home, r.Name+".toml"), filepath.Join(home, r.Name)}
@@ -242,7 +225,6 @@ func (r RepoHealth) goneFix(home string) string {
 		r.Path, r.initCommand(), shellWord(archive), strings.Join(moved, " "), shellWord(archive))
 }
 
-// shellWord quotes s when a shell would not read it as one literal word.
 func shellWord(s string) string {
 	if !strings.ContainsAny(s, " \t\n'\"\\$`&|;<>()*?[]#~!{}") {
 		return s

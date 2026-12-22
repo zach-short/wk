@@ -14,18 +14,12 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// The branch pass. judge lets a stopped subagent's worktree go while its unlanded branch stays,
-// and nothing looked at that branch again, so it stayed after it landed: ezhomesteading had 21
-// such worktree-agent-* branches on 2026-10-21. This pass deletes the ones the base now holds.
-
-// BranchJudgment is gc's answer for one local branch that no worktree has checked out.
 type BranchJudgment struct {
 	Branch  string
 	Verdict Verdict
 	Reason  string
 }
 
-// branchSurvey is what the branch pass reads once and asks every branch about.
 type branchSurvey struct {
 	base       string
 	checkedOut map[string]bool
@@ -38,8 +32,6 @@ func (e *Env) takeBranchSurvey() (branchSurvey, error) {
 	if err != nil {
 		return branchSurvey{}, err
 	}
-	// Every entry counts, locked, prunable, template and pool slots too: git refuses to delete
-	// a branch any of them has checked out, and gc never asks it to.
 	checkedOut := map[string]bool{}
 	for _, w := range list {
 		if w.Branch != "" {
@@ -54,7 +46,6 @@ func (e *Env) takeBranchSurvey() (branchSurvey, error) {
 	}, nil
 }
 
-// judgeBranches judges every local branch that gc owns and no worktree has checked out.
 func (e *Env) judgeBranches() ([]BranchJudgment, error) {
 	s, err := e.takeBranchSurvey()
 	if err != nil {
@@ -74,9 +65,6 @@ func (e *Env) judgeBranches() ([]BranchJudgment, error) {
 	return judgments, nil
 }
 
-// ownsBranch says whether gc may delete branch b once it is an orphan: a name the hook or
-// wk new gives, or one a gc.branch_patterns glob matches. The base and the landing ref's branch
-// are never gc's, whatever a pattern says.
 func (e *Env) ownsBranch(b string) bool {
 	if b == e.Cfg.Workspace.Base || "refs/heads/"+b == e.Cfg.Landing.Ref {
 		return false
@@ -92,9 +80,6 @@ func (e *Env) ownsBranch(b string) bool {
 	return false
 }
 
-// fills says whether b is template with its placeholder filled by a non-empty value, which must
-// also match valid when valid is set. The row must be a number, so wk/landing never reads as
-// workspace wk/{row}.
 func fills(template, placeholder, b string, valid *regexp.Regexp) bool {
 	prefix, suffix, ok := strings.Cut(template, placeholder)
 	if !ok || len(b) <= len(prefix)+len(suffix) || !strings.HasPrefix(b, prefix) || !strings.HasSuffix(b, suffix) {
@@ -126,7 +111,6 @@ func (e *Env) judgeBranch(s branchSurvey, b string) BranchJudgment {
 	return j
 }
 
-// unheld says how many commits on ref the base does not hold.
 func (e *Env) unheld(ref, base string) string {
 	out, err := gitx.Run(e.Repo.Primary, "rev-list", "--count", "refs/heads/"+base+".."+ref)
 	if n, convErr := strconv.Atoi(out); err == nil && convErr == nil {
@@ -135,8 +119,6 @@ func (e *Env) unheld(ref, base string) string {
 	return "it has commits " + base + " does not hold"
 }
 
-// refMoved is the time of ref's newest reflog entry. A branch with no reflog has no readable
-// age, and judgeBranch keeps it.
 func refMoved(dir, ref string) (time.Time, error) {
 	out, err := gitx.Run(dir, "reflog", "-1", "--date=unix", "--format=%gd", ref)
 	if err != nil {
@@ -153,7 +135,6 @@ func refMoved(dir, ref string) (time.Time, error) {
 	return time.Unix(sec, 0), nil
 }
 
-// gcBranches is the dry run of the branch pass. It prints nothing when no branch is an orphan.
 func (e *Env) gcBranches(out io.Writer) error {
 	judgments, err := e.judgeBranches()
 	if err != nil || len(judgments) == 0 {
@@ -170,9 +151,6 @@ func (e *Env) gcBranches(out io.Writer) error {
 	return nil
 }
 
-// applyBranches deletes every orphan branch gc judges removable, judging each again at the
-// moment of deletion. A refusal from git is a kept line, as it is for a worktree's branch in
-// removeOne, not a failure of the pass.
 func (e *Env) applyBranches(out io.Writer) error {
 	judgments, err := e.judgeBranches()
 	if err != nil || len(judgments) == 0 {

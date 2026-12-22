@@ -8,21 +8,11 @@ import (
 )
 
 var (
-	ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-	// A position at the start of a line: path:line:col (go, golangci-lint,
-	// tsc --pretty) or path(line,col) (tsc without --pretty). The column is
-	// optional in the colon form, and the path may hold spaces; the existence
-	// check drops a false match. tsc --pretty puts " - error" after the column,
-	// so the position may end in a colon, a space or the line's end.
-	position = regexp.MustCompile(`^(.+?)(?::\d+(?::\d+)?(?::|\s|$)|\(\d+,\d+\))`)
-	// madge numbers each cycle: "1) a.ts > b.ts".
+	ansi        = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	position    = regexp.MustCompile(`^(.+?)(?::\d+(?::\d+)?(?::|\s|$)|\(\d+,\d+\))`)
 	madgeNumber = regexp.MustCompile(`^\d+\)\s+`)
 )
 
-// Paths returns the root-relative paths of existing files that a gate's output
-// names, deduplicated in first-seen order. Paths outside root are dropped, and
-// so is any name that is not a file under root, which is what keeps the loose
-// "a path alone on a line" form (gofmt -l, eslint's stylish headers) honest.
 func Paths(root string, output []byte) []string {
 	roots := []string{root}
 	if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
@@ -59,8 +49,6 @@ func candidates(line string) []string {
 	return []string{strings.TrimSpace(line)}
 }
 
-// underRoot makes a candidate root-relative and keeps it only when it names a
-// file that exists under one of roots (root and its resolved form).
 func underRoot(roots []string, name string) (string, bool) {
 	for _, r := range roots {
 		rel := filepath.Clean(name)

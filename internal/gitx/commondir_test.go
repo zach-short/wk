@@ -13,8 +13,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// CommonDir must give git's own answer wherever it gives one, because the hook names the slots
-// file by it; git is the oracle here.
 func TestCommonDirMatchesGit(t *testing.T) {
 	f := testrepo.New(t)
 	wt := filepath.Join(f.Root, "wt")
@@ -47,7 +45,6 @@ func TestCommonDirMatchesGit(t *testing.T) {
 	}
 }
 
-// Where the files leave the answer open, CommonDir says so and the caller asks git.
 func TestCommonDirLeavesTheOpenCasesToGit(t *testing.T) {
 	f := testrepo.New(t)
 	outside := t.TempDir()
@@ -76,11 +73,6 @@ func TestCommonDirLeavesTheOpenCasesToGit(t *testing.T) {
 	}
 }
 
-// Row 22 audit B1: git checks at each level whether the directory is itself a git directory, and
-// resolves a relative commondir on disk. A git directory found that way goes to git; a commondir
-// reached through a symbolic link must give git's answer or none. Each case is checked against
-// git: where git answers, CommonDir gives the same answer or leaves it to git; where git fails,
-// CommonDir must not answer.
 func TestCommonDirAgreesWithGitOnGitDirectoriesAndLinks(t *testing.T) {
 	f := testrepo.New(t)
 	inner := filepath.Join(f.Repo, "inner.git")
@@ -104,8 +96,6 @@ func TestCommonDirAgreesWithGitOnGitDirectoriesAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Row 22 second audit B: an inner repository whose .git fails git's own test of a git
-	// directory. Git skips it and names the outer repository.
 	broken := map[string]func(gitdir string) error{
 		"garbage-head": func(g string) error { return os.WriteFile(filepath.Join(g, "HEAD"), []byte("garbage\n"), 0o644) },
 		"head-dir": func(g string) error {

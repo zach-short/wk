@@ -23,19 +23,19 @@ import (
 // and can lose bytes at exit.
 type RunOptions struct {
 	Class                 string
-	Trim                  []string // relative to the git top level of Dir; refused when absolute or with ".."
+	Trim                  []string
 	Keep                  bool
-	TrimAllowed           bool   // false in the main checkout, the template and a pool slot (SB-12); the caller decides
-	Dir                   string // the working directory of the command
-	Home                  string // WK_HOME
+	TrimAllowed           bool
+	Dir                   string
+	Home                  string
 	Stdin, Stdout, Stderr *os.File
 	Env                   []string
-	MemFree               func() (mb int, err error) // nil means read vm_stat (SB-19)
+	MemFree               func() (mb int, err error)
 }
 
 const (
 	exitUsage         = 2
-	exitTempFail      = 75 // EX_TEMPFAIL, when slots.max_wait_seconds runs out (SB-19)
+	exitTempFail      = 75
 	exitNotExecutable = 126
 	exitNotFound      = 127
 	heldEnv           = "WK_SLOT_HELD"
@@ -59,13 +59,9 @@ type runner struct {
 	waited    time.Duration
 	memWarned bool
 	sayStart  bool
-	cache     *gateCache // nil when the gate cache does not apply (row 33)
+	cache     *gateCache
 }
 
-// Run executes argv under a place of opts.Class and returns the exit status for os.Exit.
-// On a child death by SIGINT, SIGTERM, SIGHUP or SIGKILL it resets its handler and kills itself
-// with that signal, so it does not return (SB-8). It loads the machine file from opts.Home itself,
-// so every fail-open path of SB-9 lives inside it.
 func Run(opts RunOptions, argv []string) int {
 	r := newRunner(opts, argv)
 	if err := r.checkArgs(); err != nil {
@@ -118,8 +114,6 @@ func (r *runner) checkArgs() error {
 	return checkTrim(r.opts.Trim)
 }
 
-// resolve finds the command as the shell would, in the PATH of the command's own environment and
-// relative to its own directory, so a typo fails before the run waits for a place.
 func (r *runner) resolve() (string, int) {
 	name := r.argv[0]
 	path, err := lookPath(name, r.dir, r.pathEnv())
@@ -144,7 +138,6 @@ func (r *runner) pathEnv() string {
 	return defaultPath
 }
 
-// envValue reads key the way os/exec builds the child's environment: the last entry wins.
 func envValue(env []string, key string) (string, bool) {
 	for i := len(env) - 1; i >= 0; i-- {
 		if v, ok := strings.CutPrefix(env[i], key+"="); ok {
@@ -193,7 +186,6 @@ var caught = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscal
 func catchSignals() chan os.Signal {
 	c := make(chan os.Signal, 16)
 	for _, s := range caught {
-		// A signal the shell set to ignored stays ignored, so the command inherits it unchanged.
 		if !signal.Ignored(s) {
 			signal.Notify(c, s)
 		}
@@ -204,8 +196,6 @@ func catchSignals() chan os.Signal {
 	return c
 }
 
-// admit takes a place for the run, or decides it runs without one. ended is true when the run
-// ends here, because the wait ran out or a signal came while it waited.
 func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 	if r.opts.Class == "" || r.nested() {
 		return 0, false
@@ -226,8 +216,6 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 	return r.queueUp(m, sigs)
 }
 
-// nested is true under another wk run of any class: a heavy holder waiting for a check place
-// while a check holder waits for heavy would deadlock (SB-11).
 func (r *runner) nested() bool {
 	v, _ := envValue(r.env, heldEnv)
 	return v != ""
@@ -257,9 +245,6 @@ func (r *runner) memFree() func() (int, error) {
 	return vmStatFreeMB
 }
 
-// wait queues the run and polls until it holds a place (SB-5). It returns an outcome instead
-// when the run ends while it waits, and an error when the queue itself fails, so the run goes
-// on unslotted. The ticket is gone by the time it returns.
 func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*place, *outcome, error) {
 	if err := q.prepare(); err != nil {
 		return nil, nil, err
@@ -287,9 +272,6 @@ func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*p
 	}
 }
 
-// notePass prints what a waiter owes (SB-10): nothing when the first pass takes a place, one
-// line as the wait starts and one as the place is taken after it. A failed memory reading is
-// reported once per run (SB-19).
 func (r *runner) notePass(q queue, st waitState, pass int, admitted bool) {
 	switch {
 	case admitted && pass > 0:
@@ -335,9 +317,6 @@ func (rec record) describe(now time.Time) string {
 	return fmt.Sprintf("pid %d in %s (%s, %s)", rec.PID, rec.Workspace, rec.Command, now.Sub(rec.Start).Round(time.Second))
 }
 
-// pause sleeps until the next pass. It ends the wait when slots.max_wait_seconds runs out or a
-// signal comes; the caller's deferred cancel then removes the ticket, and the places stay as
-// they were (SB-7, SB-19).
 func (r *runner) pause(q queue, st waitState, start time.Time, maxWait time.Duration, sigs <-chan os.Signal) *outcome {
 	d := st.interval(q.capacity)
 	if maxWait > 0 {
@@ -368,7 +347,6 @@ func (r *runner) unslotted(dir, reason string) {
 	r.logError(dir, reason)
 }
 
-// warn reports a failure that does not change how the command runs.
 func (r *runner) warn(reason string) {
 	r.say("%s", reason)
 	dir := r.slotsDir
@@ -388,10 +366,6 @@ func (r *runner) logError(dir, reason string) {
 	}
 }
 
-// runChild runs the command with wk run's own descriptors, in wk run's own process group, so a
-// stop that signals the shell's group still reaches it (SB-6). The place's lock file is opened
-// close-on-exec, as Go opens every file, so the place belongs to wk run alone and a server the
-// command leaves running never holds it.
 func (r *runner) runChild(path string, sigs <-chan os.Signal) (*os.ProcessState, time.Duration, error) {
 	cmd := r.command(path)
 	start := time.Now()
@@ -423,7 +397,6 @@ func (r *runner) command(path string) *exec.Cmd {
 	return cmd
 }
 
-// forward sends each caught signal to the command's pid, never to the group (SB-7).
 func forward(p *os.Process, sigs <-chan os.Signal, done <-chan struct{}, stdin *os.File) {
 	for {
 		select {
@@ -471,8 +444,6 @@ func (r *runner) finish(ps *os.ProcessState, ran time.Duration, err error) int {
 	return o.exit()
 }
 
-// storePass records a pass in the gate cache. A failure to store is reported and changes
-// nothing about the run's own exit.
 func (r *runner) storePass(o outcome, ran time.Duration) {
 	if r.cache == nil || o.code != 0 || o.signal != 0 {
 		return
@@ -489,7 +460,6 @@ func (r *runner) release() {
 	}
 }
 
-// logRun appends the run to runs.log (SB-10), which `wk slots` and the live proof read.
 func (r *runner) logRun(o outcome, ran time.Duration) {
 	if r.slotsDir == "" {
 		return
@@ -503,8 +473,6 @@ func (r *runner) logRun(o outcome, ran time.Duration) {
 
 func noTabs(s string) string { return strings.ReplaceAll(s, "\t", " ") }
 
-// formatCommand quotes only the words a shell would need quoted, so a log line reads like the
-// command that was typed.
 func formatCommand(argv []string) string {
 	words := make([]string, len(argv))
 	for i, a := range argv {
@@ -516,10 +484,9 @@ func formatCommand(argv []string) string {
 	return strings.Join(words, " ")
 }
 
-// outcome is how the command ended, as the shell reports it.
 type outcome struct {
-	code   int            // the exit code, or 128 plus the signal for a death wk run cannot copy
-	signal syscall.Signal // set when wk run must die of the same signal (SB-8)
+	code   int
+	signal syscall.Signal
 }
 
 func outcomeOf(ps *os.ProcessState) outcome {

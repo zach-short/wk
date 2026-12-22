@@ -10,8 +10,6 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// wk submit prints the id alone on stdout; the landing commands refuse a bad argument list
-// with a usage error, never a move.
 func TestSubmitPrintsOnlyTheIDAndLandParsesItsFlags(t *testing.T) {
 	f := testrepo.New(t)
 	t.Setenv("WK_HOME", f.Home)

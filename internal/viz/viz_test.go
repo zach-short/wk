@@ -108,8 +108,6 @@ func TestOtherHostsAreRefused(t *testing.T) {
 	}
 }
 
-// Every asset the page names must be embedded and served as an image, and the artwork together
-// stays under the 3 MB budget.
 func TestHandlerServesEveryAssetThePageNames(t *testing.T) {
 	h := Handler(func(io.Writer) error { return nil }, noRemove)
 	page := get(t, h, "/").Body.String()
@@ -143,7 +141,6 @@ func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	return send(t, h, path, "", nil)
 }
 
-// send makes a request as the page would: from this machine, with the given headers and body.
 func send(t *testing.T, h http.Handler, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	method := http.MethodGet

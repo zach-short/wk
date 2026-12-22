@@ -1,4 +1,3 @@
-// Package gitx runs git and resolves which repository a command is about.
 package gitx
 
 import (
@@ -43,17 +42,12 @@ func output(dir string, args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 
-// Repo is one repository as wk sees it: the main checkout every relative config path hangs
-// from, and the name its config file is read under.
 type Repo struct {
 	Primary   string
 	CommonDir string
 	Name      string
 }
 
-// Resolve finds the repository that holds dir, which must be absolute. Any worktree of a
-// repository resolves to the same Repo, because the answer comes from the common git
-// directory, not from dir itself.
 func Resolve(dir string) (Repo, error) {
 	if !filepath.IsAbs(dir) {
 		return Repo{}, fmt.Errorf("%q is relative; wk takes absolute paths only", dir)
@@ -86,7 +80,6 @@ func mainCheckout(dir string) (string, error) {
 	return path, nil
 }
 
-// Worktree is one entry of `git worktree list --porcelain`.
 type Worktree struct {
 	Path       string
 	Head       string
@@ -141,7 +134,6 @@ func Commit(dir, rev string) (string, error) {
 	return Run(dir, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 }
 
-// Blob is the object a path holds at rev, or "" when rev does not hold the path.
 func Blob(dir, rev, path string) (string, error) {
 	out, err := Run(dir, "rev-parse", "--verify", "--quiet", rev+":"+path)
 	if err != nil {
@@ -178,8 +170,6 @@ func DirtyPaths(dir string) ([]string, error) {
 	return paths, nil
 }
 
-// Untracked lists the untracked files in dir that are not ignored: the second half of
-// DirtyPaths, by the same command, so gc can tell an untracked path from a tracked edit.
 func Untracked(dir string) ([]string, error) {
 	return nulList(dir, "ls-files", "--others", "--exclude-standard", "-z")
 }
@@ -266,9 +256,6 @@ func storedAs(dir, blob, abs string) bool {
 	return err == nil && bytes.Equal(stored, disk)
 }
 
-// fileBlob is the blob of a regular file (mode 100644 or 100755) at exactly rel in rev, or "",
-// and whether its mode is 100755. --literal-pathspecs keeps a name with a glob character from
-// matching other paths.
 func fileBlob(dir, rev, rel string) (string, bool, error) {
 	out, err := Run(dir, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", rel)
 	if err != nil {
@@ -286,16 +273,11 @@ func fileBlob(dir, rev, rel string) (string, bool, error) {
 	return fields[2], fields[0] == "100755", nil
 }
 
-// IsAncestor says whether commit is already in into's history.
 func IsAncestor(dir, commit, into string) bool {
 	_, err := Run(dir, "merge-base", "--is-ancestor", commit, into)
 	return err == nil
 }
 
-// IsAbsorbed is lib.sh is_absorbed: everything on commit is already in into, because it is an
-// ancestor, or because merging it would change nothing (the work landed by a squash merge, a
-// cherry-pick or a copy). Any git failure answers false, as it does there. ancestor reports
-// which of the two held, for BD-11.
 func IsAbsorbed(dir, commit, into string) (absorbed, ancestor bool) {
 	if IsAncestor(dir, commit, into) {
 		return true, true
@@ -312,8 +294,6 @@ func IsAbsorbed(dir, commit, into string) (absorbed, ancestor bool) {
 	return first == tree, false
 }
 
-// GitDir is the worktree's private git directory, where markers live out of sight of the
-// working tree and of `git status`.
 func GitDir(dir string) (string, error) {
 	return Run(dir, "rev-parse", "--absolute-git-dir")
 }

@@ -1,5 +1,3 @@
-// Package theme holds the colors the terminal views share: the Bioluminescent direction of the
-// hive page, in light and dark.
 package theme
 
 import "github.com/charmbracelet/lipgloss"

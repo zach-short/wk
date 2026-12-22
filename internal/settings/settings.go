@@ -1,9 +1,3 @@
-// Package settings adds and removes wk's hook entries, and the permission twins of the gates its
-// hook wraps, in a Claude Code settings file.
-//
-// The file is shared: it holds the owner's permission list and keys other tools merge in, such
-// as personal-config's availableModels. So every edit keeps each other key, in its order, and
-// only ever touches the entries wk owns (BD-8).
 package settings
 
 import (
@@ -52,7 +46,6 @@ var Entries = []Entry{
 // of SLOTS-PLAN.md checks.
 const guard = " || true"
 
-// leaseVerb starts the lease hook's verb; the main checkout's path follows it.
 const leaseVerb = "hook lease --repo "
 
 // LeaseEntries are the two PreToolUse entries of the lease hook for the repository whose main
@@ -68,12 +61,10 @@ func LeaseEntries(primary string) []Entry {
 	}
 }
 
-// Command is the hook command that runs verb on the wk binary at exe.
 func Command(exe, verb string) string {
 	return quote(exe) + " " + verb
 }
 
-// quote single-quotes s for the shell when it holds a character the shell would read.
 func quote(s string) string {
 	if strings.ContainsAny(s, " '\"\\$`") {
 		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -88,18 +79,11 @@ func (en Entry) command(exe string) string {
 	return Command(exe, en.Verb)
 }
 
-// hookGroup is one element of an event's list. The matcher comes first, as Claude Code's own
-// files write it, and the hook stays a map, whose sorted keys are the bytes earlier wk versions
-// wrote, so a reinstall over their entries changes nothing.
 type hookGroup struct {
 	Matcher string           `json:"matcher,omitempty"`
 	Hooks   []map[string]any `json:"hooks"`
 }
 
-// Install makes path hold exactly one wk entry for each of Entries and extra, running the wk
-// binary at exe; a wk entry of an event that is in neither is removed. It refuses a file that is
-// not a JSON object, and another tool's hook on a Sole event. changed is false when the file
-// already held those entries.
 func Install(path, exe string, extra ...Entry) (changed bool, err error) {
 	all := append(slices.Clone(Entries), extra...)
 	return edit(path, func(root *object) error {
@@ -114,7 +98,6 @@ func Install(path, exe string, extra ...Entry) (changed bool, err error) {
 	})
 }
 
-// events lists the events of entries once each, in first-seen order.
 func events(entries []Entry) []string {
 	var out []string
 	for _, en := range entries {
@@ -125,8 +108,6 @@ func events(entries []Entry) []string {
 	return out
 }
 
-// put replaces wk's hooks on event with one group for each of entries on that event, after
-// every other tool's.
 func put(hooks *object, event string, entries []Entry, exe string) error {
 	kept, err := withoutWK(hooks.get(event), event)
 	if err != nil {
@@ -156,8 +137,6 @@ func (en Entry) group(exe string) (json.RawMessage, error) {
 	return marshal(hookGroup{Matcher: en.Matcher, Hooks: []map[string]any{hook}})
 }
 
-// Uninstall removes wk's entries from every event and every permission twin from allow, ask and
-// deny (SB-17), and leaves every other hook and rule. A missing file is no change.
 func Uninstall(path string) (changed bool, err error) {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return false, nil
@@ -187,8 +166,6 @@ func dropWK(hooks *object) error {
 	return nil
 }
 
-// edit applies change to the root object of path and writes the file only when its JSON
-// changed. A file that does not exist and would come out empty is not created.
 func edit(path string, change func(root *object) error) (bool, error) {
 	before, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
@@ -211,7 +188,6 @@ func edit(path string, change func(root *object) error) (bool, error) {
 	return true, writeAtomic(path, after)
 }
 
-// withoutWK reads an event's groups and drops wk's hooks from each, and every group left empty.
 func withoutWK(raw json.RawMessage, event string) ([]json.RawMessage, error) {
 	var groups []json.RawMessage
 	if raw != nil {
@@ -276,7 +252,6 @@ func IsWK(command string) bool {
 	return false
 }
 
-// runsWK says whether rest, the part of a hook command before its verb, is the wk binary.
 func runsWK(rest string) bool {
 	words := strings.Fields(rest)
 	for len(words) > 1 && strings.Contains(words[0], "=") {
@@ -308,7 +283,6 @@ func writeAtomic(path string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// object is a JSON object that keeps its keys in file order, which encoding/json's maps lose.
 type object []member
 
 type member struct {
@@ -316,8 +290,6 @@ type member struct {
 	value json.RawMessage
 }
 
-// parseObject reads a JSON object. Empty or blank input is an empty object, as a settings file
-// that does not exist yet is.
 func parseObject(data []byte) (object, error) {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return object{}, nil
@@ -357,9 +329,6 @@ func (o object) get(key string) json.RawMessage {
 	return nil
 }
 
-// within replaces key's object with what change makes of it, and leaves the key's bytes alone
-// when change made nothing new. A missing key reads as an empty object, and an emptied object is
-// removed rather than kept.
 func (o *object) within(key string, change func(*object) error) error {
 	before := o.get(key)
 	inner, err := parseObject(before)
@@ -376,8 +345,6 @@ func (o *object) within(key string, change func(*object) error) error {
 	return o.setOrRemove(key, inner)
 }
 
-// setOrRemove sets key to value, in place when the key exists and at the end when it does not,
-// or removes key when value is an empty list or object.
 func (o *object) setOrRemove(key string, value any) error {
 	data, err := marshal(value)
 	if err != nil {

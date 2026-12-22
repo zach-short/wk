@@ -13,7 +13,6 @@ const (
 	command = exe + " hook worktree-create"
 )
 
-// The shape of the owner's real file: a permission list and personal-config's merged key.
 const shared = `{
   "permissions": {
     "allow": [
@@ -241,8 +240,6 @@ func TestInstallWritesEveryHook(t *testing.T) {
 	}
 }
 
-// SubagentStop is not a single-answer event, so wk's hook sits beside another tool's there and
-// uninstall leaves that one.
 func TestSubagentStopSharesTheEvent(t *testing.T) {
 	p := file(t, `{"hooks":{"SubagentStop":[{"hooks":[{"type":"command","command":"/x/notify.sh"}]}]}}`)
 	if _, err := Install(p, exe); err != nil {

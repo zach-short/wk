@@ -15,7 +15,6 @@ const (
 	check     = exe + " run --slot check -- "
 )
 
-// Spellings of SLOTS-PLAN.md section 3, each with the prefix its class and trim give.
 var gateTwins = []Twin{
 	{Spelling: "bun run build", Prefix: heavyTrim},
 	{Spelling: "next build", Prefix: heavyTrim},
@@ -65,8 +64,6 @@ func wantRules(t *testing.T, path, list string, want ...string) {
 	}
 }
 
-// SB-17's own example: Bash(bun *) in the user's file gains its three wrapped twins in a local
-// file that has no permissions key yet, and the user's and the tracked file are only read.
 func TestTwinsOfBunStar(t *testing.T) {
 	p := file(t, `{"availableModels":["opus"],"hooks":{"SessionStart":[]}}`)
 	dir := filepath.Dir(p)
@@ -99,8 +96,6 @@ func TestTwinsOfAnAskAndADenyRule(t *testing.T) {
 	wantRules(t, p, "deny", bash(heavy+"bun run e2e:*"))
 }
 
-// Section 0.2 proved Bash(/bin/echo PROBE_REWRITTEN:*): an absolute path first, the
-// wildcard last. Both trailing forms appear in the owner's files, and each twin keeps its own.
 func TestTwinSyntax(t *testing.T) {
 	p := file(t, "")
 	twinsInto(t, p, source(t, map[string][]string{"allow": {bash("bun run build:*"), bash("go test *")}}))
@@ -110,8 +105,6 @@ func TestTwinSyntax(t *testing.T) {
 	)
 }
 
-// A deny rule narrower than a spelling still matches commands the hook wraps, so it gets a
-// twin; otherwise the wrapped command would no longer be refused.
 func TestARuleNarrowerThanASpellingGetsATwin(t *testing.T) {
 	p := file(t, "")
 	twinsInto(t, p, source(t, map[string][]string{"deny": {
@@ -138,11 +131,9 @@ func TestARuleThatCoversNoSpellingGetsNoTwin(t *testing.T) {
 		"Bash",
 		"Bash()",
 		"Read(./web/**)",
-		// These already match the wrapped command themselves.
 		bash("* --version"),
 		bash("*"),
 		bash(exe + " run *"),
-		// A twin is never made of a twin.
 		bash(check + "go test *"),
 	} {
 		t.Run(rule, func(t *testing.T) {
@@ -157,8 +148,6 @@ func TestARuleThatCoversNoSpellingGetsNoTwin(t *testing.T) {
 	}
 }
 
-// A twin already there keeps its place, a rule held in two sources gets one twin, and a second
-// run changes no byte.
 func TestATwinAlreadyPresentIsNotDoubled(t *testing.T) {
 	p := file(t, `{"permissions":{"allow":["Bash(bun *)","`+bash(heavy+"bun *")+`","Bash(git diff *)"]}}`)
 	local, _ := os.ReadFile(p)
@@ -177,8 +166,6 @@ func TestATwinAlreadyPresentIsNotDoubled(t *testing.T) {
 	}
 }
 
-// A twin whose original rule is gone is removed at the next install, so revoking the rule
-// revokes the wrapped form too.
 func TestATwinWithoutItsRuleIsRemoved(t *testing.T) {
 	p := file(t, `{"permissions":{"allow":["Bash(git diff *)","`+bash(check+"bun *")+`"],"ask":[]}}`)
 	local, _ := os.ReadFile(p)
@@ -191,9 +178,6 @@ func TestATwinWithoutItsRuleIsRemoved(t *testing.T) {
 	}
 }
 
-// The fixture holds what wk must never change: another tool's hook, the owner's rules with
-// characters json.Marshal would escape, a non-string rule, an empty list, and a rule that names
-// a relative wk, which wk never writes.
 const owners = `{
   "permissions": {
     "allow": [

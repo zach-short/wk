@@ -62,13 +62,11 @@ func TestSlotsFillRingsOutwardWithoutRepeats(t *testing.T) {
 		}
 		seen[[2]int{s.Q, s.R}] = true
 	}
-	// The page sorts by angle atan2(r + q/2, q), so the first cell is the left neighbour.
 	if first := slots[0]; first.Q != -1 || first.R != 0 {
 		t.Errorf("first slot = %+v, want q=-1 r=0", first)
 	}
 }
 
-// fixture counts loads so a test can see that ticks, and only ticks, read again.
 type fixture struct {
 	calls  int
 	report wk.Report
@@ -189,8 +187,6 @@ func TestViewDrawsTheLegendHiveAndDetail(t *testing.T) {
 	}
 }
 
-// The hub sits between its left and right neighbours on one line, and the rows above and below
-// sit half a cell across, as hexagons interlock.
 func TestHoneycombPlacesTheHubInTheMiddle(t *testing.T) {
 	r := sample()
 	r.Worktrees = r.Worktrees[:6]

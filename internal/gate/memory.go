@@ -14,8 +14,6 @@ var (
 	pageCount = regexp.MustCompile(`(?m)^Pages (free|inactive|speculative):\s+(\d+)\.`)
 )
 
-// FreeMB reads vm_stat and returns free plus inactive plus speculative memory
-// in MiB: the pages macOS can hand to a new process without swapping.
 func FreeMB() (int, error) {
 	out, err := exec.Command("vm_stat").Output()
 	if err != nil {
@@ -45,9 +43,6 @@ func parseVMStat(text string) (int, error) {
 	return pages * bytesPerPage / (1 << 20), nil
 }
 
-// WaitForMemory returns once FreeMB is at least min, sampling every sample. It
-// logs one line when it starts to wait and one when it stops, and returns the
-// error of a sample it cannot read rather than wait on a number it lacks.
 func WaitForMemory(min int, sample time.Duration, log io.Writer) error {
 	return waitFor(min, sample, log, FreeMB)
 }

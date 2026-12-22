@@ -12,9 +12,6 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// MarkerName is the file in the template's private git directory that tells wk, and later
-// `wk gc`, that this worktree is the template and never anyone's work (the trial_marker
-// pattern of the land-worktrees lib.sh).
 const MarkerName = "wk-template"
 
 type templateState struct {
@@ -29,9 +26,6 @@ func (e *Env) lockPath() string { return filepath.Join(e.State, "template.lock")
 
 func (e *Env) statePath() string { return filepath.Join(e.State, "template.json") }
 
-// RefreshTemplate moves the template to the base branch's commit and rebuilds what workspaces
-// clone from it. It holds the template lock exclusive throughout, so no clone reads a tree
-// that is being written.
 func (e *Env) RefreshTemplate() error {
 	lock, err := flock.Take(e.lockPath(), true, func() { e.say("waiting for the template lock") })
 	if err != nil {
@@ -41,8 +35,6 @@ func (e *Env) RefreshTemplate() error {
 	return e.refreshLocked(true)
 }
 
-// refreshStale brings a stale template up to date. It judges again once it holds the lock,
-// because another `wk new` may have refreshed the template while this one waited.
 func (e *Env) refreshStale() error {
 	lock, err := flock.Take(e.lockPath(), true, func() { e.say("waiting for the template lock") })
 	if err != nil {
@@ -61,9 +53,6 @@ func (e *Env) refreshStale() error {
 	return e.refreshLocked(full)
 }
 
-// refreshLocked moves the template to the base and runs the post-clone commands; full also
-// runs the build. A light refresh keeps the build cache of the last full one, which the next
-// build in a workspace starts from and only partly rewrites.
 func (e *Env) refreshLocked(full bool) error {
 	commit, err := gitx.Commit(e.Repo.Primary, e.Cfg.Workspace.Base)
 	if err != nil {
@@ -98,9 +87,6 @@ func (e *Env) refreshBlob(commit string) (string, error) {
 	return gitx.Blob(e.Repo.Primary, commit, e.Cfg.Template.RefreshOn)
 }
 
-// placeTemplate makes the template a detached worktree at commit. The base branch is checked
-// out in the main checkout and git refuses a second checkout of a branch, so the template holds
-// the commit detached (BD-3).
 func (e *Env) placeTemplate(dir, commit string) error {
 	wt, found, err := e.findWorktree(dir)
 	if err != nil {
@@ -164,7 +150,6 @@ func (e *Env) findWorktree(dir string) (gitx.Worktree, bool, error) {
 	return gitx.Worktree{}, false, nil
 }
 
-// physical resolves symlinks where it can, so /tmp and /private/tmp compare equal.
 func physical(p string) string {
 	if r, err := filepath.EvalSymlinks(p); err == nil {
 		return r
@@ -227,8 +212,6 @@ func (e *Env) writeState(s templateState) error {
 	return os.Rename(tmp, e.statePath())
 }
 
-// staleNow reads the base branch and says why the template must be refreshed before a clone,
-// or "" when it is fresh. full is true when the refresh must also build.
 func (e *Env) staleNow() (why string, full bool, err error) {
 	base, err := gitx.Commit(e.Repo.Primary, e.Cfg.Workspace.Base)
 	if err != nil {

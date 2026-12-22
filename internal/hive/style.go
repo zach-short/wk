@@ -1,5 +1,3 @@
-// Package hive is the terminal view of the worktree hive: the same verdicts, colors and
-// honeycomb layout as the page wk viz serves, redrawn in place. It only reads.
 package hive
 
 import (
@@ -26,7 +24,6 @@ const (
 	Prunable  Key = "prunable"
 )
 
-// Keys is the legend order, the same as the page's chips.
 var Keys = []Key{Working, Idle, Land, Removable, Skip, Prunable}
 
 var labels = map[Key]string{
@@ -34,11 +31,8 @@ var labels = map[Key]string{
 	Removable: "removable", Skip: "skipped", Prunable: "prunable",
 }
 
-// Label is the text the legend and the detail use.
 func (k Key) Label() string { return labels[k] }
 
-// Short is the text a cell carries under its name, which must fit the cell; the page uses the
-// same words.
 func (k Key) Short() string {
 	if k == Land {
 		return "to land"
@@ -48,7 +42,6 @@ func (k Key) Short() string {
 
 var busy = regexp.MustCompile(`changed \d+ minutes? ago|process is working`)
 
-// StyleOf maps a verdict to its style. A kept worktree with a live session reads as working.
 func StyleOf(it wk.ReportItem) Key {
 	switch it.Verdict {
 	case wk.Removable:
@@ -68,7 +61,6 @@ func StyleOf(it wk.ReportItem) Key {
 	return Idle
 }
 
-// palette is the page's default Bioluminescent direction: its light and dark verdict colors.
 var palette = map[Key]lipgloss.AdaptiveColor{
 	Working:   theme.Green,
 	Idle:      theme.Amber,
@@ -85,7 +77,6 @@ var (
 	rule    = theme.Rule
 )
 
-// cellStyle fills a cell with its verdict color and picks a readable ink for each background.
 func cellStyle(k Key) lipgloss.Style {
 	c := palette[k]
 	return lipgloss.NewStyle().
@@ -95,7 +86,6 @@ func cellStyle(k Key) lipgloss.Style {
 		Align(lipgloss.Center)
 }
 
-// inkFor returns whichever of near-black and near-white has the higher contrast on the fill.
 func inkFor(hex string) string {
 	const dark, light = "#1d1408", "#fffaf0"
 	fill := luminance(hex)
@@ -122,7 +112,6 @@ func luminance(hex string) float64 {
 	return 0.2126*ch(hex[1:3]) + 0.7152*ch(hex[3:5]) + 0.0722*ch(hex[5:7])
 }
 
-// Slot is one cell position in axial hex coordinates; D is its ring, counted from the hub.
 type Slot struct{ Q, R, D int }
 
 // Slots returns the first n positions around the hub, ring by ring and by angle within a ring:

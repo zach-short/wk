@@ -13,7 +13,6 @@ import (
 
 var t0 = time.Date(2026, 10, 24, 6, 0, 0, 0, time.UTC)
 
-// runLine writes a runs.log line for a run that waited wait and ran run, ending at end.
 func runLine(end time.Time, class, exit string, wait, run time.Duration, dir, cmd string) string {
 	return fmt.Sprintf("%s\tclass=%s\tpid=7\texit=%s\twait=%.1fs\trun=%.1fs\tdir=%s\tcmd=%s",
 		end.Format(logTimeLayout), class, exit, wait.Seconds(), run.Seconds(), dir, cmd)
@@ -103,8 +102,6 @@ func timedRuns(t *testing.T, lines ...string) []timedRun {
 	return runs
 }
 
-// Three waits: A from 0 to 10 min, B from 5 to 15, C from 15 to 20, which touches B's end. Two
-// were queued at most at once, the wall time is 20 min, and the agent time is 25 min.
 func TestOverlapSweepsTheWaits(t *testing.T) {
 	t.Parallel()
 	m := time.Minute
@@ -126,8 +123,6 @@ func TestOverlapSweepsTheWaits(t *testing.T) {
 	}
 }
 
-// Two long waits cover 0 to 20 min together. H1 holds a place from -5 to 15 min, H2 from 15 to
-// 25: H1 held 15 min inside them and H2 5, and neither is counted twice for the two waiters.
 func TestLongWaitsRankTheHolders(t *testing.T) {
 	t.Parallel()
 	m := time.Minute
@@ -157,10 +152,10 @@ func TestRepeatsAreReissuesWithinTenMinutes(t *testing.T) {
 	m := time.Minute
 	runs := timedRuns(t,
 		runLine(t0, "check", "1", 0, m, "/w/web", "bunx tsc --noEmit"),
-		runLine(t0.Add(6*m), "check", "0", 4*m, m, "/w/web", "bunx  tsc --noEmit"),              // issued 1 min after: a repeat after a failure
-		runLine(t0.Add(30*m), "check", "0", 0, m, "/w/web", "bunx tsc --noEmit"),                // issued 23 min after: not one
-		runLine(t0.Add(30*m+30*time.Second), "check", "0", 0, m, "/w/web", "bunx tsc --noEmit"), // issued while the last ran
-		runLine(t0.Add(2*m), "check", "0", 0, m, "/other/web", "bunx tsc --noEmit"),             // another directory
+		runLine(t0.Add(6*m), "check", "0", 4*m, m, "/w/web", "bunx  tsc --noEmit"),
+		runLine(t0.Add(30*m), "check", "0", 0, m, "/w/web", "bunx tsc --noEmit"),
+		runLine(t0.Add(30*m+30*time.Second), "check", "0", 0, m, "/w/web", "bunx tsc --noEmit"),
+		runLine(t0.Add(2*m), "check", "0", 0, m, "/other/web", "bunx tsc --noEmit"),
 	)
 	newRoots(t.TempDir()).resolve(runs)
 	rep := repeats(runs)
@@ -172,9 +167,6 @@ func TestRepeatsAreReissuesWithinTenMinutes(t *testing.T) {
 	}
 }
 
-// Row 29: two runs of one command with the same three instants differ only in their exit, and
-// the run issued after them is a repeat of whichever sorts last, so the per-key order must
-// compare the exit, or AfterFailure follows the input order.
 func TestRepeatsOrderRunsWithEqualTimesByExit(t *testing.T) {
 	t.Parallel()
 	m := time.Minute
@@ -299,20 +291,16 @@ func TestDurText(t *testing.T) {
 	}
 }
 
-// tieFixture has a tie in every sorted list: three directories ran the same command for the same
-// time (holders, commands, repeats), and two of the subdirectories have names of equal length.
 func tieFixture(t *testing.T) []string {
 	t.Helper()
 	m := time.Minute
 	var lines []string
 	for _, sub := range []string{"web", "app", "native"} {
 		dir := "/p/ezh/.claude/worktrees/w1/" + sub
-		// Held a place from 0 to 10 min, then issued again 2 min after it ended.
 		lines = append(lines,
 			runLine(t0.Add(10*m), "check", "0", 0, 10*m, dir, "bun run lint"),
 			runLine(t0.Add(13*m), "check", "0", 0, m, dir, "bun run lint"))
 	}
-	// A long wait from 0 to 20 min, so the runs above are holders.
 	return append(lines, runLine(t0.Add(21*m), "check", "0", 20*m, m, "/p/ezh/.claude/worktrees/w2", "go test"))
 }
 
@@ -381,8 +369,6 @@ func TestMissedReasonsWithEqualCountsKeepOneOrder(t *testing.T) {
 	}
 }
 
-// A float sum depends on the order of its terms, so repeats must add the runs of its map in one
-// order: 40 directories with run times that have no exact binary form give one total.
 func TestRepeatsRunSecondsSumInOneOrder(t *testing.T) {
 	t.Parallel()
 	var lines []string

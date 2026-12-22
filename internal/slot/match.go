@@ -12,22 +12,8 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Missed is one gate spelling Rewrite left alone, for missed.log, so the matcher grows from
-// evidence (SB-15). Command is the source text of the simple command that holds the spelling,
-// or the whole line when it does not parse.
 type Missed struct{ Command, Reason string }
 
-// Rewrite inserts "<wkExe> run --slot <class> [--trim <p>]... -- " at the byte offset of each
-// matched simple command's first word (SB-15, every statement position, never in a function
-// body) and changes no other byte. Statement positions include the command of `time` and the
-// commands inside $( ) and backticks; behind env, command and the time utility the insertion
-// goes after the wrapper's words (a gate behind timeout stays a miss), and a `<shell> -c` call
-// is wrapped whole (match_wrappers.go). Text that does not parse comes back unchanged with
-// parseErr set. Each literal spelling left alone is a Missed with its reason.
-//
-// A simple command matches when its first words, after any VAR=value words, are unquoted
-// literals equal to the words of a spelling; the longest spelling wins. A line that already
-// holds a `wk run` is left whole, so a hand-wrapped line and Rewrite's own output never change.
 func Rewrite(command, wkExe string, sf SlotsFile) (out string, changed bool, missed []Missed, parseErr error) {
 	spellings := matchSpellings(sf)
 	if len(spellings) == 0 {
@@ -74,9 +60,7 @@ type matchWalk struct {
 	wrapped   bool
 	// backquotes counts the backtick substitutions around the walk. Inside one the shell reads a
 	// backslash, a backtick and a dollar sign once more before it parses the command.
-	backquotes int
-	// stderrCaptured is the miss reason while the walk is inside a substitution that captures
-	// stderr, and "" otherwise.
+	backquotes     int
 	stderrCaptured string
 	inserts        []matchInsert
 	missed         []Missed
@@ -165,10 +149,6 @@ func (w *matchWalk) call(c *syntax.CallExpr) {
 	g, reason := w.gate(c)
 	switch {
 	case (reason != "" || g.word != nil) && w.stderrCaptured != "":
-		// Row 28, from the row 27 audit N4: inside a substitution that captures stderr no gate
-		// is rewritten whatever else holds it back, so that reason is logged, and wk stats counts
-		// `x=$(timeout 300 sh -c 'go test' 2>&1)` under the capture, not under timeout. Row 29
-		// (N-D): on a line that holds wk run too, where it logged that reason before.
 		w.miss(c, w.stderrCaptured)
 	case reason != "":
 		w.miss(c, reason)
@@ -180,13 +160,6 @@ func (w *matchWalk) call(c *syntax.CallExpr) {
 	}
 }
 
-// words looks inside the words of a non-statement part, where a command can only sit in a
-// substitution. A command substitution holds statements of its own, so they are walked as
-// statements: the insertion lands at the start of a command inside it. wk run writes nothing to
-// stdout, but it writes its waiting, place and trim lines to stderr, so the captured text stays
-// the same only while stderr stays out of the capture; subst makes every gate in a substitution
-// that sends stderr into it a miss. A process substitution stays a miss: its command runs
-// beside the outer one, and wk does not follow what waits for it.
 func (w *matchWalk) words(n syntax.Node) {
 	syntax.Walk(n, func(n syntax.Node) bool {
 		switch n := n.(type) {
@@ -201,9 +174,6 @@ func (w *matchWalk) words(n syntax.Node) {
 	})
 }
 
-// subst walks a substitution's statements. One that sends stderr into its capture anywhere
-// inside (row 22 audit B2: `[ -z "$(bun run lint 2>&1)" ]` would see wk run's lines and turn
-// red) holds every gate in it, nested substitutions included, as a miss.
 func (w *matchWalk) subst(c *syntax.CmdSubst) {
 	if c.Backquotes {
 		w.backquotes++
@@ -268,15 +238,11 @@ func matchStderrToStdout(r *syntax.Redirect) bool {
 	return target == "/dev/stdout" || strings.HasPrefix(target, "/dev/fd/")
 }
 
-// matchFDIs is true when the digits of a redirect's fd number name fd; bash reads 02 and 002
-// as fd 2 (row 22 audit 4).
 func matchFDIs(digits string, fd int) bool {
 	n, err := strconv.Atoi(digits)
 	return err == nil && n == fd && strings.Trim(digits, "0123456789") == ""
 }
 
-// matchFDWord is true for the word of a dup that names a file descriptor: `-`, or digits with
-// an optional trailing `-` that moves the fd (>&2-).
 func matchFDWord(word string) bool {
 	if word == "-" {
 		return true
@@ -306,10 +272,6 @@ func matchExecDups(s *syntax.Stmt) bool {
 	return false
 }
 
-// missAll records every spelling under n with the reason of the outermost place that kept it
-// from being rewritten. Inside a substitution that captures stderr that place is the capture,
-// whose reason call logs over any other (row 29, from the row 28 audit N-D: a function body, a
-// coproc or a process substitution inside such a capture logged its own reason before).
 func (w *matchWalk) missAll(n syntax.Node, reason string) {
 	if w.stderrCaptured != "" {
 		reason = w.stderrCaptured
@@ -326,9 +288,6 @@ func (w *matchWalk) missAll(n syntax.Node, reason string) {
 	})
 }
 
-// unmatched records a spelling in a command whose first words spell none: in the string an
-// `eval` or a `<shell> -c` runs, or after a wrapper word, where gate did not route it. It is
-// for missed.log only (SB-15), under the outer reason when there is one.
 func (w *matchWalk) unmatched(c *syntax.CallExpr, outer string) {
 	reason, ok := w.unmatchedReason(c)
 	if !ok {
@@ -347,25 +306,11 @@ func (w *matchWalk) unmatchedReason(c *syntax.CallExpr) (string, bool) {
 	return w.wrapperReason(c)
 }
 
-// The string a nested shell runs is one word to this parser, so it is searched as text.
 func (w *matchWalk) nestedShellReason(c *syntax.CallExpr) (string, bool) {
 	reason, ok := matchNestedShell(c.Args)
 	return reason, ok && matchMentions(w.text(c.Args[1].Pos(), c.End()), w.spellings)
 }
 
-// A wrapper runs a command made of its later words, so a gate behind one runs unslotted. It is
-// logged, not rewritten, because the wrapper's own options sit between it and the gate; env,
-// command and the time utility are routed when matchWrapped can read every word before the
-// gate. A gate with timeout anywhere before it is logged with matchTimeoutReason, which
-// match_wrappers.go explains. The set is closed on purpose: any word before a spelling would
-// also log `grep eslint`.
-//
-// Row 27 (from the row 25 audit): the gate behind a wrapper may also sit in the string of a
-// `<shell> -c` call or an eval, so `timeout 300 sh -c 'go test'` is logged with
-// matchTimeoutReason; and a quoted wrapper word, `"/usr/bin/time" -p go test`, is logged as a
-// quoted spelling, the reason a quoted gate word gets, since matchWrapped reads plain words only.
-// Row 28: a wrapper name spelled as a relative path (./time, bin/env) is logged with
-// matchRelativeWrapperReason, since matchWrapped reads a bare name or an absolute path only.
 var matchWrappers = map[string]bool{
 	"exec": true, "nohup": true, "nice": true, "env": true, "command": true, "xargs": true,
 	"timeout": true, "gtimeout": true, "time": true, "gtime": true,
@@ -388,12 +333,6 @@ func (w *matchWalk) wrapperReason(c *syntax.CallExpr) (string, bool) {
 	return "", false
 }
 
-// runsGateAt is true when the words of c from i on spell a gate, or are a `<shell> -c` call or
-// an eval whose string runs one. The string is parsed and walked as a line of its own, so a gate
-// counts only where Rewrite would find it: as a command's first words, behind a wrapper, or in a
-// nested string (row 28, from the row 27 audit N3: `timeout 30 sh -c 'echo go test'` runs no
-// gate). Where the string is not plain text or does not parse, its text is searched as before,
-// which errs toward logging.
 func (w *matchWalk) runsGateAt(c *syntax.CallExpr, i int) bool {
 	args := c.Args[i:]
 	if _, _, found := w.lookup(args); found {
@@ -410,12 +349,6 @@ func (w *matchWalk) runsGateAt(c *syntax.CallExpr, i int) bool {
 	return matchMentions(w.text(args[1].Pos(), c.End()), w.spellings)
 }
 
-// nestedRunsGate walks the parsed string of a `<shell> -c` call or an eval behind a wrapper as a
-// line of its own. It is true when the walk finds a gate it would rewrite or log, or a wk run
-// whose later words run one: the walk leaves a wk run alone, but behind a wrapper the bare form
-// `timeout 30 wk run -- go test` is logged, so `timeout 30 sh -c 'wk run -- go test'` is too
-// (row 29, from the row 28 audit N-B). Only runsGateAt reads it; shellGate and
-// nestedShellReason find a gate in a string by text, as before row 29.
 func (w *matchWalk) nestedRunsGate(text string, file *syntax.File) bool {
 	inner := matchWalk{src: text, exe: w.exe, spellings: w.spellings}
 	inner.stmts(file.Stmts)
@@ -433,8 +366,6 @@ func (w *matchWalk) nestedRunsGate(text string, file *syntax.File) bool {
 	return runs
 }
 
-// matchNestedText is the text a `<shell> -c` call or an eval runs, when every word of it is
-// plain text: the string after -c, or eval's words joined by spaces, as eval joins them.
 func matchNestedText(args []*syntax.Word) (string, bool) {
 	if path.Base(args[0].Lit()) == "eval" {
 		words := make([]string, 0, len(args)-1)
@@ -454,15 +385,6 @@ func matchNestedText(args []*syntax.Word) (string, bool) {
 	return matchPlainText(args[at])
 }
 
-// matchWrapperMiss gives timeout's reason first, wherever it sits before the gate, so a gate
-// behind timeout is always counted as one; ./timeout counts too. Then a quoted wrapper word
-// anywhere before the gate, then a wrapper name spelled as a relative path (row 28) or under a
-// home directory (row 29) anywhere before the gate, which matchWrapped does not read. An
-// assignment word is no wrapper word: env X=/a/timeout runs no timeout.
-//
-// Row 29, from the row 28 audit N-D: before it only the first word was checked for quotes, so
-// `env -u X "time" -p go test` was logged after the wrapper env, and an assignment whose value
-// ended in /timeout took timeout's reason. Labels only; no rewrite changed.
 func matchWrapperMiss(name string, before []*syntax.Word) string {
 	words := make([]*syntax.Word, 0, len(before))
 	for _, word := range before {
@@ -524,12 +446,6 @@ func (w *matchWalk) isWKWord(word *syntax.Word) bool {
 	return ok && (v == w.exe || path.Base(v) == "wk")
 }
 
-// holdsWKRun reads the parsed words, never the raw text, so a comment that mentions wk run does
-// not hold the line back. Two words "wk" and "run" in a row count wherever they sit, and so does
-// "wk run" inside one quoted word, whatever punctuation follows it, except in the arguments of a
-// text filter such as grep: agents write `| grep -v '^wk run'` to drop wk's waiting lines, and a
-// pattern never runs. From 2026-10-17 to 2026-10-25, 63 of the 66 lines held back for this reason
-// in ezhomesteading were such filters, so their gates ran unslotted.
 func (w *matchWalk) holdsWKRun(file *syntax.File) bool {
 	found := false
 	syntax.Walk(file, func(n syntax.Node) bool {
@@ -547,8 +463,6 @@ func (w *matchWalk) holdsWKRun(file *syntax.File) bool {
 	return found
 }
 
-// matchTextFilters are the commands whose arguments are patterns and file names: none of them
-// runs an argument as a command. awk and sed are left out, since each can run one.
 var matchTextFilters = map[string]bool{"grep": true, "egrep": true, "fgrep": true, "rg": true}
 
 func matchTextFilter(c *syntax.CallExpr) bool {
@@ -568,9 +482,6 @@ func (w *matchWalk) callHoldsWKRun(c *syntax.CallExpr) bool {
 	return false
 }
 
-// lookup finds the longest spelling the first words spell once quotes and escapes are removed,
-// and reports whether they spell it as plain literals too. Choosing by the unquoted words first
-// keeps a quoted long spelling from being rewritten under a shorter spelling's class.
 func (w *matchWalk) lookup(args []*syntax.Word) (s matchSpelling, literal, ok bool) {
 	for _, s := range w.spellings {
 		if len(args) >= len(s.words) && matchWordsEqual(args, s.words, matchUnquoted) {
@@ -649,7 +560,6 @@ func (w *matchWalk) insert(c *syntax.CallExpr, g matchGate) {
 		w.miss(c, "the wk path or the entry cannot be quoted")
 		return
 	}
-	// call logs a gate inside a capture of stderr before it reaches insert.
 	if w.backquotes > 0 && strings.ContainsAny(prefix, "\\`$") {
 		w.miss(c, "inside backticks")
 		return
@@ -657,9 +567,6 @@ func (w *matchWalk) insert(c *syntax.CallExpr, g matchGate) {
 	w.inserts = append(w.inserts, matchInsert{at: g.word.Pos().Offset(), text: prefix})
 }
 
-// Prefix is the text Rewrite inserts before a command that matches e. `wk hooks install` builds
-// the permission twins from it (SB-17), so a twin and the rewritten command can never differ by
-// a byte. ok is false when a word cannot be quoted for the shell.
 func Prefix(wkExe string, e MatchEntry) (string, bool) { return matchPrefix(wkExe, e) }
 
 func matchPrefix(exe string, e MatchEntry) (string, bool) {
@@ -676,8 +583,6 @@ func matchPrefix(exe string, e MatchEntry) (string, bool) {
 	return strings.Join(words, " ") + " ", true
 }
 
-// matchQuote is "" only for a string no shell can hold (a NUL byte), which no path or valid
-// slots file has.
 func matchQuote(s string) string {
 	q, err := syntax.Quote(s, syntax.LangBash)
 	if err != nil {
@@ -708,9 +613,6 @@ func matchMentions(text string, spellings []matchSpelling) bool {
 	return len(matchMentioned(text, spellings)) > 0
 }
 
-// matchMentioned lists the spelling at each place text spells one, the longest where two start
-// at one word. It searches text that was not parsed into commands, so its tokens break at shell
-// punctuation as well as at spaces.
 func matchMentioned(text string, spellings []matchSpelling) []matchSpelling {
 	tokens := strings.FieldsFunc(text, func(r rune) bool {
 		return unicode.IsSpace(r) || strings.ContainsRune(";&|()<>'\"`$", r)

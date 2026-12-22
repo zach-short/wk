@@ -9,9 +9,6 @@ import (
 	"github.com/zach-short/wk/internal/slot"
 )
 
-// The hook.log shapes of 2026-10-16 to 10-26: a claim from the pool; a template clone after
-// "no ready sparse slot" (which names the pool but is not a claim); a plain fallback; a reuse;
-// a warm create on a day outside the range.
 const hookLogFixture = `2026-10-20T14:11:19-04:00 WorktreeCreate name=a cwd=/p/ezh base=d534a262c7
 wk: claim pool slot wk-pool-8b93e3c0   0.06s
 wk: checkout -b worktree-a   0.53s
@@ -34,9 +31,6 @@ wk: claim pool slot wk-pool-22222222   0.05s
 2026-10-30T09:00:05-04:00 warm /p/ezh/.claude/worktrees/e in 5.00s
 `
 
-// Two creates whose lines cross: p takes the pool, t clones the template, and the claim line
-// comes before the template clone line, so a single "claimed" flag called both of them pool.
-// Neither can be attributed. A warm line with no WorktreeCreate line is not attributed either.
 const crossedHookLog = `2026-10-21T09:00:00-04:00 WorktreeCreate name=p cwd=/p/ezh base=d534a262c7
 2026-10-21T09:00:00-04:00 WorktreeCreate name=t cwd=/p/ezh base=d534a262c7
 wk: claim pool slot wk-pool-33333333   0.05s
@@ -111,10 +105,6 @@ func TestCrossedCreatesAreUnattributed(t *testing.T) {
 	}
 }
 
-// sourcedHookLog is crossedHookLog as the hook writes it since 2026-10-26, with the source on
-// each warm line, plus an old-format create (o) open across the sourced ones and a sourced warm
-// line with no WorktreeCreate line. Every sourced create counts at its source; o stays
-// unattributed, since its own warm line names none.
 const sourcedHookLog = `2026-10-21T09:00:00-04:00 WorktreeCreate name=p cwd=/p/ezh base=d534a262c7
 2026-10-21T09:00:00-04:00 WorktreeCreate name=o cwd=/p/ezh base=d534a262c7
 2026-10-21T09:00:00-04:00 WorktreeCreate name=t cwd=/p/ezh base=d534a262c7
@@ -154,8 +144,6 @@ func warmAt(at, name string) string {
 	return hookLine(at, "warm /p/ezh/.claude/worktrees/"+name+" in 1.00s")
 }
 
-// The rules that close a create, each shown by the group of the create after it: a create that
-// is still open crosses the next one, which then is unattributed.
 func TestWarmCreateWindowRules(t *testing.T) {
 	t.Parallel()
 	x := createLine("09:00:00", "x")

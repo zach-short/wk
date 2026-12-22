@@ -16,15 +16,11 @@ import (
 	"github.com/zach-short/wk/internal/slot"
 )
 
-// Stats is `wk stats`: how the places of the machine and the warm creates of every repository
-// performed over one date range, read from wk's own logs.
 type Stats struct {
 	Slots slot.Stats  `json:"slots"`
 	Warm  []WarmStats `json:"warm"`
 }
 
-// WarmStats is one repository's warm creates from hook.log, split by where the workspace came
-// from: a ready pool slot, a clone of the template, or Unattributed when the log cannot say.
 type WarmStats struct {
 	Repo         string            `json:"repo"`
 	Pool         slot.Distribution `json:"pool"`
@@ -63,29 +59,18 @@ func readWarmStats(home string, r slot.Range) ([]WarmStats, error) {
 
 var (
 	createLineRE = regexp.MustCompile(`^(\S+) WorktreeCreate name=(\S+)`)
-	// warmLineRE ends with the source the hook has written since 2026-10-26 (" from pool" or
-	// " from template"); older lines end at the seconds.
-	warmLineRE = regexp.MustCompile(`^(\S+) warm (\S.*) in ([0-9.]+)s(?: from (pool|template))?$`)
-	// endLineRE is every other way a create ends with its path: hook.go's "reused", "plain
-	// fallback" and "cold after a partial warm failure".
-	endLineRE  = regexp.MustCompile(`^\S+ (?:reused|plain fallback|cold after a partial warm failure) (\S.*) in [0-9.]+s$`)
-	failLineRE = regexp.MustCompile(`^\S+ failed after `)
+	warmLineRE   = regexp.MustCompile(`^(\S+) warm (\S.*) in ([0-9.]+)s(?: from (pool|template))?$`)
+	endLineRE    = regexp.MustCompile(`^\S+ (?:reused|plain fallback|cold after a partial warm failure) (\S.*) in [0-9.]+s$`)
+	failLineRE   = regexp.MustCompile(`^\S+ failed after `)
 )
 
-// The lines create writes for each source. "pool: no ready sparse slot" also names the pool but
-// is followed by a template clone, so a bare "pool" is not enough.
 const (
 	poolClaim     = "claim pool slot"
 	templateClone = "worktree add --no-checkout"
 )
 
-// staleCreate drops a create that never wrote an end line, such as a hook that was killed, so it
-// does not mark every later create as crossed. The slowest warm create seen took under a minute.
 const staleCreate = 10 * time.Minute
 
-// openCreate is one create between its WorktreeCreate line and its end line. crossed is set when
-// another create was open at any moment of that span: the pool and template lines carry no
-// create name, so the lines of crossed creates cannot be told apart.
 type openCreate struct {
 	at                      time.Time
 	crossed, pool, template bool
@@ -93,12 +78,6 @@ type openCreate struct {
 
 type warmTimes struct{ pool, template, unattributed []float64 }
 
-// warmScan matches each warm line to its WorktreeCreate line by name, the base name of the warm
-// path. A warm line that names its source counts there, whatever else was open. A warm line
-// without one, as the hook wrote before 2026-10-26, counts as pool or template only when no other
-// create was open between its two lines and exactly one of the claim line and the template clone
-// line came between them. Every other warm line, including an old one whose WorktreeCreate line
-// is missing, is unattributed.
 type warmScan struct {
 	r     slot.Range
 	open  map[string]*openCreate
@@ -132,7 +111,6 @@ func (w *warmScan) line(line string) {
 		delete(w.open, filepath.Base(m[1]))
 		return
 	}
-	// A failure line names no create; it can only be placed when one create is open.
 	if failLineRE.MatchString(line) && len(w.open) == 1 {
 		clear(w.open)
 		return
@@ -210,8 +188,6 @@ func (s Stats) Text() string {
 	return b.String()
 }
 
-// attributed says "none attributed" instead of "none" when some creates are unattributed, since
-// any of them may have come from this source.
 func (w WarmStats) attributed(d slot.Distribution) string {
 	if d.Count == 0 && w.Unattributed.Count > 0 {
 		return "none attributed"

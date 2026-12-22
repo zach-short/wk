@@ -12,8 +12,6 @@ import (
 	"github.com/zach-short/wk/internal/gate"
 )
 
-// gateSpec is one gate as the worker runs it: g, possibly routed through wk run --slot by the
-// wk binary at wrapper, and the first word of the command as configured, which canStart resolves.
 type gateSpec struct {
 	g       gate.Gate
 	argv0   string
@@ -21,11 +19,6 @@ type gateSpec struct {
 	wrapper string
 }
 
-// canStart refuses a slotted gate whose command cannot be found where /bin/sh and wk run will
-// look for it: on the gate's PATH ([gates.env] over the worker's own) and in the gate's
-// directory. A gate run as it is needs no check, because gate.Run already reports a command it
-// cannot start as an error. A gate that will skip is not checked; env is the gate's own, so a
-// needs_env variable set in [gates.env] counts here as it does in gate.Run.
 func (s gateSpec) canStart(root string, env map[string]string) error {
 	if !s.slotted || gate.Skips(s.g, env) {
 		return nil
@@ -101,9 +94,6 @@ func (s gateSpec) neverRan(reason string, lines []string) bool {
 	return true
 }
 
-// givesUp is whether l is the line wk run (or /bin/sh in front of it) writes when it exits with
-// reason's status without running the command. It need not be the last line: wk run can still
-// say it could not write runs.log afterwards.
 func (s gateSpec) givesUp(reason, l string) bool {
 	switch reason {
 	case "exit status 75":
@@ -116,8 +106,6 @@ func (s gateSpec) givesUp(reason, l string) bool {
 
 func timedOut(reason string) bool { return strings.HasPrefix(reason, "timed out after ") }
 
-// started is the line wk run writes just before it starts the command, when slot.SayStartEnv
-// is set.
 func started(l string) bool { return strings.HasPrefix(l, wkRun+"starting ") }
 
 // shellLine is the line /bin/sh prints when it cannot run the wk binary the gate is routed
@@ -134,9 +122,6 @@ func inDir(dir, p string) string {
 	return filepath.Join(dir, p)
 }
 
-// executable is wk run's own rule (internal/slot/run.go): a file, not a directory, that
-// access(2) lets this process execute. The mode bits alone would pass a file whose only execute
-// bit belongs to a group or other users, which wk run then refuses with exit 126.
 func executable(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && !fi.IsDir() && unix.Access(p, unix.X_OK) == nil

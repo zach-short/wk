@@ -31,7 +31,6 @@ var pathSamples = []struct {
 		want:   []string{"sub/sub.go"},
 	},
 	{
-		// Row 5's proof, first run: go vet prints a type error with a "vet: " prefix.
 		name:   "go vet type error",
 		output: "# probe\nvet: ./g.go:3:23: undefined: x\n",
 		want:   []string{"g.go"},
@@ -116,8 +115,6 @@ var pathSamples = []struct {
 		want: []string{"src/b.ts", "src/c.ts"},
 	},
 	{
-		// madge prints paths relative to the directory it was given, here src/,
-		// so from the root they name nothing and are dropped.
 		name:   "madge from a subdirectory",
 		output: "1) b.ts > c.ts\n",
 		want:   nil,
@@ -144,7 +141,6 @@ var pathSamples = []struct {
 	},
 }
 
-// probeFiles are the files the samples name, made under each test root.
 var probeFiles = []string{"main.go", "g.go", "sub/sub.go", "src/a.ts", "src/b.ts", "src/c.ts", "src/d.js", "src/my dir/a b.ts"}
 
 func TestPaths(t *testing.T) {
@@ -162,8 +158,6 @@ func TestPaths(t *testing.T) {
 	}
 }
 
-// eslint prints the resolved path, so a root given through a symlink (macOS's
-// /var is /private/var) still matches.
 func TestPathsThroughSymlinkedRoot(t *testing.T) {
 	real := t.TempDir()
 	writeFile(t, filepath.Join(real, "src/d.js"), "x\n")

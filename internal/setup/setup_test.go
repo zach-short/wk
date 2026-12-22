@@ -21,8 +21,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// monorepo is a small repository with two package.json files, a bun lockfile and three .env
-// files: one ignored, one committed, one example.
 func monorepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -132,7 +130,6 @@ func press(m Model, keys ...string) Model {
 	return m
 }
 
-// settle runs commands until none is left, skipping the spinner's ticks.
 func settle(t *testing.T, m Model, cmd tea.Cmd) Model {
 	t.Helper()
 	queue := []tea.Cmd{cmd}
@@ -177,8 +174,6 @@ func wizard(t *testing.T, acts Actions) (Model, string) {
 func TestWizardWritesWhatWasPicked(t *testing.T) {
 	r := &recorder{}
 	m, path := wizard(t, r.actions(nil))
-	// welcome → base: pick dev → clone: turn web/node_modules off → copy → install → options:
-	// turn the schedule on → review.
 	m = press(m, "enter", "down", "enter", "down", "space", "enter", "enter", "enter", "down", "space", "enter")
 	if m.step != stepReview {
 		t.Fatalf("at step %d, want review", m.step)

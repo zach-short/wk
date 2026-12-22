@@ -34,8 +34,6 @@ func TestStatsRefusesBadArguments(t *testing.T) {
 	}
 }
 
-// With a run in the fixture's runs.log and no machine file, wk stats reads the default slots
-// directory of WK_HOME and prints one JSON document.
 func TestStatsPrintsJSONFromWKHome(t *testing.T) {
 	isolated(t)
 	slots := filepath.Join(os.Getenv("WK_HOME"), "slots")

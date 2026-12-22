@@ -16,8 +16,6 @@ import (
 
 func TestMain(m *testing.M) {
 	testrepo.Isolate()
-	// No test reaches the owner's launchd, not even to read it: a test that needs launchd
-	// swaps in a recorder.
 	launchd = func() (wk.Launchd, error) { return wk.Launchd{}, errors.New("no launchd in tests") }
 	os.Exit(m.Run())
 }
@@ -136,8 +134,6 @@ func TestHiveRefusesBadArguments(t *testing.T) {
 	}
 }
 
-// The terminal view reads the dry-run report and nothing else: the worktree is still on disk
-// after the read.
 func TestHiveLoaderReadsTheDryRunReport(t *testing.T) {
 	f := testrepo.New(t)
 	t.Setenv("WK_HOME", f.Home)
@@ -170,8 +166,6 @@ func TestGCRefusals(t *testing.T) {
 	}
 }
 
-// A test binary is a go-build binary, so the install refuses it, which is the refusal an agent
-// pointed at a `go run` binary would hit. No launchctl call is made.
 func TestScheduleInstallRefusesTheTestBinary(t *testing.T) {
 	f := testrepo.New(t)
 	t.Setenv("WK_HOME", f.Home)
@@ -190,7 +184,6 @@ func TestScheduleInstallRefusesTheTestBinary(t *testing.T) {
 	}
 }
 
-// A folder that is gone cannot be resolved by git, so uninstall finds it in the registry.
 func TestScheduleUninstallTakesOutAGoneFolder(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("WK_HOME", home)
@@ -287,9 +280,6 @@ func TestPoolAndHooksRefuseBadArguments(t *testing.T) {
 	}
 }
 
-// isolated runs a refusal test from an empty directory with an empty WK_HOME, so a case that
-// is not refused acts on no real repository. The test's own working directory is inside the
-// wk repository, which a `wk new` there would change.
 func isolated(t *testing.T) {
 	t.Helper()
 	t.Setenv("WK_HOME", t.TempDir())
@@ -318,8 +308,6 @@ func TestWorktreeRemoveRefusesBadInput(t *testing.T) {
 	}
 }
 
-// bareRepo is the demo repository with its fixture config removed, as a repository wk has never
-// seen, and with a package.json committed beside the fixture's bun.lock and ignored .env.
 func bareRepo(t *testing.T) (testrepo.Fixture, string) {
 	t.Helper()
 	f := testrepo.New(t)
@@ -419,10 +407,6 @@ type initFixture struct {
 	bootstrapErr  error
 }
 
-// newInitFixture stands in for the three things wk init reaches outside the repository: the
-// user's settings under HOME, an installed wk binary and launchd. The fixture also ignores the
-// local settings file, as Claude Code's global ignore does and testrepo.Isolate hides: without
-// that, the hooks leave the template with a changed path and its next refresh refuses it.
 func newInitFixture(t *testing.T) *initFixture {
 	t.Helper()
 	f := &initFixture{Fixture: testrepo.New(t)}
@@ -463,7 +447,6 @@ func (f *initFixture) templateSettings() string {
 	return filepath.Join(f.Repo, ".claude/worktrees/wk-template/.claude/settings.local.json")
 }
 
-// wantSetUp checks what the four steps leave behind, and their order on stderr.
 func (f *initFixture) wantSetUp(t *testing.T, stderr string) {
 	t.Helper()
 	for _, path := range []string{f.config, f.settings(), f.templateSettings(), f.plist} {
@@ -484,7 +467,6 @@ func (f *initFixture) wantSetUp(t *testing.T, stderr string) {
 
 func TestInitSetsUpAFreshRepository(t *testing.T) {
 	f := newInitFixture(t)
-	// The default config of a repository with a lockfile runs the real package manager.
 	f.Git(t, "rm", "--quiet", "bun.lock")
 	f.Commit(t, "no lockfile")
 	if err := os.Remove(f.config); err != nil {

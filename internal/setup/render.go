@@ -11,18 +11,15 @@ import (
 	"github.com/zach-short/wk/internal/config"
 )
 
-// Choices is what the person picked in the wizard.
 type Choices struct {
 	Base      string
 	CloneDirs []string
 	CopyFiles []string
 	Installs  []Install
-	Schedule  bool // install the launchd agent that runs wk gc --apply
-	Warm      bool // build the template before the wizard ends
+	Schedule  bool
+	Warm      bool
 }
 
-// Render writes the config file the choices make. Every other dial keeps its default, and is
-// written out anyway so the file shows what there is to change.
 func Render(repo string, c Choices) string {
 	d := config.Defaults()
 	var b strings.Builder
@@ -74,12 +71,8 @@ func list(items []string) string {
 	return "[" + strings.Join(q, ", ") + "]"
 }
 
-// ErrExists is returned when the config is already there: setup never overwrites one, since a
-// config holds hand-written notes.
 var ErrExists = errors.New("the config already exists")
 
-// Write checks the text loads as a config, then creates path with it. It refuses an existing
-// file.
 func Write(path, text string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err

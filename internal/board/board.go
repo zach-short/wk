@@ -1,10 +1,3 @@
-// Package board reads one row's "Files it owns" cell from a board and turns it
-// into the paths a lease can hold. It reads no file and runs no git: the caller
-// passes the board text and the tracked-file list.
-//
-// The parse is lossy by design, and loud about it. Whatever it cannot read as a
-// path comes back as unread, verbatim, so the caller can print it: a lossy parse
-// that stays quiet is a lease that does not exist (DESIGN.md D10, option G).
 package board
 
 import (
@@ -14,8 +7,6 @@ import (
 	"unicode"
 )
 
-// Cell returns the last cell, trimmed, of the first markdown table line whose
-// first cell, trimmed, equals row.
 func Cell(text, row string) (cell string, err error) {
 	for _, line := range strings.Split(text, "\n") {
 		cells, ok := tableCells(line)
@@ -30,9 +21,6 @@ func Cell(text, row string) (cell string, err error) {
 	return "", fmt.Errorf("board has no table row %q", row)
 }
 
-// Column returns the cell, trimmed, under the column headed header in the first markdown table
-// line whose first cell, trimmed, equals row. The header is the first line of the row's table, so
-// a column added or moved on the board does not shift which cell is read.
 func Column(text, row, header string) (string, error) {
 	col := -1
 	inTable := false
@@ -62,8 +50,6 @@ func index(cells []string, header string) int {
 	return -1
 }
 
-// tableCells splits a markdown table line on every pipe. Neither live board
-// escapes a pipe inside a cell (checked 2026-10-16), so `\|` is not handled.
 func tableCells(line string) ([]string, bool) {
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, "|") {
@@ -73,11 +59,6 @@ func tableCells(line string) ([]string, bool) {
 	return strings.Split(line, "|"), true
 }
 
-// Parse reads every backtick-quoted token of cell. paths holds, in cell order
-// and without repeats: exact paths, directory prefixes ending in one "/", and
-// globs for Expand. unread holds every token that is absolute, starts with "~",
-// holds "..", or holds whitespace, and every run of text outside backticks
-// that is more than punctuation and whitespace, each as written.
 func Parse(cell string) (paths, unread []string) {
 	p := parsed{seen: map[string]bool{}}
 	parts := strings.Split(cell, "`")
@@ -86,7 +67,7 @@ func Parse(cell string) (paths, unread []string) {
 		case i%2 == 0:
 			p.text(part)
 		case i == len(parts)-1:
-			p.text("`" + part) // an unclosed backtick: show it as written
+			p.text("`" + part)
 		default:
 			p.token(part)
 		}
@@ -94,7 +75,6 @@ func Parse(cell string) (paths, unread []string) {
 	return p.paths, p.unread
 }
 
-// parsed collects what Parse has read so far.
 type parsed struct {
 	paths, unread []string
 	seen          map[string]bool
@@ -118,8 +98,6 @@ func (p *parsed) token(tok string) {
 	}
 }
 
-// hasWords reports whether s holds a rune that is neither punctuation nor
-// whitespace. A symbol such as an arrow counts as a word: it may mean a range.
 func hasWords(s string) bool {
 	for _, r := range s {
 		if !unicode.IsPunct(r) && !unicode.IsSpace(r) {
@@ -129,8 +107,6 @@ func hasWords(s string) bool {
 	return false
 }
 
-// classify turns one token into a path, a directory prefix or a glob, or
-// reports that it cannot be read.
 func classify(tok string) (string, bool) {
 	if strings.HasPrefix(tok, "/") || strings.HasPrefix(tok, "~") ||
 		strings.Contains(tok, "..") || strings.IndexFunc(tok, unicode.IsSpace) >= 0 {
@@ -142,9 +118,6 @@ func classify(tok string) (string, bool) {
 	return cleaned(tok)
 }
 
-// trimDir strips every trailing "/", "/**" and "/**/*" from tok and reports
-// whether it stripped one, so "dir/", "dir/**", "dir/**/" and "dir/**/*" all
-// name the directory "dir".
 func trimDir(tok string) (string, bool) {
 	for _, suffix := range []string{"/**/*", "/**", "/"} {
 		if strings.HasSuffix(tok, suffix) {
@@ -155,9 +128,6 @@ func trimDir(tok string) (string, bool) {
 	return tok, false
 }
 
-// dirPrefix returns base as a directory prefix with one trailing "/". A base
-// that is itself a glob cannot be a literal prefix, so it becomes the glob of
-// every file below it, for Expand.
 func dirPrefix(base string) (string, bool) {
 	p, ok := cleaned(base)
 	if isGlob(p) {
@@ -166,9 +136,6 @@ func dirPrefix(base string) (string, bool) {
 	return p + "/", ok
 }
 
-// cleaned returns tok in clean form; path.Clean keeps "*", "?" and "[", so a
-// glob is cleaned like a path. A token that cleans to the repository root
-// would lease everything or nothing, so it is not read.
 func cleaned(tok string) (string, bool) {
 	p := path.Clean(tok)
 	return p, p != "."
@@ -178,11 +145,6 @@ func isGlob(s string) bool {
 	return strings.ContainsAny(s, "*?[")
 }
 
-// Expand returns the files, in files order, that any pattern matches, and the
-// patterns that match none. A pattern matches a file when path.Match holds
-// segment by segment, with a "**" segment matching any number of segments. A
-// pattern ending in "/" matches every file below that directory, so every form
-// Parse returns can be checked against the tracked files.
 func Expand(patterns, files []string) (matched, unmatched []string) {
 	hit := make([]bool, len(files))
 	for _, p := range patterns {
@@ -198,7 +160,6 @@ func Expand(patterns, files []string) (matched, unmatched []string) {
 	return matched, unmatched
 }
 
-// mark sets hit for every file pattern matches and reports whether it matched one.
 func mark(pattern string, files []string, hit []bool) bool {
 	if strings.HasSuffix(pattern, "/") {
 		pattern += "**/*"
@@ -214,8 +175,6 @@ func mark(pattern string, files []string, hit []bool) bool {
 	return found
 }
 
-// matchSegments matches pattern segments against path segments. A malformed
-// segment matches nothing, so its pattern comes back unmatched.
 func matchSegments(pat, name []string) bool {
 	for len(pat) > 0 {
 		if pat[0] == "**" {
@@ -232,8 +191,6 @@ func matchSegments(pat, name []string) bool {
 	return len(name) == 0
 }
 
-// matchAnyDepth matches rest against name after skipping any number of
-// leading segments, which is what a "**" segment means.
 func matchAnyDepth(rest, name []string) bool {
 	for i := 0; i <= len(name); i++ {
 		if matchSegments(rest, name[i:]) {

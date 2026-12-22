@@ -5,9 +5,6 @@ import (
 	"testing"
 )
 
-// The four forms missed.log held most from 2026-10-17 to 2026-10-25 in ezhomesteading: 14 lines
-// "inside time", 11 "inside $( )", 9 "after the wrapper env" and 5 "inside sh -c". Several cases
-// are those lines, shortened.
 var matchTestWrapperRewrites = []matchTestCase{
 	// time: the gate runs as `time <wk> run ...`, so `time` also counts the wait for a place,
 	// which wk run reports on stderr. Claude Code strips `time` before it matches a permission
@@ -25,8 +22,6 @@ var matchTestWrapperRewrites = []matchTestCase{
 	{"time with an assignment, from missed.log", `time GOLANGCI_LINT_CACHE=$(mktemp -d) go run ./cmd/lintgate > $TMPDIR/lintgate.log 2>&1`,
 		`time GOLANGCI_LINT_CACHE=$(mktemp -d) /x/wk run --slot heavy -- go run ./cmd/lintgate > $TMPDIR/lintgate.log 2>&1`, nil},
 
-	// env: the insertion goes after env's options and assignments, so wk run sees the same
-	// environment as the gate and runs.log names the gate.
 	{"env -u, from missed.log", `cd backend && env -u EZH_TEST_DB go test -race -count=1 ./... 2>&1 | tail -20`,
 		`cd backend && env -u EZH_TEST_DB /x/wk run --slot check -- go test -race -count=1 ./... 2>&1 | tail -20`, nil},
 	{"env with an assignment", `env GOTOOLCHAIN=local go test ./...`,
@@ -36,8 +31,6 @@ var matchTestWrapperRewrites = []matchTestCase{
 	{"an assignment before env", `CI=1 env -u X go test ./...`,
 		`CI=1 env -u X /x/wk run --slot check -- go test ./...`, nil},
 
-	// Row 25: the time utility and `command`. The insertion goes after the wrapper's words, as it
-	// does after env's. A gate behind timeout stays a miss (matchTestWrapperUntouched).
 	{"/usr/bin/time -p, the form row 22 left open", `/usr/bin/time -p go test ./...`,
 		`/usr/bin/time -p /x/wk run --slot check -- go test ./...`, nil},
 	{"/usr/bin/time -l on macOS", `cd web && /usr/bin/time -l bun run build 2>time.txt`,
@@ -63,9 +56,6 @@ var matchTestWrapperRewrites = []matchTestCase{
 	{"/usr/bin/time in a loop under the time keyword", `time (for p in a b; do /usr/bin/time -p go test ./$p; done)`,
 		`time (for p in a b; do /usr/bin/time -p /x/wk run --slot check -- go test ./$p; done)`, nil},
 
-	// Row 27: a time option's argument is read when the shell passes it on as one word whatever
-	// the variables and files hold; an env value stays one word unless an unquoted expansion
-	// splits it.
 	{"-o with a quoted file name", `/usr/bin/time -o "t 1.txt" go test ./...`,
 		`/usr/bin/time -o "t 1.txt" /x/wk run --slot check -- go test ./...`, nil},
 	{"-o with a tilde", `/usr/bin/time -o ~/t.txt go test ./...`,
@@ -77,14 +67,11 @@ var matchTestWrapperRewrites = []matchTestCase{
 	{"env with a glob in the value, which only makes more A= words", `env A=x* go test ./...`,
 		`env A=x* /x/wk run --slot check -- go test ./...`, nil},
 
-	// Row 28, from the row 27 audit N1: a wrapper is read as a bare name or an absolute path.
 	{"gtime by an absolute path", `/opt/homebrew/bin/gtime -p go test ./...`,
 		`/opt/homebrew/bin/gtime -p /x/wk run --slot check -- go test ./...`, nil},
 	{"env with a relative path in a value", `env A=./time go test ./...`,
 		`env A=./time /x/wk run --slot check -- go test ./...`, nil},
 
-	// Row 28, from the row 27 audit N2: these quoted expansions stay one word in real bash and
-	// zsh, so the gate does not move.
 	{`env with "$*"`, `env A="$*" go test ./...`,
 		`env A="$*" /x/wk run --slot check -- go test ./...`, nil},
 	{`env with "${arr[*]}"`, `env A="${arr[*]}" go test ./...`,
@@ -94,8 +81,6 @@ var matchTestWrapperRewrites = []matchTestCase{
 	{`env with "$@" inside a quoted $( )`, `env A="$(echo "$@")" go test ./...`,
 		`env A="$(echo "$@")" /x/wk run --slot check -- go test ./...`, nil},
 
-	// Row 27: wk run waits for its place before the shell starts, so timeout's clock inside the
-	// string starts after the wait; the string is wrapped whole as any other.
 	{"sh -c around timeout", `sh -c 'timeout 300 go test ./...'`,
 		`/x/wk run --slot check -- sh -c 'timeout 300 go test ./...'`, nil},
 
@@ -132,7 +117,6 @@ var matchTestWrapperRewrites = []matchTestCase{
 	{"2>&1 on the outer statement, not in the capture", `OUT=$(go test ./...) 2>&1`,
 		`OUT=$(/x/wk run --slot check -- go test ./...) 2>&1`, nil},
 
-	// Row 22 audit 3: >&word with no fd number dups stdout only when word is an fd.
 	{">&1 with no fd number dups stdout to itself", `v=$(go test ./... >&1)`,
 		`v=$(/x/wk run --slot check -- go test ./... >&1)`, nil},
 	{">&2 with no fd number sends stdout to stderr", `v=$(go test ./... >&2)`,
@@ -146,8 +130,6 @@ var matchTestWrapperRewrites = []matchTestCase{
 	{"01>&2 is fd 1 as 1>&2 is", `v=$(go test ./... 01>&2)`,
 		`v=$(/x/wk run --slot check -- go test ./... 01>&2)`, nil},
 
-	// sh -c: the whole call is wrapped, so one place holds every gate its string runs. Only when
-	// the string is plain text, parses, and every spelling in it has one class.
 	{"sh -c", `sh -c 'cd web && bun run build'`,
 		`/x/wk run --slot heavy --trim web/.next/cache -- sh -c 'cd web && bun run build'`, nil},
 	{"bash -c in double quotes", `bash -c "cd web && bun run build"`,
@@ -184,10 +166,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"env -u PATH", `env -u PATH go test ./...`, `env -u PATH go test ./...`,
 		[]Missed{{"env -u PATH go test ./...", "after the wrapper env"}}},
 
-	// Row 25, decided by the coordinating session by risk, 2026-10-26: a gate behind timeout
-	// stays a miss, because timeout's clock would also count the wait for a place, and waits over 10 minutes are common. The
-	// first two are the four "after the wrapper timeout" lines of ezhomesteading's missed.log
-	// from 2026-10-17 to 2026-10-26, shortened.
 	{"timeout, from missed.log", `cd web && timeout 300 bun run lint -- --file a.tsx 2>&1 | tail -20`, `cd web && timeout 300 bun run lint -- --file a.tsx 2>&1 | tail -20`,
 		[]Missed{{"timeout 300 bun run lint -- --file a.tsx", matchTimeoutReason}}},
 	{"timeout twice on one line, from missed.log", `timeout 280 bunx eslint a.tsx | tail -15; cd ../native && timeout 200 bunx eslint b.tsx`, `timeout 280 bunx eslint a.tsx | tail -15; cd ../native && timeout 200 bunx eslint b.tsx`,
@@ -207,7 +185,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"timeout in $( ) that leaves stderr out", `n=$(timeout 60 go test ./... | wc -l)`, `n=$(timeout 60 go test ./... | wc -l)`,
 		[]Missed{{"timeout 60 go test ./...", matchTimeoutReason}}},
 
-	// Row 25: other wrapper words wk does not read stay a miss.
 	{"timeout with no gate", `timeout 5 curl -s localhost`, `timeout 5 curl -s localhost`, nil},
 	{"/usr/bin/time with an option wk does not read", `/usr/bin/time -x go test ./...`, `/usr/bin/time -x go test ./...`,
 		[]Missed{{"/usr/bin/time -x go test ./...", "after the wrapper time"}}},
@@ -220,8 +197,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"command time on a line that holds wk run", `command time go test ./...; wk run -- bun run lint`, `command time go test ./...; wk run -- bun run lint`,
 		[]Missed{{"command time go test ./...", "the line already holds wk run"}}},
 
-	// Row 27, from the row 25 audit N2: an option argument that an empty variable drops, or a
-	// glob or brace splits, would move the gate, so the line stays a miss.
 	{"-o $F", `/usr/bin/time -o $F go test ./...`, `/usr/bin/time -o $F go test ./...`,
 		[]Missed{{"/usr/bin/time -o $F go test ./...", "after the wrapper time"}}},
 	{"-f $FMT", `gtime -f $FMT go test ./...`, `gtime -f $FMT go test ./...`,
@@ -250,8 +225,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"env with an expansion after text", `env A=x${Y} go test ./...`, `env A=x${Y} go test ./...`,
 		[]Missed{{"env A=x${Y} go test ./...", "after the wrapper env"}}},
 
-	// Row 27, from the row 25 audit N1: a shell string behind timeout runs its gate after the
-	// wait would start timeout's clock, so it is logged with timeout's reason, as a gate is.
 	{"timeout over sh -c", `cd web && timeout 300 sh -c 'bun run lint' | tail -5`, `cd web && timeout 300 sh -c 'bun run lint' | tail -5`,
 		[]Missed{{"timeout 300 sh -c 'bun run lint'", matchTimeoutReason}}},
 	{"timeout over bash -c in double quotes", `timeout 300 bash -c "cd web && go test ./..."`, `timeout 300 bash -c "cd web && go test ./..."`,
@@ -262,8 +235,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"another wrapper over sh -c is logged under its name", `nohup sh -c 'go test ./...'`, `nohup sh -c 'go test ./...'`,
 		[]Missed{{"nohup sh -c 'go test ./...'", "after the wrapper nohup"}}},
 
-	// Row 27, from the row 25 audit N6: a quoted wrapper word is logged as a quoted spelling, and
-	// a quoted timeout keeps timeout's reason.
 	{"a quoted /usr/bin/time", `"/usr/bin/time" -p go test ./...`, `"/usr/bin/time" -p go test ./...`,
 		[]Missed{{`"/usr/bin/time" -p go test ./...`, "quoted spelling"}}},
 	{"a quoted env", `'env' -u X go test ./...`, `'env' -u X go test ./...`,
@@ -275,8 +246,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"a quoted timeout behind env", `env -u X "timeout" 300 go test ./...`, `env -u X "timeout" 300 go test ./...`,
 		[]Missed{{`env -u X "timeout" 300 go test ./...`, matchTimeoutReason}}},
 
-	// Row 28, from the row 27 audit N1: a wrapper name with a relative path may be a project
-	// script with arguments of its own, so wk run is not inserted among them.
 	{"./time", `./time -p go test ./...`, `./time -p go test ./...`,
 		[]Missed{{"./time -p go test ./...", matchRelativeWrapperReason}}},
 	{"bin/env", `bin/env A=1 go test ./...`, `bin/env A=1 go test ./...`,
@@ -290,8 +259,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"a relative path in an env value is no wrapper", `env A=./time -C x go test ./...`, `env A=./time -C x go test ./...`,
 		[]Missed{{"env A=./time -C x go test ./...", "after the wrapper env"}}},
 
-	// Row 28, from the row 27 audit N2: a quoted expansion that makes one word per element moves
-	// the gate (real bash and zsh: env ran the second element), and so does zsh's $=X.
 	{`env with "$@"`, `env A="$@" go test ./...`, `env A="$@" go test ./...`,
 		[]Missed{{`env A="$@" go test ./...`, "after the wrapper env"}}},
 	{`env with "${arr[@]}"`, `env A="${arr[@]}" go test ./...`, `env A="${arr[@]}" go test ./...`,
@@ -311,9 +278,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"time -o with zsh's $=F", `/usr/bin/time -o $=F go test ./...`, `/usr/bin/time -o $=F go test ./...`,
 		[]Missed{{"/usr/bin/time -o $=F go test ./...", "after the wrapper time"}}},
 
-	// Row 28, from the row 27 audit N3: the string behind a wrapper is parsed, so a spelling that
-	// is only an argument or a comment there is no gate. A string wk cannot parse is searched as
-	// text, which errs toward logging.
 	{"timeout over sh -c that echoes a spelling", `timeout 30 sh -c 'echo go test ./...'`, `timeout 30 sh -c 'echo go test ./...'`, nil},
 	{"timeout over eval that echoes a spelling", `timeout 30 eval 'echo go test'`, `timeout 30 eval 'echo go test'`, nil},
 	{"nohup over sh -c that greps a spelling", `nohup sh -c 'grep "go test" log.txt'`, `nohup sh -c 'grep "go test" log.txt'`, nil},
@@ -331,8 +295,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"timeout over sh -c that does not parse is searched as text", `timeout 30 sh -c 'echo go test ('`, `timeout 30 sh -c 'echo go test ('`,
 		[]Missed{{`timeout 30 sh -c 'echo go test ('`, matchTimeoutReason}}},
 
-	// Row 28, from the row 27 audit N4: inside a substitution that captures stderr, the capture is
-	// the reason logged, whatever else holds the gate back. Neither form is rewritten.
 	{"timeout over sh -c in $( ) that captures stderr", `x=$(timeout 300 sh -c 'go test ./...' 2>&1)`, `x=$(timeout 300 sh -c 'go test ./...' 2>&1)`,
 		[]Missed{{"timeout 300 sh -c 'go test ./...'", "inside $( ) that captures stderr"}}},
 	{"timeout in $( ) that captures stderr", `x=$(timeout 300 go test ./... 2>&1)`, `x=$(timeout 300 go test ./... 2>&1)`,
@@ -344,7 +306,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"a quoted spelling in $( ) that captures stderr", `x=$("go" test ./... 2>&1)`, `x=$("go" test ./... 2>&1)`,
 		[]Missed{{`"go" test ./...`, "inside $( ) that captures stderr"}}},
 
-	// Row 22 audit B2: wk run's stderr lines would enter a capture that takes stderr.
 	{"2>&1 on each command in $( )", `test -z "$(go vet ./... 2>&1; go test ./... 2>&1)"`, `test -z "$(go vet ./... 2>&1; go test ./... 2>&1)"`,
 		[]Missed{{"go test ./...", "inside $( ) that captures stderr"}}},
 	{"2>&1 in backticks", "echo `go test ./... 2>&1`", "echo `go test ./... 2>&1`",
@@ -360,8 +321,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"an outer capture of stderr reaches an inner $( )", `x=$(echo $(go test ./...) 2>&1)`, `x=$(echo $(go test ./...) 2>&1)`,
 		[]Missed{{"go test ./...", "inside $( ) that captures stderr"}}},
 
-	// Row 22 second audit A: stderr reaches the capture through another fd, a dup the other way,
-	// a move, a quoted target or a process substitution.
 	{"stderr through fd 3 after the command", `v=$(go test ./... 3>&1 2>&3)`, `v=$(go test ./... 3>&1 2>&3)`,
 		[]Missed{{"go test ./...", "inside $( ) that captures stderr"}}},
 	{"stderr through fd 3 before the command", `v=$(3>&1 2>&3 go test ./...)`, `v=$(3>&1 2>&3 go test ./...)`,
@@ -379,8 +338,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"stderr into tee", `v=$(go test ./... 2> >(tee err.log))`, `v=$(go test ./... 2> >(tee err.log))`,
 		[]Missed{{"go test ./...", "inside $( ) that captures stderr"}}},
 
-	// Row 22 audit 3: bash reads >&word with no fd number as &>word when word is not an fd, and
-	// a target spelled with // or /./ is the same file.
 	{">&/dev/stdout with no fd number", `v=$(go test ./... >&/dev/stdout)`, `v=$(go test ./... >&/dev/stdout)`,
 		[]Missed{{"go test ./...", "inside $( ) that captures stderr"}}},
 	{">&/dev/fd/1 with no fd number", `v=$(go test ./... >&/dev/fd/1)`, `v=$(go test ./... >&/dev/fd/1)`,
@@ -400,7 +357,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 	{"2>/dev//fd/1", `v=$(go test ./... 2>/dev//fd/1)`, `v=$(go test ./... 2>/dev//fd/1)`,
 		[]Missed{{"go test ./...", "inside $( ) that captures stderr"}}},
 
-	// Row 22 audit 4: bash reads an fd number with leading zeros by its value.
 	{"02>&1", `v=$(go test ./... 02>&1)`, `v=$(go test ./... 02>&1)`,
 		[]Missed{{"go test ./...", "inside $( ) that captures stderr"}}},
 	{"002>&1", `v=$(go test ./... 002>&1)`, `v=$(go test ./... 002>&1)`,
@@ -437,8 +393,6 @@ var matchTestWrapperUntouched = []matchTestCase{
 		[]Missed{{`sh -c 'go test ./...'`, "inside a function body"}}},
 }
 
-// Row 29, from the row 28 audit N-A to N-D and the row 28 builder's open item. The reasons are
-// written out, not named by their constants, so the table runs on the code before row 29 too.
 var matchTestRow29 = []matchTestCase{
 	// N-A: zsh may split $=X inside double quotes as it does outside them. zsh could not be run
 	// in the row 29 session (its guard refused it), so a $ followed by = in the literal text of a
@@ -456,7 +410,6 @@ var matchTestRow29 = []matchTestCase{
 	{`env with = and no $ in quotes`, `env A="x=1" go test ./...`,
 		`env A="x=1" /x/wk run --slot check -- go test ./...`, nil},
 
-	// N-B: a wk run in the string of a shell under timeout is read as the bare form is.
 	{"timeout over wk run", `timeout 30 wk run -- go test ./...`, `timeout 30 wk run -- go test ./...`,
 		[]Missed{{"timeout 30 wk run -- go test ./...", matchTimeoutReason}}},
 	{"timeout over sh -c over wk run", `timeout 30 sh -c 'wk run -- go test ./...'`, `timeout 30 sh -c 'wk run -- go test ./...'`,
@@ -465,8 +418,6 @@ var matchTestRow29 = []matchTestCase{
 		[]Missed{{`timeout 30 sh -c 'cd web && wk run --slot check -- bun run lint'`, matchTimeoutReason}}},
 	{"timeout over sh -c over a wk run with no gate", `timeout 30 sh -c 'wk run -- echo hi'`, `timeout 30 sh -c 'wk run -- echo hi'`, nil},
 
-	// N-C: a tilde path is absolute once expanded, but a home script named time is still no time
-	// utility, so the line stays a miss under its own reason.
 	{"~/bin/time", `~/bin/time -p go test ./...`, `~/bin/time -p go test ./...`,
 		[]Missed{{"~/bin/time -p go test ./...", "after a wrapper name under a home directory: it may be a personal script"}}},
 	{"~/bin/env behind env", `env -u X ~/bin/env go test ./...`, `env -u X ~/bin/env go test ./...`,
@@ -474,9 +425,6 @@ var matchTestRow29 = []matchTestCase{
 	{"~user/bin/time", `~ci/bin/time go test ./...`, `~ci/bin/time go test ./...`,
 		[]Missed{{"~ci/bin/time go test ./...", "after a wrapper name under a home directory: it may be a personal script"}}},
 
-	// N-D: inside a substitution that captures stderr the capture is the reason logged, also for a
-	// function body, a process substitution and a line that holds wk run; a quoted wrapper word
-	// anywhere before the gate is a quoted spelling; an assignment is no timeout.
 	{"a function body in $( ) that captures stderr", `x=$(f() { go test ./...; }; f 2>&1)`, `x=$(f() { go test ./...; }; f 2>&1)`,
 		[]Missed{{"go test ./...", "inside $( ) that captures stderr"}}},
 	{"a process substitution in $( ) that captures stderr", `x=$(diff <(go test ./...) a.txt 2>&1)`, `x=$(diff <(go test ./...) a.txt 2>&1)`,
@@ -489,10 +437,6 @@ var matchTestRow29 = []matchTestCase{
 		[]Missed{{"env -C d X=/a/timeout go test ./...", "after the wrapper env"}}},
 }
 
-// Row 29 item 5 (parse the string of a shell or an eval) was taken out after the row 29 audit 4,
-// by the owner's choice of the recommended way. A spelling the string mentions counts as text,
-// as before row 29, so a string that only echoes one is wrapped or logged: a mention the walk
-// reads as no command can still run, and no list of such forms is closed.
 var matchTestShellText = []matchTestCase{
 	{"sh -c that echoes a spelling is wrapped", `sh -c 'echo go test ./...'`,
 		`/x/wk run --slot check -- sh -c 'echo go test ./...'`, nil},
@@ -519,8 +463,6 @@ var matchTestShellText = []matchTestCase{
 	{"eval that pipes a gate into sh is logged", `eval 'echo go test ./... | sh'`, `eval 'echo go test ./... | sh'`,
 		[]Missed{{`eval 'echo go test ./... | sh'`, "inside eval"}}},
 
-	// Row 29 audit F1: a string that mentions spellings of two classes is refused, whatever it
-	// runs, as before row 29.
 	{"sh -c that runs one class and echoes another", `sh -c 'go test ./... && echo bun run build'`, `sh -c 'go test ./... && echo bun run build'`,
 		[]Missed{{`sh -c 'go test ./... && echo bun run build'`, "inside sh -c: spellings of more than one class"}}},
 	{"sh -c that pipes another class into sh", `sh -c 'go test ./... && echo bun run build | sh'`, `sh -c 'go test ./... && echo bun run build | sh'`,

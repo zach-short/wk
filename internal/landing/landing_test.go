@@ -14,9 +14,6 @@ import (
 
 const ref = "refs/heads/wk/landing"
 
-// shimLog holds every git call the package made under logged, one tab-separated argument
-// list per line, after a "# <name>" line naming the call. predicted holds every result
-// Predict returned, for TestShimLog's commit-tree check.
 var (
 	shimLog   string
 	predicted []string
@@ -37,13 +34,8 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// realGit is the git the shim runs, for a test that moves a ref behind the package's back.
 var realGit string
 
-// writeShim puts a git first on PATH that appends its arguments to $WK_GIT_LOG, when that is
-// set, and then runs the real git. The arguments are tab-separated, so the empty old value
-// of a creation shows as two tabs. After a write-tree it runs $WK_GIT_AFTER_WRITE_TREE, when
-// set, unlogged: the one seam a test has between Sync's tree and its CAS.
 func writeShim(dir string) error {
 	real, err := exec.LookPath("git")
 	if err != nil {
@@ -62,8 +54,6 @@ func writeShim(dir string) error {
 	return os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// logged runs fn with every git call the package makes written to the shim log under name.
-// The tests' own fixture calls run with the variable unset and are not logged.
 func logged(t *testing.T, name string, fn func()) {
 	t.Helper()
 	appendLog(t, "# "+name+"\n")
@@ -90,7 +80,7 @@ func appendLog(t *testing.T, line string) {
 
 type repo struct {
 	testrepo.Fixture
-	c0 string // the first commit on main, every changeset's base
+	c0 string
 }
 
 func newRepo(t *testing.T) repo {
@@ -99,8 +89,6 @@ func newRepo(t *testing.T) repo {
 	return repo{Fixture: f, c0: f.Git(t, "rev-parse", "HEAD")}
 }
 
-// worktree adds a worktree at c0: on a new branch, as `wk new` makes a workspace, or detached
-// when branch is empty, for a scratch tree.
 func (r repo) worktree(t *testing.T, branch string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -112,8 +100,6 @@ func (r repo) worktree(t *testing.T, branch string) string {
 	return dir
 }
 
-// treeWith is c0's tree with rel replaced by content: a changeset's tree, built in a detached
-// scratch worktree so no branch and no index the tests look at moves.
 func (r repo) treeWith(t *testing.T, rel, content string) string {
 	t.Helper()
 	dir := r.worktree(t, "")
@@ -122,7 +108,6 @@ func (r repo) treeWith(t *testing.T, rel, content string) string {
 	return testrepo.Git(t, dir, "write-tree")
 }
 
-// land predicts tree, based on c0, against tip and lands it through the package.
 func (r repo) land(t *testing.T, tip, tree, message string) string {
 	t.Helper()
 	var commit string
@@ -139,8 +124,6 @@ func (r repo) land(t *testing.T, tip, tree, message string) string {
 	return commit
 }
 
-// landed creates the landing ref at c0 and lands README.md replaced by content: the tip ahead
-// of main that most tests start from.
 func (r repo) landed(t *testing.T, content string) string {
 	t.Helper()
 	var tip string
@@ -179,7 +162,6 @@ func TestLandPutsThePredictedTreeOnTheRef(t *testing.T) {
 	if got := r.Git(t, "rev-parse", ref); got != first {
 		t.Fatalf("ref = %s, want %s", got, first)
 	}
-	// A second changeset, still based on c0, touches another path: it merges onto the moved tip.
 	tree := r.treeWith(t, "packages/core/index.ts", "export const core = 2;\n")
 	var result, commit string
 	var conflicts []string
@@ -243,7 +225,6 @@ func TestLandRefusesAMovedRef(t *testing.T) {
 	r := newRepo(t)
 	first := r.landed(t, "first\n")
 	tree := r.treeWith(t, "packages/core/index.ts", "export const core = 2;\n")
-	// Predicted against c0 as the tip, as a loop pass that read the ref before the landing did.
 	var result string
 	var err error
 	logged(t, "Predict", func() { result, _, err = Predict(r.Repo, r.c0, r.c0, tree) })
@@ -406,7 +387,6 @@ func TestSyncSaysWhatAMovedBranchLeft(t *testing.T) {
 	first := r.landed(t, "first\n")
 	ws := r.worktree(t, "wk/4")
 	write(t, ws, "web/page.ts", "export const page = 2;\n")
-	// Another process moves the branch after Sync built its tree and before its CAS.
 	other := r.Git(t, "commit-tree", r.treeWith(t, "notes.txt", "other\n"), "-p", r.c0, "-m", "other")
 	t.Setenv("WK_GIT_AFTER_WRITE_TREE", realGit+" -C "+ws+" update-ref refs/heads/wk/4 "+other+" "+r.c0)
 	var err error
@@ -508,11 +488,8 @@ func TestPushToABareRemote(t *testing.T) {
 	}
 }
 
-// readOnly is every git call the package may make in any section. merge-tree writes objects
-// and never a ref; symbolic-ref and worktree are read-only in the forms allowed below.
 var readOnly = map[string]bool{"rev-parse": true, "merge-base": true, "merge-tree": true, "diff": true, "ls-files": true}
 
-// writes is every writing call a section may make; anything else that writes fails the test.
 var writes = map[string][]string{
 	"Land":        {"commit-tree", "update-ref"},
 	"Ensure":      {"update-ref"},
@@ -521,13 +498,11 @@ var writes = map[string][]string{
 	"Push":        {"push"},
 }
 
-// mayRun says whether a section may make this call: a read, or one of its own writes.
 func mayRun(section, cmd string, rest []string) bool {
 	switch {
 	case readOnly[cmd]:
 		return true
 	case cmd == "symbolic-ref":
-		// The read form is options then HEAD; a write names a ref before its target.
 		if len(rest) == 0 || rest[len(rest)-1] != "HEAD" {
 			return false
 		}
@@ -544,10 +519,6 @@ func mayRun(section, cmd string, rest []string) bool {
 	return slices.Contains(writes[prefix], cmd)
 }
 
-// TestShimLog reads every call the tests above made through the package: each section makes
-// only reads and its own writes; the only ref writes are the CAS on the landing ref and the
-// branch move in Sync, each with its old value; commit-tree is given exactly a predicted tree;
-// main is named only by FastForward and Push. It runs last, in source order.
 func TestShimLog(t *testing.T) {
 	data, err := os.ReadFile(shimLog)
 	if err != nil {
@@ -603,7 +574,6 @@ func TestShimLog(t *testing.T) {
 	t.Logf("shim log, %d ref writes, %d commits:\n%s", updates, commits, data)
 }
 
-// subcommand skips git's -C and -c options to the subcommand and its arguments.
 func subcommand(args []string) (string, []string) {
 	for len(args) >= 2 && (args[0] == "-C" || args[0] == "-c") {
 		args = args[2:]

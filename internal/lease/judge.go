@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-// Rules are the `[leases]` keys the judgment reads. SingleWriter holds repository-relative
-// paths (D13 L1); BashGuard turns the `Bash` word walk on (D11).
 type Rules struct {
 	SingleWriter []string
 	BashGuard    bool
@@ -26,7 +24,6 @@ type Request struct {
 	Canon   func(string) string
 }
 
-// Decision is the judgment. Reason is empty on an allow and, on a deny, says what to do next.
 type Decision struct {
 	Allow  bool
 	Reason string
@@ -34,10 +31,6 @@ type Decision struct {
 
 var allow = Decision{Allow: true}
 
-// Resolve finds which root holds path, read against cwd when relative and cleaned of `..`, by
-// longest-prefix match, so a worktree nested under the main checkout wins over it. rel is
-// slash-separated and "." for the root itself. ok is false for a path in no root. It reads no
-// disk, so a symlink is judged where it is written, not where it points.
 func Resolve(roots []string, cwd, path string) (root, rel string, ok bool) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(cwd, path)
@@ -59,18 +52,8 @@ func Resolve(roots []string, cwd, path string) (root, rel string, ok bool) {
 	return root, filepath.ToSlash(rel), true
 }
 
-// editTools are the tools that carry a file path, named exactly as Claude Code sends them.
 var editTools = map[string]bool{"Edit": true, "Write": true, "MultiEdit": true, "NotebookEdit": true}
 
-// Judge decides one tool call, in this order: a path the judgment cannot place is denied; a path
-// in no root is allowed; a root that has not claimed is denied (D10); a path another root leases
-// is denied with its row and root; a single-writer path this root does not lease is denied
-// (D13 L1); anything else is allowed. A `Bash` call is judged on every file WriteTargets finds,
-// and one denial denies the command.
-//
-// Tool names match exactly (`Bash`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`). To fail
-// closed, any other tool that carries a path is judged as an edit, and any other tool without
-// one is denied, even with a command: `bash` in lower case is not `Bash`.
 func Judge(store *Store, cfg Rules, roots []string, req Request) Decision {
 	switch {
 	case req.Tool == "Bash":
@@ -96,9 +79,6 @@ func judgeBash(store *Store, cfg Rules, roots []string, req Request) Decision {
 	return allow
 }
 
-// judgeWrite judges one target of a `Bash` command. A write across a whole worktree is judged at
-// its root and on leases alone, so it is denied whenever another root holds a lease: the
-// single-writer paths are mostly files git does not track, which no git command rewrites.
 func judgeWrite(store *Store, cfg Rules, roots []string, t target) Decision {
 	if reason, ok := refusal(t.path); ok {
 		return deny("%s", reason)
@@ -137,9 +117,6 @@ func judgePath(store *Store, cfg Rules, roots []string, cwd, path string) Decisi
 	return allow
 }
 
-// unleasedSingleWriter finds a single-writer path the write to rel reaches that root does not
-// lease. When rel is a directory holding the single-writer path, the lease must cover that path;
-// otherwise it must cover rel.
 func unleasedSingleWriter(store *Store, root, rel string, single []string) (string, bool) {
 	for _, sw := range single {
 		if !touches(sw, rel) {

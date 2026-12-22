@@ -9,15 +9,11 @@ import (
 	"strings"
 )
 
-// A Twin is one wrapped prefix a gate spelling implies: for "bun run build" in class heavy with
-// trim web/.next/cache, Prefix is exe + " run --slot heavy --trim web/.next/cache -- ".
 type Twin struct {
 	Spelling string
 	Prefix   string
 }
 
-// ruleLists are the lists a twin can go in. A twin lands in its original's own list, so a
-// wrapped gate is allowed, asked or refused exactly as the unwrapped one was (SB-17).
 var ruleLists = []string{"allow", "ask", "deny"}
 
 // InstallTwins makes the file at path hold the twin of each Bash allow, ask and deny rule in
@@ -48,8 +44,6 @@ func InstallTwins(path string, sources [][]byte, twins []Twin) (changed bool, er
 	})
 }
 
-// checkTwins refuses a twin Uninstall could not find again, because a twin it never removes
-// outlives wk's hook.
 func checkTwins(twins []Twin) error {
 	for _, t := range twins {
 		if strings.TrimSpace(t.Spelling) == "" || !isTwin("Bash("+t.Prefix+")") {
@@ -59,8 +53,6 @@ func checkTwins(twins []Twin) error {
 	return nil
 }
 
-// twinRules lists, per permission list, the twin of each source rule that needs one, in source
-// order and without repeats.
 func twinRules(sources [][]byte, twins []Twin) (map[string][]string, error) {
 	want := map[string][]string{}
 	for i, src := range sources {
@@ -77,7 +69,6 @@ func twinRules(sources [][]byte, twins []Twin) (map[string][]string, error) {
 	return want, nil
 }
 
-// ruleStrings reads the string rules of a settings file's allow, ask and deny lists.
 func ruleStrings(src []byte) (map[string][]string, error) {
 	root, err := parseObject(src)
 	if err != nil {
@@ -146,10 +137,6 @@ func needsTwin(body string, t Twin) bool {
 	return strings.HasPrefix(t.Spelling, literal) || strings.HasPrefix(literal, t.Spelling+" ")
 }
 
-// isTwin says whether rule is one wk writes: a Bash rule that starts with an absolute path to a
-// binary named wk and " run --slot ". Uninstall gets no exe, so the path is matched by its
-// shape; wk installs only absolute paths, so a rule naming a relative wk is the owner's and
-// stays.
 func isTwin(rule string) bool {
 	body, ok := strings.CutPrefix(rule, "Bash(")
 	if !ok {
@@ -159,8 +146,6 @@ func isTwin(rule string) bool {
 	return ok && wkBinary(bin)
 }
 
-// wkBinary says whether word is an absolute path to a binary named wk, plain or quoted the way
-// Command quotes it.
 func wkBinary(word string) bool {
 	if len(word) >= 2 && word[0] == '\'' && word[len(word)-1] == '\'' {
 		word = strings.ReplaceAll(word[1:len(word)-1], `'\''`, `'`)
@@ -170,8 +155,6 @@ func wkBinary(word string) bool {
 	return filepath.IsAbs(word) && filepath.Base(word) == "wk"
 }
 
-// eachList replaces each of allow, ask and deny with what change makes of it, and leaves a list
-// alone when change returns the same rules, so an empty list the owner wrote stays.
 func eachList(perms *object, change func(list string, rules []json.RawMessage) ([]json.RawMessage, error)) error {
 	for _, list := range ruleLists {
 		rules, err := rulesOf(*perms, list)
@@ -202,8 +185,6 @@ func rulesOf(perms object, list string) ([]json.RawMessage, error) {
 	return rules, nil
 }
 
-// withTwins keeps every rule that is not a twin in its place, keeps each wanted twin already
-// there once, drops the twins no longer wanted, and appends the wanted ones still missing.
 func withTwins(rules []json.RawMessage, want []string) ([]json.RawMessage, error) {
 	var out []json.RawMessage
 	have := map[string]bool{}

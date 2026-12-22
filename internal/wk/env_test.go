@@ -14,13 +14,11 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-// adminLockOf is the admin lock of the fixture's state directory, which the first Open makes.
 func adminLockOf(t *testing.T, f testrepo.Fixture) string {
 	t.Helper()
 	return open(t, f, io.Discard).adminLockPath()
 }
 
-// shortAdminWait makes a lock that stays held cost a test 200 ms, not the full bound.
 func shortAdminWait(t *testing.T) {
 	t.Helper()
 	saved := adminWaitBound
@@ -28,8 +26,6 @@ func shortAdminWait(t *testing.T) {
 	t.Cleanup(func() { adminWaitBound = saved })
 }
 
-// mirrorFile copies what is appended to path into buf until stop is called, so raceHeldAt can
-// see a wait notice that a hook writes to hook.log instead of to a writer the test holds.
 func mirrorFile(path string, buf *lockedBuffer) (stop func()) {
 	done := make(chan struct{})
 	finished := make(chan struct{})
@@ -51,8 +47,6 @@ func mirrorFile(path string, buf *lockedBuffer) (stop func()) {
 	return func() { close(done); <-finished }
 }
 
-// Row 46: every command resolves its repository through Open, whose `git worktree list` dies on
-// a sibling that another wk process has half written. Open waits for that process instead.
 func TestOpenWaitsForAHalfMadeSibling(t *testing.T) {
 	f := testrepo.New(t)
 	lockPath := adminLockOf(t, f)
@@ -72,8 +66,6 @@ func TestOpenWaitsForAHalfMadeSibling(t *testing.T) {
 	}
 }
 
-// Row 46: the commands that need the repository without an Env (config show, setup, init)
-// resolve it through Resolve, which waits the same way.
 func TestResolveWaitsForAHalfMadeSibling(t *testing.T) {
 	f := testrepo.New(t)
 	lockPath := adminLockOf(t, f)
@@ -88,8 +80,6 @@ func TestResolveWaitsForAHalfMadeSibling(t *testing.T) {
 	}
 }
 
-// Row 46: a lock that stays held must not hang a command. Open resolves without it once the
-// bound has passed, and says so.
 func TestOpenReturnsWhenTheLockStaysHeld(t *testing.T) {
 	f := testrepo.New(t)
 	shortAdminWait(t)
@@ -110,7 +100,6 @@ func TestOpenReturnsWhenTheLockStaysHeld(t *testing.T) {
 	}
 }
 
-// Row 46: a lock file that cannot be opened is no reason to fail a command.
 func TestOpenReturnsWhenTheLockCannotBeOpened(t *testing.T) {
 	f := testrepo.New(t)
 	if err := os.MkdirAll(adminLockOf(t, f), 0o755); err != nil {
@@ -125,8 +114,6 @@ func TestOpenReturnsWhenTheLockCannotBeOpened(t *testing.T) {
 	}
 }
 
-// Row 46: on a good day Open says nothing about the lock, and before the state directory exists
-// it neither makes the directory to take a lock nor complains that it could not.
 func TestOpenIsQuietOnAGoodDay(t *testing.T) {
 	f := testrepo.New(t)
 	state := filepath.Join(f.Home, "demo")
@@ -147,8 +134,6 @@ func TestOpenIsQuietOnAGoodDay(t *testing.T) {
 	}
 }
 
-// Row 46: the WorktreeRemove hook resolves the worktree's repository first, beside the same
-// half-made sibling. It waits, says so in hook.log, and removes the worktree.
 func TestWorktreeRemoveWaitsForAHalfMadeSibling(t *testing.T) {
 	f := testrepo.New(t)
 	lockPath := adminLockOf(t, f)
@@ -171,8 +156,6 @@ func TestWorktreeRemoveWaitsForAHalfMadeSibling(t *testing.T) {
 	}
 }
 
-// Row 46: SubagentStop finds hook.log by the repository's name alone, which rev-parse gives
-// without reading the siblings, so a half-made sibling does not send its line nowhere.
 func TestSubagentStopLogsBesideAHalfMadeSibling(t *testing.T) {
 	f := testrepo.New(t)
 	own := addWorktree(t, f, "agent-"+agentID)
@@ -186,8 +169,6 @@ func TestSubagentStopLogsBesideAHalfMadeSibling(t *testing.T) {
 	}
 }
 
-// Row 46: the guarded resolve runs the list itself, so it must give what gitx.Resolve gives, from
-// the main checkout and from inside a linked worktree.
 func TestResolveMatchesGitx(t *testing.T) {
 	f := testrepo.New(t)
 	adminLockOf(t, f)
@@ -207,8 +188,6 @@ func TestResolveMatchesGitx(t *testing.T) {
 	}
 }
 
-// Row 46: a resolve only reads, so it takes the lock shared and does not wait for another
-// reader. A burst of commands would otherwise run their resolves one at a time.
 func TestOpenDoesNotWaitForAnotherReader(t *testing.T) {
 	f := testrepo.New(t)
 	shortAdminWait(t)

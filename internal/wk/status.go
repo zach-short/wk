@@ -11,9 +11,6 @@ import (
 	"github.com/zach-short/wk/internal/changeset"
 )
 
-// Status is `wk status`: the leases, then the landing ref against the base branch, the gate,
-// and every changeset with its state and reason (PLAN-P2-P4.md section 3 item 5, section 4
-// item 4).
 func (e *Env) Status(out io.Writer) error {
 	if err := e.LeaseStatus(out); err != nil {
 		return err
@@ -21,8 +18,6 @@ func (e *Env) Status(out io.Writer) error {
 	return e.QueueStatus(out)
 }
 
-// QueueStatus prints the landing half of the status. The queue is read even when landing is
-// off, so a changeset submitted before the switch is still seen.
 func (e *Env) QueueStatus(out io.Writer) error {
 	_, _ = fmt.Fprintf(out, "landing.enabled = %v\n", e.Cfg.Landing.Enabled)
 	st, err := e.landingState()
@@ -66,8 +61,6 @@ func printRecord(out io.Writer, r changeset.Record) {
 	}
 }
 
-// printGates is the P4 half of the status: the last gate run, or the batch in flight; why the
-// base branch is behind the landing ref; and a warning when more than two batches wait.
 func (e *Env) printGates(out io.Writer, st landingState, records []changeset.Record) error {
 	l, err := e.readGateLog()
 	if err != nil {
@@ -88,8 +81,6 @@ func printGateRun(out io.Writer, l gateLog) {
 	case "":
 		return
 	case "gating":
-		// A gates.json from a binary before fix round 1 has no pid: the worker is unknown, so it is
-		// read as neither stale nor a claim about a process (fix round 2, N-b).
 		if l.PID <= 0 {
 			_, _ = fmt.Fprintf(out, "batch in flight: %s, gating tree %s since %s, worker unknown\n", strings.Join(l.Batch, " "), shortHash(l.Tree), l.At.Format(time.RFC3339))
 			return
@@ -110,7 +101,6 @@ func printGateRun(out io.Writer, l gateLog) {
 	}
 }
 
-// whyMainBehind says why the base branch has not reached the landing tip (PD-11).
 func (e *Env) whyMainBehind(l gateLog) string {
 	base := e.Cfg.Workspace.Base
 	switch {
@@ -124,9 +114,6 @@ func (e *Env) whyMainBehind(l gateLog) string {
 	return fmt.Sprintf("%s is behind the landing ref; the worker fast-forwards it after its next green batch, or wk land --apply moves it", base)
 }
 
-// processAlive is whether pid names a running process. Signal 0 checks without sending; EPERM
-// means it runs under another user. Reading the process and not landing.lock keeps wk status
-// from ever holding the lock a starting worker needs (fix round 1, N1).
 func processAlive(pid int) bool {
 	if pid <= 0 {
 		return false

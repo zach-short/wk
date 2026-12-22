@@ -18,11 +18,7 @@ import (
 	"github.com/zach-short/wk/internal/flock"
 )
 
-// The gate cache (row 33) lets `wk run` skip a gate that already passed on the same tree. It is
-// off unless a [[slots.match]] entry of the repository's slots file sets cache = true, and it
-// stores passes only: a red gate always runs again.
 const (
-	// NoCacheEnv, set to any value, makes wk run run the command even on a cached pass.
 	NoCacheEnv = "WK_RUN_NO_CACHE"
 	cacheDir   = "gate-cache"
 	// cacheIndex is the private index the tree hash is written through, in the workspace's own
@@ -33,7 +29,6 @@ const (
 	cacheVersion = "wk gate cache v1"
 )
 
-// cacheEntry is one stored pass, <WK_HOME>/<repo>/gate-cache/<key>.json.
 type cacheEntry struct {
 	Time       time.Time `json:"time"`
 	RunSeconds float64   `json:"run_seconds"`
@@ -42,8 +37,6 @@ type cacheEntry struct {
 	Tree       string    `json:"tree"`
 }
 
-// gateCache is the cache as one run sees it: where the entry for this run's key lives, the
-// tree the key was made from, and the stored pass when there is a fresh one.
 type gateCache struct {
 	dir  string
 	ttl  time.Duration
@@ -52,10 +45,6 @@ type gateCache struct {
 	hit  *cacheEntry
 }
 
-// cacheLookup returns nil when the cache does not apply to this run: no NoCacheEnv, a landing
-// gate (SayStartEnv), no repository, no slots file or no matching entry with cache = true. A
-// failure to hash the tree is reported once and the run goes on uncached, so the cache can never
-// turn a gate red or green.
 func (r *runner) cacheLookup() *gateCache {
 	if v, _ := envValue(r.env, NoCacheEnv); v != "" || r.sayStart || r.opts.Home == "" {
 		return nil
@@ -79,8 +68,6 @@ func (r *runner) cacheLookup() *gateCache {
 	return c
 }
 
-// cachedSpelling reads the longest spelling that argv starts with, as the hook does, and says
-// whether it is of this run's class and has cache = true.
 func cachedSpelling(sf SlotsFile, class string, argv []string) bool {
 	for _, s := range matchSpellings(sf) {
 		if len(argv) >= len(s.words) && slices.Equal(argv[:len(s.words)], s.words) {
@@ -90,9 +77,6 @@ func cachedSpelling(sf SlotsFile, class string, argv []string) bool {
 	return false
 }
 
-// cacheKey hashes everything a pass depends on that wk can see: the tree, the directory, the
-// exact argv, PATH, and the variables the slots file names. Each part ends with a NUL, which no
-// path, argument or variable can hold, so two different runs cannot spell the same key.
 func cacheKey(tree, dir string, argv, env, names []string) string {
 	h := sha256.New()
 	part := func(s string) { _, _ = h.Write(append([]byte(s), 0)) }
@@ -116,9 +100,6 @@ func sortedUnique(names []string) []string {
 	return slices.Compact(out)
 }
 
-// treeHash is the tree the working directory would commit with every change and every untracked
-// file that is not ignored added. It writes through a private index under an exclusive lock, so
-// two gates of one workspace that start together do not race on it.
 func treeHash(dir string) (string, error) {
 	out, err := exec.Command("git", "-C", dir, "rev-parse", "--absolute-git-dir", "--show-toplevel").Output()
 	if err != nil {
@@ -144,8 +125,6 @@ func treeHash(dir string) (string, error) {
 	return gitWithIndex(top, index, "write-tree")
 }
 
-// seedIndex copies the real index the first time, so the first hash reuses its file stats and
-// does not read every tracked file. A workspace with no index yet starts from an empty one.
 func seedIndex(real, private string) error {
 	if _, err := os.Stat(private); err == nil {
 		return nil
@@ -173,8 +152,6 @@ func gitWithIndex(top, index string, args ...string) (string, error) {
 
 func (c *gateCache) path() string { return filepath.Join(c.dir, c.key+".json") }
 
-// read returns the stored pass, or nil when there is none, it does not decode, or it is older
-// than the TTL. A stale entry is left for the next store to prune.
 func (c *gateCache) read(now time.Time) *cacheEntry {
 	data, err := os.ReadFile(c.path())
 	if err != nil {
@@ -187,8 +164,6 @@ func (c *gateCache) read(now time.Time) *cacheEntry {
 	return &e
 }
 
-// store writes a pass, but only when the tree after the run is still the tree the key was made
-// from: a pass on a tree that changed while the gate ran proves nothing about either tree.
 func (c *gateCache) store(dir string, argv []string, ran time.Duration) error {
 	after, err := treeHash(dir)
 	if err != nil {
@@ -212,7 +187,6 @@ func (c *gateCache) store(dir string, argv []string, ran time.Duration) error {
 	return nil
 }
 
-// prune removes the entries older than the TTL. A failure leaves them; read ignores them anyway.
 func (c *gateCache) prune(now time.Time) {
 	entries, err := os.ReadDir(c.dir)
 	if err != nil {
@@ -226,7 +200,6 @@ func (c *gateCache) prune(now time.Time) {
 	}
 }
 
-// writeAtomic writes through a temporary file and a rename, so a reader never sees half a file.
 func writeAtomic(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
@@ -245,8 +218,6 @@ func writeAtomic(path string, data []byte) error {
 	return err
 }
 
-// cachedPass ends a run on a hit: one line on stderr, one line in runs.log, exit 0. It takes no
-// place and starts nothing.
 func (r *runner) cachedPass(e *cacheEntry) int {
 	r.say("cached pass from %s (ran %.1fs); set %s=1 to run it", e.Time.Format(logTimeLayout), e.RunSeconds, NoCacheEnv)
 	dir := defaultSlotsDir(r.opts.Home)

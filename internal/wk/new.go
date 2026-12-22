@@ -18,15 +18,10 @@ import (
 
 var rowPattern = regexp.MustCompile(`^[1-9][0-9]{0,8}$`)
 
-// errExists is create's refusal of a dir that is already there. create made nothing then, so
-// the trial can tell a directory it never touched from one its own create left (row 16's A1).
 var errExists = errors.New("already exists")
 
-// maxRefreshes bounds how often one `wk new` refreshes a template that goes stale again while
-// it waits, so a base branch whose lockfile moves every minute cannot hold it forever.
 const maxRefreshes = 2
 
-// Checkout is the shape a caller asks for. DefaultCheckout follows workspace.sparse.
 type Checkout int
 
 const (
@@ -45,7 +40,6 @@ func (e *Env) sparseFor(c Checkout) bool {
 	return e.Cfg.Workspace.Sparse
 }
 
-// New makes the workspace for a board row and returns its absolute path.
 func (e *Env) New(row string, c Checkout) (string, error) {
 	if !rowPattern.MatchString(row) {
 		return "", fmt.Errorf("row %q is not a positive integer", row)
@@ -59,9 +53,6 @@ func (e *Env) New(row string, c Checkout) (string, error) {
 	return e.create(dir, branch, commit, e.sparseFor(c))
 }
 
-// create makes the workspace at dir on a new branch at commit, or with a detached HEAD at
-// commit when branch is "" (the trial): from a pool slot when one is ready, else from the
-// template. Either way the pool is topped up afterwards, in the background.
 func (e *Env) create(dir, branch, commit string, sparse bool) (string, error) {
 	path, _, err := e.createFrom(dir, branch, commit, sparse)
 	return path, err
@@ -74,8 +65,6 @@ const (
 	sourceTemplate = "template"
 )
 
-// createFrom is create that also says where the workspace came from: sourcePool when a pool
-// slot was claimed, sourceTemplate when the template was cloned, "" when it failed before either.
 func (e *Env) createFrom(dir, branch, commit string, sparse bool) (path, source string, err error) {
 	if _, err := os.Lstat(dir); err == nil {
 		return "", "", fmt.Errorf("%s %w", dir, errExists)
@@ -130,8 +119,6 @@ func (e *Env) createCold(dir, branch, commit string, sparse bool) (string, error
 	return dir, nil
 }
 
-// worktreeAdd is the `git worktree add` that puts dir on a new branch, or detached at commit
-// when branch is "".
 func worktreeAdd(dir, branch, commit string) []string {
 	args := []string{"worktree", "add", "--quiet", "--no-checkout"}
 	if branch == "" {
@@ -140,8 +127,6 @@ func worktreeAdd(dir, branch, commit string) []string {
 	return append(args, "-b", branch, dir, commit)
 }
 
-// postClone runs the post-clone commands unless the workspace sits at the commit its clones
-// were installed and generated at: then they would rewrite what was cloned, byte for byte.
 func (e *Env) postClone(dir, commit, clonedAt string) error {
 	if commit == clonedAt {
 		e.say("skip the post-clone commands: the clones were made at this commit")
@@ -175,8 +160,6 @@ func (e *Env) underAdminLock(run func() error) error {
 	return errors.Join(run(), lock.Release())
 }
 
-// takeCreateSlot holds one of new.max_parallel slots while a workspace clones and checks out.
-// It polls rather than blocking on one slot, so a waiter takes whichever slot frees first.
 func (e *Env) takeCreateSlot() (*flock.Lock, error) {
 	said := false
 	for {
@@ -194,9 +177,6 @@ func (e *Env) takeCreateSlot() (*flock.Lock, error) {
 	}
 }
 
-// takeFreshTemplate returns the template lock held shared, and the template's state, on a
-// template that matches the base branch, refreshing it first when it does not (D7). The base
-// is read on every pass, because a refresh can take long enough for it to move again.
 func (e *Env) takeFreshTemplate() (*flock.Lock, templateState, error) {
 	for refreshes := 0; ; refreshes++ {
 		lock, err := flock.Take(e.lockPath(), false, func() { e.say("waiting: the template is being refreshed") })
@@ -225,9 +205,6 @@ func (e *Env) takeFreshTemplate() (*flock.Lock, templateState, error) {
 	}
 }
 
-// fill checks the tree out and clones every dependency tree at the same time (BD-4). git
-// creates directories that already exist without complaint, and every clone target is
-// ignored, so the two never write the same path.
 func (e *Env) fill(dir string, sparse bool) error {
 	var wg sync.WaitGroup
 	errs := make([]error, len(e.Cfg.Template.CloneDirs)+1)
@@ -264,9 +241,6 @@ func (e *Env) checkout(dir string, sparse bool) error {
 	})
 }
 
-// sparseSet runs `git sparse-checkout set`. Only the first one in a repository writes the shared
-// config (extensions.worktreeConfig), so only while that setting is off does it wait for the
-// admin lock; a later one writes the worktree's own config.worktree and races with nobody.
 func (e *Env) sparseSet(dir string) error {
 	args := append([]string{"sparse-checkout", "set", "--no-cone", "/*"}, sparseExcludes(e.Cfg.Workspace.SparseExclude)...)
 	set := func() error {
@@ -279,8 +253,6 @@ func (e *Env) sparseSet(dir string) error {
 	return e.underAdminLock(set)
 }
 
-// sparseExcludes turns workspace.sparse_exclude into negated non-cone patterns: a directory
-// excludes everything under it, and an entry with a glob character is a pattern as written.
 func sparseExcludes(entries []string) []string {
 	out := make([]string, 0, len(entries))
 	for _, p := range entries {

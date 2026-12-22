@@ -7,7 +7,6 @@ import (
 )
 
 func TestBlame(t *testing.T) {
-	// The P4 proof's batch: three changesets, one of which breaks the type-check gate.
 	proof := map[string][]string{
 		"aaa": {"web/src/list.tsx", "web/src/list.test.tsx"},
 		"bbb": {"web/src/price.ts"},

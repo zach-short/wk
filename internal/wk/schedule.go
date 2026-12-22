@@ -17,10 +17,6 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// Launchd is where the gc agent goes and how launchctl is reached. The command line fills it
-// with the real ~/Library/LaunchAgents and launchctl; the self-test with a directory and a
-// recorder, so no test ever loads an agent into the owner's session. Print is the read-only
-// twin of Control: it returns what `launchctl print <target>` writes and changes nothing.
 type Launchd struct {
 	AgentsDir string
 	Domain    string
@@ -28,23 +24,14 @@ type Launchd struct {
 	Print     func(target string) (string, error)
 }
 
-// AgentLabel names the one agent that cleans every scheduled repository. macOS lists each agent
-// as its own row in Login Items, so one agent per repository filled that list.
 const AgentLabel = "com.github.zach-short.wk.gc"
 
-// scheduledFile, in a repository's state directory, holds its main checkout's path. Its presence
-// is what puts the repository in the agent's run.
 const scheduledFile = "scheduled"
 
-// goneFile, in a repository's state directory, holds the time of the first agent pass that found
-// its main checkout gone, so that the count survives a restart of the Mac.
 const goneFile = "gone"
 
-// forgetAfter is the owner's answer of 2026-12-08. A missing folder can be an external volume that
-// is not mounted or a clone in progress, so one pass that finds it gone is not enough.
 const forgetAfter = 7 * 24 * time.Hour
 
-// legacyLabel is the per-repository agent of wk 0.1.x. install and uninstall remove it.
 func (e *Env) legacyLabel() string { return AgentLabel + "." + e.Repo.Name }
 
 func (e *Env) GCLogPath() string { return filepath.Join(e.State, "gc.log") }
@@ -53,10 +40,6 @@ func (l Launchd) plistPath(label string) string {
 	return filepath.Join(l.AgentsDir, label+".plist")
 }
 
-// ScheduleInstall adds this repository to the scheduled ones, removes its per-repository agent
-// of an older wk, and writes and loads the shared launchd agent that runs `wk gc scheduled`
-// (D9, GATE 2 question 2). exe is the wk binary the agent runs, and must be an installed one: a
-// `go run` binary lives in a build cache that is deleted under it.
 func (e *Env) ScheduleInstall(exe string, l Launchd, out io.Writer) error {
 	if err := checkInstalled(exe); err != nil {
 		return err
@@ -67,8 +50,6 @@ func (e *Env) ScheduleInstall(exe string, l Launchd, out io.Writer) error {
 	if err := os.WriteFile(filepath.Join(e.State, scheduledFile), []byte(e.Repo.Primary+"\n"), 0o644); err != nil {
 		return err
 	}
-	// A record left from an earlier absence would forget the repository on the next pass that
-	// finds the folder gone, with no 7 days between.
 	if err := removeIfThere(filepath.Join(e.State, goneFile)); err != nil {
 		return err
 	}
@@ -89,8 +70,6 @@ func (e *Env) ScheduleInstall(exe string, l Launchd, out io.Writer) error {
 	return nil
 }
 
-// loadAgent writes the plist and loads it. An agent that is already loaded from the same plist
-// and has not failed is left alone, because a reload would kill a gc run in progress.
 func (e *Env) loadAgent(l Launchd, path string, body []byte) error {
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, body) && l.healthy() {
 		return nil
@@ -125,7 +104,6 @@ func (l Launchd) healthy() bool {
 	return m == nil || m[1] == "0"
 }
 
-// removeAgent unloads an agent and deletes its plist. With no plist it does nothing.
 func (e *Env) removeAgent(l Launchd, label string) error {
 	path := l.plistPath(label)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -138,14 +116,10 @@ func (e *Env) removeAgent(l Launchd, label string) error {
 	return nil
 }
 
-// ScheduleUninstall takes this repository out of the scheduled ones. The shared agent goes with
-// the last of them.
 func (e *Env) ScheduleUninstall(l Launchd, out io.Writer) error {
 	return unschedule(e.home, e.Repo.Name, l, out)
 }
 
-// ScheduleUninstallGone is ScheduleUninstall for a main checkout that no longer exists, which Open
-// cannot resolve: the repository is found by the path its scheduled file holds.
 func ScheduleUninstallGone(home, dir string, l Launchd, out io.Writer) error {
 	repos, err := scheduledRepos(home)
 	if err != nil {
@@ -194,7 +168,6 @@ func removeIfThere(path string) error {
 
 type scheduledRepo struct{ name, primary string }
 
-// scheduledRepos lists the repositories with a scheduled file under home, by name.
 func scheduledRepos(home string) ([]scheduledRepo, error) {
 	entries, err := os.ReadDir(home)
 	if err != nil {
@@ -217,9 +190,6 @@ func scheduledRepos(home string) ([]scheduledRepo, error) {
 	return repos, nil
 }
 
-// scheduleInterval is the shortest gc.apply_interval_minutes of the repositories, so that none is
-// cleaned less often than it asks. A config that cannot be read counts as the default. A
-// repository whose folder is gone has nothing to clean, so it does not set the interval.
 func scheduleInterval(home string, repos []scheduledRepo) int {
 	minutes := 0
 	for _, r := range repos {
@@ -240,9 +210,6 @@ func scheduleInterval(home string, repos []scheduledRepo) int {
 	return minutes
 }
 
-// GCScheduled is the agent's run: gc --apply in each scheduled repository, each writing to its
-// own gc.log. One repository's failure does not stop the others. A repository whose folder is
-// gone is skipped, and forgotten once it has been gone for forgetAfter (see passGone).
 func GCScheduled(home string, now time.Time, out io.Writer) error {
 	repos, err := scheduledRepos(home)
 	if err != nil {
@@ -261,7 +228,6 @@ func GCScheduled(home string, now time.Time, out io.Writer) error {
 		}
 	}
 	if forgot > 0 && forgot == len(repos) {
-		// Unloading the agent from inside its own run would kill this process before it exits.
 		_, _ = fmt.Fprintf(out, "no repository is scheduled now; the agent stays and does nothing until wk init schedules one, or wk gc schedule uninstall in any checkout removes it\n")
 	}
 	if failed > 0 {
@@ -272,8 +238,6 @@ func GCScheduled(home string, now time.Time, out io.Writer) error {
 
 var errForgotten = errors.New("forgotten")
 
-// passOne clears the gone record only on a stat that succeeds. Any other stat error is not a
-// folder that is gone: gc runs, fails and reports it, and the count neither grows nor resets.
 func passOne(home string, r scheduledRepo, now time.Time, out io.Writer) error {
 	_, err := os.Stat(r.primary)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -287,9 +251,6 @@ func passOne(home string, r scheduledRepo, now time.Time, out io.Writer) error {
 	return gcOne(home, r)
 }
 
-// passGone forgets a repository only on a pass at least forgetAfter after an earlier pass that
-// found it gone. The time comes from the passes and not from the folder, so a Mac that was off
-// for longer than forgetAfter still keeps the repository on its first pass after it starts.
 func passGone(home string, r scheduledRepo, now time.Time, out io.Writer) error {
 	record := filepath.Join(home, r.name, goneFile)
 	first, seen, err := readGone(record)
@@ -315,8 +276,6 @@ func passGone(home string, r scheduledRepo, now time.Time, out io.Writer) error 
 	return errForgotten
 }
 
-// readGone reads a record that does not parse as no record, so the pass writes it again and the
-// count starts over rather than forgetting on a time wk did not write.
 func readGone(path string) (time.Time, bool, error) {
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -350,8 +309,6 @@ func gcOne(home string, r scheduledRepo) (err error) {
 	return err
 }
 
-// lastExit reads the "last exit code = N" line of `launchctl print`. An agent that has never
-// exited prints "(never exited)" there, which does not match.
 var lastExit = regexp.MustCompile(`(?m)^\s*last exit code = (-?\d+)(?::[ \t]*(.*\S))?\s*$`)
 
 // ScheduleCheck prints one line when the gc agent is loaded and its last run exited

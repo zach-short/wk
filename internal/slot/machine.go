@@ -14,18 +14,14 @@ import (
 
 const machineFile = "machine.toml"
 
-// Machine is <WK_HOME>/machine.toml (SB-3): one file for every repository on the machine, so
-// the cap holds across all of them.
 type Machine struct {
-	Dir            string // slots.dir, absolute
-	Order          string // "fifo" or "any"
+	Dir            string
+	Order          string
 	MaxWaitSeconds int
 	MinFreeMB      int
-	Classes        map[string]Class // [slots.<name>]
+	Classes        map[string]Class
 }
 
-// Class is [slots.<name>]. ReserveMB is an estimate of one run's peak memory: under a floor,
-// each holder younger than reserveYoung counts against free memory by this much (row 44).
 type Class struct {
 	Capacity  int
 	ReserveMB int
@@ -36,7 +32,6 @@ const (
 	orderAny  = "any"
 )
 
-// A class name becomes a directory under slots.dir, so it may not hold a separator or dots.
 var classNameRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func machinePath(home string) string { return filepath.Join(home, machineFile) }
@@ -47,8 +42,6 @@ func defaultMachine(home string) Machine {
 	return Machine{Dir: defaultSlotsDir(home), Order: orderFIFO, Classes: map[string]Class{}}
 }
 
-// LoadMachine reads <home>/machine.toml (SB-3). A missing file is found=false with no classes;
-// an unknown key or a bad value is an error, as config.Load does.
 func LoadMachine(home string) (m Machine, found bool, err error) {
 	if !filepath.IsAbs(home) {
 		return Machine{}, false, fmt.Errorf("WK_HOME %q is not an absolute path", home)
@@ -83,8 +76,6 @@ func decodeMachine(home string, md *toml.MetaData, slots map[string]toml.Primiti
 	return m, m.validate()
 }
 
-// decodeSlotsKey sorts the keys of [slots]: four are dials, and every table is a class, so no
-// class name is compiled in. Any other scalar is a typo of a dial and must not become a class.
 func decodeSlotsKey(md *toml.MetaData, name string, prim toml.Primitive, m *Machine) error {
 	dials := map[string]any{
 		"dir":              &m.Dir,

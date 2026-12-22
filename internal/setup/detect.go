@@ -1,5 +1,3 @@
-// Package setup is what a bare `wk` opens: a guided first setup that writes the repository's
-// config and warms its template, or, once the config exists, a home screen over it.
 package setup
 
 import (
@@ -12,42 +10,33 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// Option is one choice the wizard offers, on or off.
 type Option struct {
-	Value string // what goes in the config
-	Note  string // why wk offers it
+	Value string
+	Note  string
 	On    bool
 }
 
-// Install is one install command the template runs after checkout, and the lockfile whose
-// change means the template must be rebuilt.
 type Install struct {
 	Dir      string
 	Run      []string
 	Lockfile string
 }
 
-// Found is what wk read from the main checkout. Reading it changes nothing.
 type Found struct {
-	Branches  []string // local branches, the current one first
+	Branches  []string
 	CloneDirs []Option
 	CopyFiles []Option
-	Installs  []Option // Value is the command line; installs[i] holds its parts
+	Installs  []Option
 	installs  []Install
 }
 
-// maxDepth bounds the walk: manifests and .env files of a monorepo sit at most two folders down.
 const maxDepth = 2
 
-// skipDirs are never walked into: git's own data, other worktrees, and dependency trees, whose
-// own manifests are not the repository's.
 var skipDirs = map[string]bool{
 	".git": true, ".claude": true, "node_modules": true, ".venv": true, "venv": true,
 	"target": true, "Pods": true, "vendor": true, "dist": true, "build": true, ".next": true,
 }
 
-// manifests name the dependency folder that sits next to each manifest. Cloning that folder from
-// the template is what makes a new workspace warm.
 var manifests = []struct{ file, dir, note string }{
 	{"package.json", "node_modules", "JavaScript packages"},
 	{"pyproject.toml", ".venv", "Python virtualenv"},
@@ -56,7 +45,6 @@ var manifests = []struct{ file, dir, note string }{
 	{"Podfile", "Pods", "CocoaPods"},
 }
 
-// lockfiles map a root lockfile to the install that reads it, in order of preference.
 var lockfiles = []struct {
 	file string
 	run  []string
@@ -137,7 +125,6 @@ func join(dir, name string) string {
 	return dir + "/" + name
 }
 
-// isEnvFile matches .env and .env.<anything>, but not the example files a repository commits.
 func isEnvFile(name string) bool {
 	if name != ".env" && !strings.HasPrefix(name, ".env.") {
 		return false
@@ -155,8 +142,6 @@ func tracked(primary, rel string) bool {
 	return err == nil
 }
 
-// branches lists the local branches with the checked-out one first, since that is the base the
-// main checkout follows.
 func branches(primary string) []string {
 	current, _ := gitx.Run(primary, "symbolic-ref", "--quiet", "--short", "HEAD")
 	out, _ := gitx.Run(primary, "for-each-ref", "--format=%(refname:short)", "refs/heads")

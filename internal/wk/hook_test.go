@@ -69,8 +69,6 @@ func TestHookMakesAWarmWorktreeFromTheSessionsHead(t *testing.T) {
 	}
 }
 
-// assertWarmLine checks that hook.log ends the create of path with a warm line naming source,
-// in the shape wk stats reads.
 func assertWarmLine(t *testing.T, log, path, source string) {
 	t.Helper()
 	want := regexp.MustCompile(`(?m)^\S+ warm ` + regexp.QuoteMeta(path) + ` in [0-9.]+s from ` + source + `$`)
@@ -178,8 +176,6 @@ func TestHookRefusesBadInput(t *testing.T) {
 	}
 }
 
-// A reused worktree has a session in it again, so the stop marker a SubagentStop left there
-// must go, or gc would give the live worktree a stopped subagent's short window (F2, 2026-10-16).
 func TestHookReuseClearsTheStopMarker(t *testing.T) {
 	f := testrepo.New(t)
 	name := "agent-" + agentID
@@ -203,14 +199,11 @@ func TestHookReuseClearsTheStopMarker(t *testing.T) {
 	}
 }
 
-// hookAdminLock is the admin lock the fallback takes: the one wk new takes in the same repository.
 func hookAdminLock(t *testing.T, f testrepo.Fixture) string {
 	t.Helper()
 	return open(t, f, io.Discard).adminLockPath()
 }
 
-// Row 45: the fallback's plain add waits for a wk add in another process, so it neither dies on
-// nor leaves a half-written sibling.
 func TestHookFallbackWaitsForAHalfMadeSibling(t *testing.T) {
 	f := testrepo.New(t)
 	t.Setenv(HookFailEnv, "1")
@@ -231,8 +224,6 @@ func TestHookFallbackWaitsForAHalfMadeSibling(t *testing.T) {
 	}
 }
 
-// Row 45: a lock that stays held must not keep a session from its worktree. The fallback adds
-// without it once adminWaitBound has passed.
 func TestHookFallbackAddsWhenTheLockStaysHeld(t *testing.T) {
 	f := testrepo.New(t)
 	t.Setenv(HookFailEnv, "1")
@@ -261,7 +252,6 @@ func TestHookFallbackAddsWhenTheLockStaysHeld(t *testing.T) {
 	}
 }
 
-// Row 45: a lock file that cannot be opened is no reason to fail the fallback.
 func TestHookFallbackAddsWhenTheLockCannotBeOpened(t *testing.T) {
 	f := testrepo.New(t)
 	t.Setenv(HookFailEnv, "1")
@@ -280,7 +270,6 @@ func TestHookFallbackAddsWhenTheLockCannotBeOpened(t *testing.T) {
 	}
 }
 
-// Row 45: the fallback's own add, met by a half-made sibling after the repository was resolved.
 func TestHookPlainAddWaitsForAHalfMadeSibling(t *testing.T) {
 	f := testrepo.New(t)
 	repo, err := gitx.Resolve(f.Repo)

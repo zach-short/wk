@@ -32,8 +32,6 @@ func TestCheckTrim(t *testing.T) {
 	}
 }
 
-// trimFixture is a throwaway repository with a build cache under web/, and a machine file in a
-// temporary home; the command runs in web/, so the trim path is relative to the top level.
 func trimFixture(t *testing.T) (fixture, spec, string) {
 	f := newFixture(t, capacityOne)
 	repo := testrepo.New(t)

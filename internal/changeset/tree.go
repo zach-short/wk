@@ -1,6 +1,3 @@
-// Package changeset builds what `wk submit` sends to the daemon, the workspace's tree and its
-// base against the landing tip, and keeps the queue file the daemon appends every state change
-// to (PD-8). A workspace never commits: its tree is written through a private index.
 package changeset
 
 import (
@@ -15,10 +12,6 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// Tree writes the workspace's working tree as a git tree object: tracked edits, deletions and
-// untracked files that are not ignored. It goes through a private index built from HEAD, so
-// the workspace's own index is never opened for writing and whatever is staged there does not
-// matter. The private index is removed on every path.
 func Tree(workspace string) (string, error) {
 	gitDir, err := gitx.GitDir(workspace)
 	if err != nil {
@@ -51,7 +44,6 @@ func tempIndex(gitDir string) (string, error) {
 	return f.Name(), os.Remove(f.Name())
 }
 
-// removeIndex also drops the lock git leaves when it is killed between two steps.
 func removeIndex(index string) {
 	for _, p := range []string{index, index + ".lock"} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -60,8 +52,6 @@ func removeIndex(index string) {
 	}
 }
 
-// runIndexed is gitx.Run with GIT_INDEX_FILE set; gitx takes no environment, and the index
-// file has no -c equivalent.
 func runIndexed(dir, index string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "GIT_INDEX_FILE="+index)
@@ -78,9 +68,6 @@ func runIndexed(dir, index string, args ...string) (string, error) {
 	return strings.TrimRight(stdout.String(), "\n"), nil
 }
 
-// Base is the commit a changeset is diffed from: the merge base of the workspace's HEAD and
-// the landing tip (PD-7), so a branch that carries its own commits still submits one tree.
-// Two histories with no common commit are an error naming both.
 func Base(workspace, tip string) (string, error) {
 	head, err := gitx.Commit(workspace, "HEAD")
 	if err != nil {
@@ -96,7 +83,6 @@ func Base(workspace, tip string) (string, error) {
 	return base, nil
 }
 
-// Head is the workspace's commit and branch; branch is "" when HEAD is detached.
 func Head(workspace string) (commit, branch string, err error) {
 	commit, err = gitx.Commit(workspace, "HEAD")
 	if err != nil {

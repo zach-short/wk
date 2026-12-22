@@ -268,8 +268,6 @@ func TestPoolStatus(t *testing.T) {
 	}
 }
 
-// A change to the sparse patterns makes every sparse slot of the old shape unclaimable, and the
-// next fill replaces it.
 func TestSlotsOfAnOldSparseShapeAreReplaced(t *testing.T) {
 	f := testrepo.New(t)
 	e := openPool(t, f, io.Discard, 0, 1)
@@ -293,8 +291,6 @@ func TestSlotsOfAnOldSparseShapeAreReplaced(t *testing.T) {
 	}
 }
 
-// Row 45: a claim lists the slots and moves one; both git calls die on a half-made sibling, which
-// would send the agent to a template create, so the claim waits for the admin lock.
 func TestPoolClaimWaitsForAHalfMadeSibling(t *testing.T) {
 	f := testrepo.New(t)
 	log := &lockedBuffer{}

@@ -12,13 +12,8 @@ import (
 	"github.com/zach-short/wk/internal/landing"
 )
 
-// gatesOn is whether the worker gates before it lands. With no [[gates.run]] it lands onto the
-// ref as P3 did and never fast-forwards the base branch (PD-11).
 func (e *Env) gatesOn() bool { return len(e.Cfg.Gates.Run) > 0 }
 
-// gatePass is one batch of P4 (PLAN-P2-P4.md section 4): what a stopped worker left is queued
-// again, batch.Pick forms the batch, resolve gates and lands it, and the base branch follows the
-// landing tip when anything landed. A batch that is not ready waits for its quiet.
 func (e *Env) gatePass(records []changeset.Record, tip string, out io.Writer) error {
 	queued, err := e.requeue(records, tip, out)
 	if err != nil {
@@ -37,12 +32,6 @@ func (e *Env) gatePass(records []changeset.Record, tip string, out io.Writer) er
 	return err
 }
 
-// requeue is the queue as batch.Pick reads it. A gated or landing record that a stopped worker
-// left is pending again as submitted, so it is gated again before it lands (row 12's finding).
-// Only a landing record whose prediction is already the tip's tree had its swap go through, and
-// is landed at the tip without a commit, as P3 does. A gated record never began its swap: its
-// prediction was made on a tip it may never have seen, so equality with the tip proves nothing
-// (fix round 1, B2); a gated member that changes nothing re-predicts to the tip and lands anyway.
 func (e *Env) requeue(records []changeset.Record, tip string, out io.Writer) ([]changeset.Record, error) {
 	tipTree, err := e.treeOf(tip)
 	if err != nil {
@@ -65,8 +54,6 @@ func (e *Env) requeue(records []changeset.Record, tip string, out io.Writer) ([]
 	return queued, nil
 }
 
-// waitForBatch sleeps until the newest queued changeset has been quiet for idle, a second at a
-// time, so a submit in between can still fill the batch to gates.batch_max.
 func (e *Env) waitForBatch(queued []changeset.Record, idle time.Duration) {
 	var newest time.Time
 	for _, r := range queued {
@@ -79,10 +66,6 @@ func (e *Env) waitForBatch(queued []changeset.Record, idle time.Duration) {
 	}
 }
 
-// resolve gates recs as one batch on tip and lands it when green. On red, batch.Blame is a first
-// guess: the batch without the blamed changeset is gated again, and the blamed one is failed only
-// when that gate is green (row 12's audit, probe B11). Otherwise the batch is bisected; a red
-// batch of one is failed. It returns the landing tip, which moves only by a green gate's trees.
 func (e *Env) resolve(recs []changeset.Record, tip string, out io.Writer) (string, error) {
 	p, err := e.predictBatch(recs, tip, out)
 	if err != nil || len(p.members) == 0 {
@@ -105,9 +88,6 @@ func (e *Env) resolve(recs []changeset.Record, tip string, out io.Writer) (strin
 	return e.bisect(p.records(), tip, out)
 }
 
-// tryBlame tests batch.Blame's guess. done is true when the batch without the blamed changeset
-// was green, landed, and the blamed one is failed; false sends the caller to bisect the whole
-// batch, the blamed changeset still in it.
 func (e *Env) tryBlame(p plan, v verdict, out io.Writer) (string, bool, error) {
 	diffs, err := e.diffs(p)
 	if err != nil {
@@ -133,8 +113,6 @@ func (e *Env) tryBlame(p plan, v verdict, out io.Writer) (string, bool, error) {
 	return next, true, err
 }
 
-// bisect splits a red batch in two in queue order and resolves each half as a batch of its own,
-// the second predicted afresh on whatever the first landed (D16 as amended 2026-10-16).
 func (e *Env) bisect(recs []changeset.Record, tip string, out io.Writer) (string, error) {
 	first, second, _ := batch.Halves(recs)
 	_, _ = fmt.Fprintf(out, "bisecting: %s | %s\n", strings.Join(recordIDs(first), " "), strings.Join(recordIDs(second), " "))
@@ -145,9 +123,6 @@ func (e *Env) bisect(recs []changeset.Record, tip string, out io.Writer) (string
 	return e.resolve(second, tip, out)
 }
 
-// landPlan lands a green plan in queue order. Every member is journalled gated first, then each
-// is journalled landing and swapped by landing.Land, one compare-and-swap each, as P3's landOne
-// does; a member that changes nothing lands at the tip without a commit.
 func (e *Env) landPlan(p plan, v verdict, out io.Writer) (string, error) {
 	for _, m := range p.members {
 		r := m.rec
@@ -184,8 +159,6 @@ func (e *Env) landMember(m member, v verdict, tip string, out io.Writer) (string
 	return commit, e.markLanded(r, commit, out)
 }
 
-// markFailed records r as failed by the red gate of v, with the paths that gate named, which may
-// be none. Its leases stay: the workspace fixes the change and submits again.
 func (e *Env) markFailed(r changeset.Record, v verdict, out io.Writer) error {
 	r.State, r.Gate, r.Paths, r.At = changeset.Failed, v.red.Name, v.paths, e.clock()
 	r.Reason = v.red.Reason + "; fix it in the workspace and wk submit again"
@@ -193,8 +166,6 @@ func (e *Env) markFailed(r changeset.Record, v verdict, out io.Writer) error {
 	return e.queue().Append(r)
 }
 
-// diffs maps each member to the paths its changeset changes against its own base. -r, or git
-// prints top-level entries only and batch.Blame matches nothing; -z, so no path is quoted.
 func (e *Env) diffs(p plan) (map[string][]string, error) {
 	out := map[string][]string{}
 	for _, m := range p.members {
@@ -211,9 +182,6 @@ func (e *Env) diffs(p plan) (map[string][]string, error) {
 	return out, nil
 }
 
-// advanceMain fast-forwards the base branch to the landing tip after a green batch landed, and
-// pushes it (D14, D20). The landing stands either way, so a refusal is said and recorded for
-// wk status, never returned.
 func (e *Env) advanceMain(tip string, out io.Writer) {
 	note := e.fastForward(tip)
 	_, _ = fmt.Fprintln(out, note)

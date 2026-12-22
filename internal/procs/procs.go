@@ -1,5 +1,3 @@
-// Package procs finds the processes whose working directory is inside a directory, the way the
-// land-worktrees lib.sh lsof_snapshot and live_in do.
 package procs
 
 import (
@@ -48,8 +46,6 @@ func Snapshot() ([]Proc, error) {
 		len(list), self, strings.TrimSpace(stderr.String())), runErr)
 }
 
-// parse reads lsof's field output: a `p` line starts a process, `c` names its command, and an
-// `n` line names an open file, here only the cwd.
 func parse(out string) []Proc {
 	var list []Proc
 	var pid int
@@ -72,8 +68,6 @@ func parse(out string) []Proc {
 	return list
 }
 
-// In returns the processes standing in dir or below it. dir must be physical (symlinks
-// resolved), because lsof prints physical paths.
 func In(list []Proc, dir string) []Proc {
 	var inside []Proc
 	for _, p := range list {

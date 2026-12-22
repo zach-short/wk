@@ -119,7 +119,6 @@ func TestWriteTargets(t *testing.T) {
 		{"hunt: case pattern is refused", "case x in (a) cd web;; esac; rm a", []string{refused("(")}},
 		{"hunt: operators without spaces", `echo a;rm b&&touch c||mv d e`, []string{"/w/b", "/w/c", "/w/d", "/w/e"}},
 
-		// Rule 1: a byte outside the safe set refuses the whole command.
 		{"rule 1: question mark", `rm web/x?.ts`, []string{refused("?")}},
 		{"rule 1: brackets", `rm web/[ab].ts`, []string{refused("[")}},
 		{"rule 1: dot-dot after a glob", `rm docs/*/../../web/x.ts`, []string{refused("*")}},
@@ -133,7 +132,6 @@ func TestWriteTargets(t *testing.T) {
 		{"rule 1: zsh extended glob cannot be placed", `rm web/x.ts~a web/x.t#`, []string{"web/x.ts~a", "web/x.t#"}},
 		{"rule 1: zsh clobber redirections", "echo a >! web/x.ts; echo b >>& web/y.ts", []string{"/w/web/x.ts", "/w/web/y.ts"}},
 
-		// Rule 3: every heredoc body is walked.
 		{"rule 3: heredoc on a piped line, shell on a later one", "cat <<EOF |\nrm web/x.ts\nEOF\nsh", []string{"/w/web/x.ts", "<standard input>"}},
 		{"rule 3: here-string is a read", `cat <<<word > out`, []string{"/w/out"}},
 		{"rule 3: source of standard input", "source /dev/stdin <<EOF\nrm web/x.ts\nEOF", []string{"<standard input>", "/w/web/x.ts"}},
@@ -161,7 +159,6 @@ func TestWriteTargets(t *testing.T) {
 		{"rule 3 fix 1: heredoc at the end of the input", "cat <<EOF", []string{openHeredoc}},
 		{"rule 3 fix 1: a body that never ends", "cat <<EOF > docs/a.md\ndon't\nrm web/x.ts", []string{openHeredoc}},
 
-		// Rule 4: a relative target after a directory change is judged at every directory.
 		{"rule 4: cd after && that may not run", `test -f docs/Makefile && cd docs; rm web/x.ts`, []string{"/w/web/x.ts", "/w/docs/web/x.ts"}},
 		{"rule 4: cd to a missing directory", `cd nope; rm web/x.ts`, []string{"/w/web/x.ts", "/w/nope/web/x.ts"}},
 		{"rule 4: cd after ||", `cd docs/web 2>/dev/null || cd web; rm x.ts`, []string{"/dev/null", "/w/x.ts", "/w/docs/web/x.ts", "/w/web/x.ts", "/w/docs/web/web/x.ts"}},
@@ -171,7 +168,6 @@ func TestWriteTargets(t *testing.T) {
 		{"rule 4: trap is walked from no directory", `trap 'rm web/x.ts' EXIT`, []string{"web/x.ts"}},
 		{"rule 4: alias is walked from no directory", `alias x='rm /r/b/web/x.ts'`, []string{"/r/b/web/x.ts"}},
 
-		// Rule 5: wrappers before the verb.
 		{"rule 5: time -p", `time -p rm web/x.ts`, []string{"/w/web/x.ts"}},
 		{"rule 5: env with an assignment", `env FOO=1 rm web/x.ts`, []string{"/w/web/x.ts"}},
 		{"rule 5: env -i with assignments", `env -i FOO=1 BAR+=2 rm a`, []string{"/w/a"}},
@@ -193,7 +189,6 @@ func TestWriteTargets(t *testing.T) {
 		{"rule 5: xargs with options and sed -i", `ls | xargs -n 1 sed -i 's/a/b/'`, []string{"<xargs input>"}},
 		{"rule 5: xargs grep writes nothing", `ls | xargs grep x`, nil},
 
-		// Rule 6: verbs.
 		{"rule 6: unlink", `unlink web/x.ts`, []string{"/w/web/x.ts"}},
 		{"rule 6: sed -I", `sed -I '' 's/a/b/' web/x.ts`, []string{"/w/web/x.ts"}},
 		{"rule 6: zsh -c", `zsh -c 'rm a'; dash -c 'rm b'; ksh -c 'rm c'`, []string{"/w/a", "/w/b", "/w/c"}},
@@ -217,7 +212,6 @@ func TestWriteTargets(t *testing.T) {
 		{"rule 6: git -c alias with a shell command", `git -c alias.x='!rm web/x.ts' x`, []string{alias("x")}},
 		{"rule 6: git -c that runs nothing", `git -c color.ui=false status`, nil},
 
-		// Rule 7: the audits' gaps inside the safe set.
 		{"rule 7: gofmt -w", `gofmt -w web/x.go; gofmt -l .`, []string{"/w/web/x.go"}},
 		{"rule 7: prettier --write", `prettier --write web/x.ts`, []string{"/w/web/x.ts"}},
 		{"rule 7: perl -pi", `perl -pi -e 's/a/b/' web/x.ts`, []string{"/w/s/a/b", "/w/web/x.ts"}},
@@ -236,7 +230,6 @@ func TestWriteTargets(t *testing.T) {
 		{"rule 7: patch", `patch -p1 < x.diff`, []string{"<patch input>"}},
 		{"rule 7: truncate", `truncate -s 0 web/x.ts`, []string{"/w/0", "/w/web/x.ts"}},
 
-		// The builder's own hunt inside the safe set.
 		{"hunt 2: here-string is walked", `source /dev/stdin <<<'rm web/x.ts'`, []string{"/w/web/x.ts", "<standard input>"}},
 		{"hunt 2: here-string data", `wc -w <<<'hello world'`, nil},
 		{"hunt 2: a pipe into source", `echo rm web/x.ts | . /dev/stdin`, []string{"<standard input>"}},
@@ -266,7 +259,6 @@ func TestWriteTargets(t *testing.T) {
 		{"hunt 2: cp to the working directory", `cp -r /tmp/web .`, []string{"/w"}},
 		{"hunt 2: git -c alias run from no directory", `git -c alias.x='!rm /r/b/web/x.ts' x`, []string{alias("x")}},
 
-		// Audit 5: git spellings the walk did not read (B12, B13).
 		{"audit 5: git rm --pathspec-from-file= after a write of the list", `echo web/page.ts > l && git rm --pathspec-from-file=l`, []string{"/w/l", fromList("--pathspec-from-file=l")}},
 		{"audit 5: git rm --pathspec-from-file=- from a pipe", `echo web/page.ts | git rm --pathspec-from-file=-`, []string{fromList("--pathspec-from-file=-")}},
 		{"audit 5: git rm --pathspec-from-file=list.txt", `git rm --pathspec-from-file=list.txt`, []string{fromList("--pathspec-from-file=list.txt")}},
@@ -291,7 +283,6 @@ func TestWriteTargets(t *testing.T) {
 		{"audit 5: tag -d, remote add, reflog expire", `git tag -d v1; git remote add o u; git reflog expire --all`, []string{verb("tag"), verb("remote"), verb("reflog")}},
 		{"audit 5: a config that stores an alias", `git config alias.x rm`, []string{verb("config")}},
 
-		// Row 14 audit 1: git writes through options, transports and the environment.
 		{"F1: a config value then -l is a write", `git config core.fsmonitor 'rm web/page.ts' -l && git status`, []string{verb("config")}},
 		{"F1: a config value then --get is a write", `git config --global core.fsmonitor 'touch p' --get`, []string{verb("config")}},
 		{"F1: a config value then --list is a write", `git config diff.external x --list && git diff HEAD~1`, []string{verb("config")}},
@@ -338,7 +329,6 @@ func TestWriteTargets(t *testing.T) {
 		{"N1: symbolic-ref with two operands or -d", `git symbolic-ref HEAD refs/heads/x; git symbolic-ref -d HEAD`, []string{verb("symbolic-ref"), verb("symbolic-ref")}},
 		{"N2: git mv has no --pathspec-from-file", `git mv --pathspec-from-file=l`, nil},
 
-		// Row 14 audit 2: an option's value is never an option, and ext:: in a -c value.
 		{"B1: --comment takes -l as its value", `git config --comment -l core.fsmonitor 'rm web/page.ts'`, []string{verb("config")}},
 		{"B1: --comment takes --list as its value", `git config --comment --list core.fsmonitor x`, []string{verb("config")}},
 		{"B1: --comment takes --get as its value", `git config --comment --get diff.external x`, []string{verb("config")}},
@@ -358,7 +348,6 @@ func TestWriteTargets(t *testing.T) {
 		{"N-a: checkout -fq -b", `git checkout -fq -b x`, []string{"/w"}},
 		{"N-a: checkout -bfeat is a branch named feat", `git checkout -bfeat`, nil},
 
-		// Rule 8: reads stay allowed.
 		{"rule 8: ls -la", `ls -la docs`, nil},
 		{"rule 8: cat", `cat web/x.ts`, nil},
 		{"rule 8: echo to a file", `echo hi > docs/a.md`, []string{"/w/docs/a.md"}},
