@@ -18,6 +18,7 @@ type step string
 
 const (
 	stepMoving  step = "moving"  // about to be renamed to Trash
+	stepErasing step = "erasing" // every check passed, and the delete may be half done
 	stepRemoved step = "removed" // gone from the disk
 	stepKept    step = "kept"    // a check failed at the last moment, and it is where it was
 )
@@ -178,6 +179,10 @@ func (c *Cleaner) openedSince(line entryLine) string {
 }
 
 func (c *Cleaner) erase(id string, line entryLine, res *Result) error {
+	line.Step = stepErasing
+	if err := c.log(id, line); err != nil {
+		return err
+	}
 	if err := os.RemoveAll(line.Trash); err != nil {
 		return fmt.Errorf("%s is partly deleted; apply plan %s again to finish: %w", line.Trash, id, err)
 	}
@@ -226,7 +231,7 @@ func (c *Cleaner) finishInterrupted(id string, res *Result) (map[int]bool, error
 		if line.Step == stepRemoved {
 			done[n] = true
 		}
-		if line.Step != stepMoving {
+		if line.Step != stepMoving && line.Step != stepErasing {
 			continue
 		}
 		_, ino, err := identity(line.Trash)
@@ -240,7 +245,9 @@ func (c *Cleaner) finishInterrupted(id string, res *Result) (map[int]bool, error
 		if err != nil || ino != line.Ino {
 			return nil, fmt.Errorf("%s is not the folder plan %s moved there; look at it by hand", line.Trash, id)
 		}
-		if why := c.stillWanted(line); why != "" {
+		// Once the delete has begun, what is left is no build any more, and putting it back would
+		// hand a broken one to the next job.
+		if why := c.stillWanted(line); line.Step == stepMoving && why != "" {
 			done[n] = true
 			if err := c.putBack(id, line, why, res); err != nil {
 				return nil, err

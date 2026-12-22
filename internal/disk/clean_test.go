@@ -185,6 +185,12 @@ func TestCleanKeepsWork(t *testing.T) {
 		{"nested checkout", "a git checkout in it", true, func(b *bench) { b.write("tree/web/.next/server/clone/.git/HEAD", "ref") }},
 		{"database beside the build", "it also holds dev.sqlite", true, func(b *bench) { b.write("tree/web/.next/dev.sqlite", "rows") }},
 		{"database in the cache", "dev.sqlite", false, func(b *bench) { b.write("tree/web/.next/cache/dev.sqlite", "rows") }},
+		{"patch deep in the build", "a patch, a database", true, func(b *bench) { b.write("tree/web/.next/server/app/fix.patch", "work") }},
+		{"linked in another case", "links to it", true, func(b *bench) {
+			if err := os.Symlink(b.path("TREE/web/.next"), b.path("borrowed")); err != nil {
+				b.t.Fatal(err)
+			}
+		}},
 		{"built app inside", "a built app", true, func(b *bench) { b.write("tree/web/.next/server/Phone.app/Info.plist", "{}") }},
 		{"protected by a link", "disk.toml protects", false, func(b *bench) {
 			link := filepath.Join(b.t.TempDir(), "link")
@@ -469,6 +475,16 @@ func TestScanTellsClonesFromCopies(t *testing.T) {
 	if err := errorsJoin(sparse.Truncate(1<<30), sparse.Sync(), sparse.Close()); err != nil {
 		t.Fatal(err)
 	}
+	// APFS gives a private size only for blocks it has already placed.
+	for _, name := range []string{"a/f", "alone/f"} {
+		f, err := os.OpenFile(filepath.Join(root, name), os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errorsJoin(f.Sync(), f.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cloned, err := Scan(filepath.Join(root, "b"))
 	if err != nil || cloned.Allocated < size || cloned.Private >= size/8 {
 		t.Fatalf("clone %+v, %v; want it allocated and not private", cloned, err)
@@ -584,7 +600,12 @@ func TestLiveJobKeepsTheGoCachesOfItsRun(t *testing.T) {
 	b := newBench(t)
 	makeGoCache(t, b.path("gocache"), 1000, 0)
 	b.own(true)
-	r, _, err := b.led.Reserve(Job{Class: "heavy", NeedMB: 4000, Workspace: b.path("elsewhere")})
+	// The shell gives a path as it was typed, here in another case and through /var.
+	typed := strings.TrimPrefix(b.path("ELSEWHERE"), "/private")
+	if err := os.Mkdir(b.path("elsewhere"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, _, err := b.led.Reserve(Job{Class: "heavy", NeedMB: 4000, Workspace: typed})
 	if err != nil || r == nil {
 		t.Fatal(r, err)
 	}
@@ -647,6 +668,51 @@ func TestInterruptedCleanupAsksAgain(t *testing.T) {
 		if b.apply(p); exists(trash) {
 			t.Fatalf("taken %v: the trash is left after the process ended", taken)
 		}
+	}
+}
+
+// TestHalfDeletedBuildIsNotPutBack: what is left of it would look like a build to the next job.
+func TestHalfDeletedBuildIsNotPutBack(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.done()
+	p := b.plan()
+	it := p.Remove[0]
+	trash := filepath.Join(filepath.Dir(it.Path), ".wk-trash-x")
+	if err := os.MkdirAll(filepath.Join(b.led.cfg.Dir, "applied"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := entryLine{N: 1, Step: stepErasing, Path: it.Path, Kind: it.Kind, Trash: trash, Ino: it.Ino}
+	if err := errorsJoin(b.c.log(p.ID, line), os.Rename(it.Path, trash), os.Remove(filepath.Join(trash, "BUILD_ID"))); err != nil {
+		t.Fatal(err)
+	}
+	b.open = []procs.Proc{{PID: 9, Command: "zsh", Cwd: b.path("tree")}}
+	if res := b.apply(p); res.Finished != 1 || exists(it.Path) || exists(trash) {
+		t.Fatalf("%+v; build there %v, trash there %v", res, exists(it.Path), exists(trash))
+	}
+}
+
+func TestLooseFileKeepsNodeModules(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.write("tree/package.json", "{}")
+	b.write("tree/node_modules/pkg/index.js", "x")
+	b.write("tree/node_modules/.package-lock.json", "{}")
+	b.done()
+	kept := func() bool {
+		for _, it := range b.plan().Kept {
+			if it.Kind == KindNodeModules {
+				return true
+			}
+		}
+		return false
+	}
+	if kept() {
+		t.Fatal("an ordinary node_modules stays")
+	}
+	b.write("tree/node_modules/dev.sqlite", "rows")
+	if !kept() {
+		t.Fatal("a database in node_modules may go")
 	}
 }
 

@@ -25,7 +25,9 @@ type Size struct {
 	Repos int64 `json:"repos,omitempty"`
 	// Bundles counts built apps and archives, which can be the only copy of what a phone runs.
 	Bundles int64 `json:"bundles,omitempty"`
-	Unread  int64 `json:"unread,omitempty"`
+	// Work counts files of a sort that no build writes among its output.
+	Work   int64 `json:"work,omitempty"`
+	Unread int64 `json:"unread,omitempty"`
 }
 
 func (s *Size) add(o Size) {
@@ -38,6 +40,7 @@ func (s *Size) add(o Size) {
 	s.Unread += o.Unread
 	s.Repos += o.Repos
 	s.Bundles += o.Bundles
+	s.Work += o.Work
 	if o.Newest.After(s.Newest) {
 		s.Newest = o.Newest
 	}
@@ -86,6 +89,9 @@ func Scan(root string) (Size, error) {
 			if isBundle(e.name) {
 				total.Bundles++
 			}
+			if isWork(e.name) {
+				total.Work++
+			}
 			switch {
 			case e.failed:
 				total.Unread++
@@ -110,6 +116,14 @@ func Scan(root string) (Size, error) {
 func isBundle(name string) bool {
 	switch filepath.Ext(name) {
 	case ".app", ".xcarchive", ".ipa":
+		return true
+	}
+	return false
+}
+
+func isWork(name string) bool {
+	switch filepath.Ext(name) {
+	case ".patch", ".diff", ".sqlite", ".sqlite3", ".p12", ".p8":
 		return true
 	}
 	return false

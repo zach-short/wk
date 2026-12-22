@@ -28,11 +28,11 @@ type Run struct {
 	Owner string `json:"owner"`
 	// Dev and Ino name the folder itself. A new folder at the same path, such as the next worktree
 	// for the same row, is not this run.
-	Dev   int64    `json:"dev"`
-	Ino   uint64   `json:"ino"`
-	Proc  *Owner   `json:"proc,omitempty"`
-	State RunState `json:"state"`
-	Keep  []string `json:"keep,omitempty"` // absolute paths inside Root that cleanup never touches
+	Ino   uint64    `json:"ino"`
+	Born  time.Time `json:"born"`
+	Proc  *Owner    `json:"proc,omitempty"`
+	State RunState  `json:"state"`
+	Keep  []string  `json:"keep,omitempty"` // absolute paths inside Root that cleanup never touches
 	// Caches is the owner's word that idle build caches may go while the run is still active.
 	Caches bool      `json:"caches,omitempty"`
 	Made   time.Time `json:"made"`
@@ -54,7 +54,7 @@ func (l *Ledger) Register(root, owner string, pid int, caches bool, keep []strin
 		return errors.New("a run needs an owner")
 	}
 	run := Run{Root: root, Owner: owner, State: RunActive, Caches: caches, Made: time.Now()}
-	if run.Dev, run.Ino, err = identity(root); err != nil {
+	if run.Ino, run.Born, err = birth(root); err != nil {
 		return err
 	}
 	if pid > 0 {
@@ -129,8 +129,8 @@ func (l *Ledger) writeRun(run Run) error {
 
 // current is false once the folder that was registered is gone, whatever is at its path now.
 func (r Run) current() bool {
-	dev, ino, err := identity(r.Root)
-	return err == nil && dev == r.Dev && ino == r.Ino
+	ino, born, err := birth(r.Root)
+	return err == nil && ino == r.Ino && born.Equal(r.Born)
 }
 
 // protectedBy says why the run's registration keeps f, or "" when it does not.

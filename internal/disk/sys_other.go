@@ -18,3 +18,5 @@ func startOf(int) (time.Time, bool) { return time.Time{}, false }
 func parentOf(int) int { return 0 }
 
 func truePath(string) (string, error) { return "", errDarwinOnly }
+
+func birth(string) (uint64, time.Time, error) { return 0, time.Time{}, errDarwinOnly }

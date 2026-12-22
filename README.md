@@ -327,7 +327,11 @@ volume_uuid = "..."                # from: wk disk volume /Volumes/scratch
 
 The space left for a new job is the free space, less every live claim, `outside_mb`, and what the `set_aside` classes have not claimed yet. A job starts when its own claim fits in that space above `floor_mb`. When a job of ordinary size does not fit, the gate shuts for all ordinary jobs and opens again at `resume_mb`, so a volume that moves around the limit does not start and stop jobs on every reading. wk refuses a file in which `resume_mb` is under `floor_mb` plus the largest ordinary claim. A `set_aside` class ignores the shut gate and `outside_mb`, and still stops at `floor_mb`. In the example a heavy job needs 31 GiB free, and the phone build needs 18.
 
-A claim counts in full until its job ends, because wk cannot tell how much of it the job has written. It ends when the job ends. If `wk run` is killed and its command lives on, the claim stays until the command ends too. Both are matched by process id and start time, so a new process with an old id keeps nothing alive. wk never pauses or stops a running job: a job that writes more than it claimed is held only by `outside_mb` and the floor.
+A claim counts in full until its job ends, because wk cannot tell how much of it the job has written. It ends when the job ends. If `wk run` is killed and its command lives on, the claim stays until the command ends too. Both are matched by process id and start time, so a new process with an old id keeps nothing alive. A process that outlives both is not counted. wk never pauses or stops a running job: a job that writes more than it claimed is held only by `outside_mb` and the floor. On a disk with no space left to write a claim, jobs wait.
+
+A `wk run` inside another one draws on the outer claim first and asks the gate for the rest. The only inner job of an outer one starts even when the gate refuses, because the outer job waits for it.
+
+Three things can make a job wait long. Free space that rests between the start level and `resume_mb` keeps the gate shut until something is freed. A large job can be passed by many small ones of other classes. A job with a `--disk` size far above its class keeps its turn, so later jobs of the class wait behind it; one larger than the volume is refused with exit 75.
 
 ```bash
 wk disk                                    # free space, claims, and whether a new job starts
@@ -349,14 +353,17 @@ wk disk plan ~/work/night
 wk disk apply 20261222-130805-2a6afdb3
 ```
 
-Everything outside those five kinds stays, and so do built apps and archives. A piece of the five kinds stays too when any of these is true:
+Everything outside those five kinds stays, and so do built apps and archives. A build that was renamed to save it stays too, because wk goes by the name as well as the content. A piece of the five kinds stays too when any of these is true:
 
 - No registered run owns it, or its run is active and did not allow caches to go.
 - Its owner or `protect` keeps it.
 - A process has a file or its working directory in the project around it, or a live claim points there.
-- Git tracks a file in it, git does not ignore it, or it holds a checkout. A Next.js build outside every repository also stays.
-- A symlink in the run points to it, another volume is mounted in it, or a part of it cannot be read.
-- Something in it changed in the last `quiet_minutes`.
+- It holds something its tool did not write there: an unknown name at its top, a checkout, a built app, a patch, a database or a signing key.
+- Git tracks a file in it, or git does not ignore it. A Next.js build or `node_modules` outside every repository also stays.
+- A symlink in the run points to it (wk does not see a link from elsewhere on the disk), another volume is mounted in it, or a part of it cannot be read.
+- Something in it changed in the last `quiet_minutes`, or an hour more for a Go cache, which can be in use with an hour-old mark.
+
+A registration belongs to the folder and not to its path, so a new worktree at the same path starts without an owner. `wk disk own` again adds to the `--keep` list and never shortens it. A path in `protect` that is not there stops the cleanup with an error.
 
 `apply` checks all of this again for each piece, and keeps a piece that changed after the plan. It writes the step to a journal, renames the piece beside itself, looks once more for a process that opened it, and only then deletes. After an interruption, run the same `apply` again to finish it. `wk disk` names any unfinished one.
 
@@ -364,7 +371,7 @@ Sizes come from APFS. `private` is what a delete gives back at once. `allocated`
 
 ### An external drive
 
-`wk run --scratch` checks that the volume with that UUID is mounted at `scratch.path` and gives the command its path as `WK_SCRATCH`. When the drive is missing, or an ordinary folder has its name, the command does not start and `wk run` exits 75. It never uses the internal disk instead. This is the one case where `wk run` refuses to run a command: any other fault of the ledger prints one line and runs the command without a claim. wk does not watch the drive while the command runs. If it is unplugged then, the command gets the write errors.
+`wk run --scratch` checks that the volume with that UUID is mounted at `scratch.path`, before the wait and again right before the command starts, and gives the command its path as `WK_SCRATCH`. When the drive is missing, or an ordinary folder has its name, the command does not start and `wk run` exits 75. It never uses the internal disk instead. Any other fault of the ledger prints one line and runs the command without a claim. wk does not watch the drive while the command runs. If it is unplugged then, the command gets the write errors.
 
 ### Go back
 

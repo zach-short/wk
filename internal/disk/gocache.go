@@ -81,6 +81,7 @@ func (l *Ledger) BoundGoCache(dir string, now time.Time) (freed int64, err error
 	if dir == "" || l.cfg.GoCache.MaxMB == 0 {
 		return 0, nil
 	}
+	dir = physical(dir)
 	var live []Record
 	if err := l.withLock(func() error { live, err = l.sweep(); return err }); err != nil {
 		return 0, err

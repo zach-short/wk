@@ -30,3 +30,5 @@ func (o Owner) Alive() bool {
 	now, ok := OwnerOf(o.PID)
 	return ok && now.Start.Equal(o.Start)
 }
+
+func (o Owner) is(pid int) bool { return o.PID == pid && o.Alive() }

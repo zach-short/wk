@@ -185,7 +185,7 @@ func parentOf(pid int) int {
 // truePath resolves every symlink and gives each name in the letter case the disk has, which is
 // how lsof prints it. filepath.EvalSymlinks keeps the case it was given.
 func truePath(path string) (string, error) {
-	fd, err := unix.Open(path, unix.O_EVTONLY|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(path, unix.O_EVTONLY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return "", &os.PathError{Op: "open", Path: path, Err: err}
 	}
@@ -197,4 +197,14 @@ func truePath(path string) (string, error) {
 		return "", &os.PathError{Op: "getpath", Path: path, Err: errno}
 	}
 	return unix.ByteSliceToString(buf[:]), nil
+}
+
+// birth tells a folder from a later one at its path. The device number would not do: macOS can give
+// a volume another one at the next start.
+func birth(path string) (ino uint64, born time.Time, err error) {
+	var st unix.Stat_t
+	if err := unix.Lstat(path, &st); err != nil {
+		return 0, time.Time{}, &os.PathError{Op: "lstat", Path: path, Err: err}
+	}
+	return st.Ino, time.Unix(st.Btim.Unix()), nil
 }

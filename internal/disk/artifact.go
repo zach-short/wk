@@ -101,6 +101,7 @@ var (
 		`export-marker\.json|export-detail\.json|next(-minimal)?-server\.js\.nft\.json)$`)
 	nextCacheNames = regexp.MustCompile(`^(swc|webpack|turbopack|fetch-cache|images|eslint|\.rscinfo|\.tsbuildinfo|\.previewinfo|next-devtools-config\.json|_events_[0-9a-f_]+\.json)$`)
 	goCacheNames   = regexp.MustCompile(`^([0-9a-f]{2}|README|trim\.txt|testexpire\.txt|` + regexp.QuoteMeta(goTrimMarker) + `)$`)
+	nodeFileNames  = regexp.MustCompile(`^\.(package-lock\.json|modules\.yaml|yarn-integrity|yarn-state\.yml|pnpm-workspace-state(-v1)?\.json|DS_Store)$`)
 	goEntryName    = regexp.MustCompile(`^[0-9a-f]{64}-[ad]$`)
 )
 
@@ -120,6 +121,12 @@ func stranger(dir string, kind Kind) string {
 		}
 	case KindNextCache:
 		return oddName(dir, nextCacheNames)
+	case KindNodeModules:
+		for name, e := range readNames(dir) {
+			if e.Type().IsRegular() && !nodeFileNames.MatchString(name) {
+				return name // a package is a folder or a link, so a loose file is not from the installer
+			}
+		}
 	case KindXcodeInter:
 		if isDir(filepath.Join(dir, "ArchiveIntermediates")) {
 			return "ArchiveIntermediates" // an archive keeps its built app there

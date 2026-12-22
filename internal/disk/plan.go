@@ -237,7 +237,7 @@ func discover(root string) (items []found, links []link) {
 			path := filepath.Join(dir, e.Name())
 			switch {
 			case e.Type()&fs.ModeSymlink != 0:
-				if to, err := filepath.EvalSymlinks(path); err == nil {
+				if to, err := truePath(path); err == nil {
 					links = append(links, link{path, to})
 				}
 			case e.IsDir() && e.Name() != ".git" && deviceOf(path) == dev:
@@ -377,6 +377,9 @@ func (c *Cleaner) contents(kind Kind, s Size) (reasons []string) {
 	}
 	if s.Bundles > 0 && kind != KindNodeModules {
 		reasons = append(reasons, "there is a built app or archive in it")
+	}
+	if s.Work > 0 && kind != KindNodeModules {
+		reasons = append(reasons, "there is a patch, a database or a signing key in it")
 	}
 	if s.Mounts > 0 {
 		reasons = append(reasons, "another volume is mounted in it")

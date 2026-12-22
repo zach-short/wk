@@ -399,10 +399,11 @@ func TestFullDiskRefuses(t *testing.T) {
 	t.Parallel()
 	l, v := testLedger(t, testConfig, 0)
 	v.mb.Store(0)
-	if err := os.MkdirAll(l.heldPath(), 0o755); err != nil { // writing the held file fails
+	if err := os.MkdirAll(l.cfg.Dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(l.heldPath(), "x"), nil, 0o644); err != nil {
+	// The gate reads as open, and writing the held file fails.
+	if err := os.Symlink(filepath.Join(l.cfg.Dir, "no", "such"), l.heldPath()); err != nil {
 		t.Fatal(err)
 	}
 	mustRefuse(t, l, "heavy", 4000)
@@ -476,4 +477,62 @@ func makeGoCache(t *testing.T, dir string, size int, age time.Duration) (entry s
 		}
 	}
 	return entry
+}
+
+// TestInnerJobsShareTheOuterClaim stands for a script under wk run that starts many jobs at once.
+// The one that lets the script go on is always admitted; the rest pass the gate like any other.
+func TestInnerJobsShareTheOuterClaim(t *testing.T) {
+	t.Parallel()
+	l, v := testLedger(t, testConfig, 90000)
+	outer := mustReserve(t, l, "heavy", 1000)
+	script, _ := OwnerOf(os.Getppid()) // an ancestor of this process holds the outer claim
+	outer.rec.Holder = script
+	if err := writePadded(outer.path, outer.rec, 0); err != nil {
+		t.Fatal(err)
+	}
+	v.mb.Store(11000)
+	first := mustReserve(t, l, "heavy", 4000)
+	if first.rec.DrawnMB != 1000 || first.rec.MB != 3000 {
+		t.Fatalf("drew %d and claimed %d, want 1000 of the outer claim and 3000 more", first.rec.DrawnMB, first.rec.MB)
+	}
+	for range 5 {
+		mustRefuse(t, l, "heavy", 4000)
+	}
+	v.mb.Store(90000)
+	if second := mustReserve(t, l, "heavy", 4000); second.rec.DrawnMB != 0 || second.rec.MB != 4000 {
+		t.Fatalf("the outer claim was given away twice: %+v", second.rec)
+	}
+	if err := outer.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, st, _, err := l.Status("heavy", 1); err != nil || st.ReservedMB != 8000 {
+		t.Fatalf("%d MB reserved, %v; want both inner jobs in full once the outer claim is gone", st.ReservedMB, err)
+	}
+}
+
+func TestReusedPIDIsNoOuterClaim(t *testing.T) {
+	t.Parallel()
+	l, _ := testLedger(t, testConfig, 24000)
+	r := mustReserve(t, l, "heavy", 4000)
+	parent, _ := OwnerOf(os.Getppid())
+	r.rec.Holder = Owner{PID: parent.PID, Start: parent.Start.Add(-time.Hour)}
+	if err := writePadded(r.path, r.rec, 0); err != nil {
+		t.Fatal(err)
+	}
+	mustRefuse(t, l, "heavy", 4000)
+}
+
+func TestTruePathDoesNotBlockOnAPipe(t *testing.T) {
+	t.Parallel()
+	pipe := filepath.Join(t.TempDir(), "pipe")
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _, _ = truePath(pipe); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("truePath still waits for a writer")
+	}
 }

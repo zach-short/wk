@@ -32,6 +32,10 @@ type Record struct {
 	Child *Owner `json:"child,omitempty"`
 	// Hold is a claim made for a process wk did not start. No lock backs it, only Holder.
 	Hold bool `json:"hold,omitempty"`
+	// Parent is the claim of the job this one was started by, and DrawnMB is the part of that claim
+	// it uses. MB is only what it needs on top.
+	Parent  string `json:"parent,omitempty"`
+	DrawnMB int    `json:"drawn_mb,omitempty"`
 }
 
 // Ledger is every claim on one machine. Free reads the volume and is replaced in tests.
@@ -88,23 +92,22 @@ func (l *Ledger) withLock(fn func() error) error {
 
 // Reserve claims the job's space, or returns a nil reservation and the reading that refused it.
 //
-// A job started by another job that holds a claim never waits: the outer job waits for the inner
-// one, so two such pairs would wait for each other for ever. It claims only what it needs above
-// the outer claim.
+// A job started by another job that holds a claim uses what its siblings left of the outer claim
+// first, and asks the gate for the rest. The only inner job of an outer one is let in even when the
+// gate refuses: the outer job waits for it, so two such pairs would wait for each other for ever.
 func (l *Ledger) Reserve(j Job) (r *Reservation, st State, err error) {
-	rec := Record{MB: j.NeedMB, Class: j.Class, Workspace: j.Workspace, Command: j.Command, GoCache: j.GoCache, Holder: self()}
+	rec := Record{MB: j.NeedMB, Class: j.Class, Workspace: physical(j.Workspace), Command: j.Command, GoCache: physical(j.GoCache), Holder: self()}
 	err = l.withLock(func() error {
 		live, err := l.sweep()
 		if err != nil {
 			return err
 		}
+		alone := false
 		if outer, ok := outerClaim(live); ok {
-			rec.MB = max(0, rec.MB-outer.MB)
-			st.FreeMB, _ = l.free()
-			r, err = l.write(rec, true)
-			return err
+			alone = rec.drawFrom(outer, live)
 		}
 		ok, err := l.admit(rec, live, &st)
+		ok = ok || rec.Parent != "" && (alone || rec.MB == 0)
 		if err == nil && ok {
 			r, err = l.write(rec, true)
 		}
@@ -124,12 +127,27 @@ func (l *Ledger) fullIsRefusal(err error, st *State) error {
 	return err
 }
 
+// drawFrom takes what it can from the outer claim. alone is true when no other job draws on it.
+func (r *Record) drawFrom(outer Record, live []Record) (alone bool) {
+	left := outer.MB + outer.DrawnMB
+	alone = true
+	for _, o := range live {
+		if o.Parent == outer.ID {
+			left -= o.DrawnMB
+			alone = false
+		}
+	}
+	r.Parent, r.DrawnMB = outer.ID, min(r.MB, max(0, left))
+	r.MB -= r.DrawnMB
+	return alone
+}
+
 // outerClaim finds the live claim of a process this one was started by. It asks the kernel and not
 // the environment, which env -i clears.
 func outerClaim(live []Record) (Record, bool) {
 	for pid, n := parentOf(os.Getpid()), 0; pid > 1 && n < 64; pid, n = parentOf(pid), n+1 {
 		for _, r := range live {
-			if !r.Hold && (r.Holder.PID == pid || r.Child != nil && r.Child.PID == pid) {
+			if !r.Hold && (r.Holder.is(pid) || r.Child != nil && r.Child.is(pid)) {
 				return r, true
 			}
 		}
@@ -336,7 +354,21 @@ func (l *Ledger) sweep() ([]Record, error) {
 			return nil, err
 		}
 	}
-	return live, nil
+	return orphansPayInFull(live), nil
+}
+
+// orphansPayInFull counts all of an inner job's need once the outer claim it drew on has ended.
+func orphansPayInFull(live []Record) []Record {
+	ids := map[string]bool{}
+	for _, r := range live {
+		ids[r.ID] = true
+	}
+	for i, r := range live {
+		if r.Parent != "" && !ids[r.Parent] {
+			live[i].MB, live[i].DrawnMB = r.MB+r.DrawnMB, 0
+		}
+	}
+	return live
 }
 
 // liveRecord asks the kernel, not a timeout: the lock goes with wk run however it dies, and a

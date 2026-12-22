@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -51,3 +52,19 @@ func (s Scratch) Check() error {
 
 // VolumeUUID is the value scratch.volume_uuid takes.
 func VolumeUUID(path string) (string, error) { return volumeUUID(path) }
+
+// physical is truePath for a path that need not exist yet, such as the cache of a first build: the
+// part that exists is resolved.
+func physical(path string) string {
+	if path == "" {
+		return ""
+	}
+	path = filepath.Clean(path)
+	if real, err := truePath(path); err == nil {
+		return real
+	}
+	if dir := filepath.Dir(path); dir != path {
+		return filepath.Join(physical(dir), filepath.Base(path))
+	}
+	return path
+}
