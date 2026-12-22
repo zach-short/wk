@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -44,28 +42,3 @@ func (s Scratch) Check() error {
 
 // VolumeUUID is the value scratch.volume_uuid takes.
 func VolumeUUID(path string) (string, error) { return volumeUUID(path) }
-
-func volumeUUID(path string) (string, error) {
-	var s unix.Statfs_t
-	if err := unix.Statfs(path, &s); err != nil {
-		return "", &os.PathError{Op: "statfs", Path: path, Err: err}
-	}
-	mount := unix.ByteSliceToString(s.Mntonname[:])
-	p, err := unix.BytePtrFromString(mount)
-	if err != nil {
-		return "", err
-	}
-	attrs := attrList{bitmapCount: attrBitMapCount, volAttr: attrVolInfo | attrVolUUID}
-	var buf struct {
-		length uint32
-		uuid   [16]byte
-	}
-	//nolint:staticcheck // SA1019: as in readDir, there is no wrapper that works without cgo.
-	_, _, errno := unix.Syscall6(unix.SYS_GETATTRLIST, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(&attrs)),
-		uintptr(unsafe.Pointer(&buf)), unsafe.Sizeof(buf), 0, 0)
-	if errno != 0 {
-		return "", &os.PathError{Op: "getattrlist", Path: mount, Err: errno}
-	}
-	u := buf.uuid
-	return fmt.Sprintf("%X-%X-%X-%X-%X", u[0:4], u[4:6], u[6:8], u[8:10], u[10:16]), nil
-}

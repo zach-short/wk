@@ -36,7 +36,7 @@ type Item struct {
 	Kind   Kind   `json:"kind"`
 	Size   Size   `json:"size"`
 	Reason string `json:"reason"`
-	Dev    int32  `json:"dev,omitempty"`
+	Dev    int64  `json:"dev,omitempty"`
 	Ino    uint64 `json:"ino,omitempty"`
 }
 
@@ -205,12 +205,12 @@ func discover(root string) (items []found, links []link) {
 	return items, links
 }
 
-func deviceOf(path string) int32 {
+func deviceOf(path string) int64 {
 	dev, _, _ := identity(path)
 	return dev
 }
 
-func identity(path string) (dev int32, ino uint64, err error) {
+func identity(path string) (dev int64, ino uint64, err error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return 0, 0, err
@@ -219,7 +219,7 @@ func identity(path string) (dev int32, ino uint64, err error) {
 	if !ok {
 		return 0, 0, fmt.Errorf("%s: no inode", path)
 	}
-	return st.Dev, st.Ino, nil
+	return int64(st.Dev), st.Ino, nil
 }
 
 func (c *Cleaner) gather(links []link) (evidence, error) {

@@ -44,7 +44,8 @@ Board rows 3, 4 and 5 wire them.)
 | `internal/gitx/` | Running git and finding the repository | Decisions about worktrees |
 | `internal/clone/` | `clonefile(2)` copies; a refusal on non-darwin | A byte-copy fallback |
 | `internal/flock/` | `flock(2)` shared and exclusive locks | |
-| `internal/procs/` | Which processes have a working directory inside a path (`lsof`) | |
+| `internal/procs/` | Which processes have a working directory or an open file inside a path (`lsof`) | |
+| `internal/disk/` | The disk claims `wk run` takes (`$WK_HOME/disk.toml`, state in `$WK_HOME/disk/`), APFS sizes, the run register, and `wk disk plan` and `apply` | Deleting anything outside the five kinds in `artifact.go`; removing a worktree |
 | `internal/settings/` | Adding and removing wk's entries in a Claude Code settings file | Writes to `~/.claude/settings.json` |
 | `internal/setup/` | The guided setup a bare `wk` opens | |
 | `internal/hive/`, `internal/viz/`, `internal/theme/` | The terminal view, the web page, and the colors they share | Anything that removes a worktree |

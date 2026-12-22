@@ -297,6 +297,79 @@ Two limits are known. A rule that starts with `VAR=value` words, such as `Bash(G
 
 Once the `PreToolUse` hook is installed, the installed wk must always be built from a commit that has `wk run` and `wk hook pre-tool-use`. A binary from an older commit has neither: the `|| true` keeps every `Bash` call running, but nothing is slotted, every `Bash` call still starts one wk process, and any command that calls `wk run` itself fails with exit 2. So the order is: install or upgrade the binary, write the two config files, then run `wk hooks install`, which reads the slots file to write the twins. In ezhomesteading the binary with this feature is installed by board row 214, not by the commit that adds it.
 
+## Share the disk
+
+A slot limits how many builds run at once. It does not limit how much they leave behind, and a check of free space by hand does not either: ten jobs that read 40 GB free at the same moment all start. With `~/.wk/disk.toml` in place, `wk run` claims disk space before the command starts, in one ledger under one lock, and waits in the same queue while the volume cannot hold every claim. Without that file nothing changes.
+
+```toml
+path = "/System/Volumes/Data"      # any path on the volume to watch; default: WK_HOME
+floor_mb = 12288                   # no claim may take free space under this
+resume_mb = 20480                  # after a refusal, start again only with this much left
+outside_mb = 10240                 # what programs outside wk may write meanwhile
+default_mb = 1024                  # the claim of a class with no entry below
+quiet_minutes = 60                 # cleanup leaves anything newer alone
+protect = ["/Users/me/work/approved"]   # cleanup never touches these
+
+[classes.heavy]
+reserve_mb = 3072
+
+[classes.xcode-phone]
+reserve_mb = 6144
+set_aside = true                   # kept free for this class while none of its jobs run
+
+[go_cache]
+max_mb = 2048                      # trim each private GOCACHE to this after the job
+
+[scratch]                          # optional: an external drive for output that can be made again
+path = "/Volumes/scratch"
+volume_uuid = "..."                # from: wk disk volume /Volumes/scratch
+```
+
+The space left for a new job is the free space, less every live claim, `outside_mb`, and what the `set_aside` classes have not claimed yet. A job starts when its own claim fits in that space above `floor_mb`. When a job of ordinary size does not fit, the gate shuts for all ordinary jobs and opens again at `resume_mb`, so a volume that moves around the limit does not start and stop jobs on every reading. wk refuses a file in which `resume_mb` is under `floor_mb` plus the largest ordinary claim. A `set_aside` class ignores the shut gate and `outside_mb`, and still stops at `floor_mb`. In the example a heavy job needs 31 GiB free, and the phone build needs 18.
+
+A claim counts in full until its job ends, because wk cannot tell how much of it the job has written. It ends when the job ends. If `wk run` is killed and its command lives on, the claim stays until the command ends too. Both are matched by process id and start time, so a new process with an old id keeps nothing alive. wk never pauses or stops a running job: a job that writes more than it claimed is held only by `outside_mb` and the floor.
+
+```bash
+wk disk                                    # free space, claims, and whether a new job starts
+wk disk check --class heavy                # exit 0: would start now; exit 75: would wait
+wk run --slot heavy --disk 6000 -- make    # a job that needs more than its class
+wk disk hold --pid 4711 --need 8000        # claim for a job that wk did not start
+```
+
+A supervisor that has its own number for free space should call `wk disk check` in its place, so that the numbers are in one file.
+
+### Clean up build output
+
+`wk disk plan` is a dry run. It finds five kinds of output by their content: a Next.js build, its cache, a Go build cache, Xcode intermediates and `node_modules`. It says for each one why it can go or why it stays. `wk disk apply <plan>` carries out that plan, or with `--only 1,4` a part of it.
+
+```bash
+wk disk own ~/work/night/lane-3 --owner lane-3 --caches   # register; idle caches may go
+wk disk done ~/work/night/lane-3 --owner lane-3           # finished: idle build output may go
+wk disk plan ~/work/night
+wk disk apply 20261222-130805-2a6afdb3
+```
+
+Everything outside those five kinds stays, and so do built apps and archives. A piece of the five kinds stays too when any of these is true:
+
+- No registered run owns it, or its run is active and did not allow caches to go.
+- Its owner or `protect` keeps it.
+- A process has a file or its working directory in the project around it, or a live claim points there.
+- Git tracks a file in it, git does not ignore it, or it holds a checkout. A Next.js build outside every repository also stays.
+- A symlink in the run points to it, another volume is mounted in it, or a part of it cannot be read.
+- Something in it changed in the last `quiet_minutes`.
+
+`apply` checks all of this again for each piece, and keeps a piece that changed after the plan. It writes the step to a journal, renames the piece beside itself, looks once more for a process that opened it, and only then deletes. After an interruption, run the same `apply` again to finish it. `wk disk` names any unfinished one.
+
+Sizes come from APFS. `private` is what a delete gives back at once. `allocated` is what `du` prints, and it counts the shared blocks of a cloned file once for every clone. The plan prints an estimate, and `apply` prints the private bytes it removed next to the change in free space, which other programs move too.
+
+### An external drive
+
+`wk run --scratch` checks that the volume with that UUID is mounted at `scratch.path` and gives the command its path as `WK_SCRATCH`. When the drive is missing, or an ordinary folder has its name, the command does not start and `wk run` exits 75. It never uses the internal disk instead. This is the one case where `wk run` refuses to run a command: any other fault of the ledger prints one line and runs the command without a claim. wk does not watch the drive while the command runs. If it is unplugged then, the command gets the write errors.
+
+### Go back
+
+Delete `~/.wk/disk.toml` and `wk run` admits by slots alone, from the next job on. The ledger, the plans and the journals are in `~/.wk/disk/` and nothing else reads them. Versions before this one ignore the file.
+
 ## Path leases
 
 Two agents in two worktrees can edit the same file, and the clash shows only when the branches land. Path leases stop the second edit when it is made. Each workspace claims a board row, takes a lease on the paths in that row's "Files it owns" cell, and a `PreToolUse` hook refuses every edit to a path that another workspace leases. Leases are off until `leases.enabled = true` is in the repository's config.
