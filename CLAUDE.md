@@ -3,9 +3,6 @@
 
 > **Code standard:** `docs/conventions-go.md`. Open it before you write or edit code.
 
-> **Process standard:** `docs/AGENT-PRACTICES.md`. It says how a feature is scoped, planned and
-> built. (Not tracked in this clone; see `docs/agents/architecture.md`.)
-
 wk is a Go CLI that makes warm git worktrees for parallel agents and removes finished ones
 (`README.md`). It is phase P1 of the landing layer. P2 to P4 are planned in
 `docs/incomplete/landing-layer/PLAN-P2-P4.md` and `docs/incomplete/integration/PLAN.md`. Seven of
@@ -65,11 +62,6 @@ output. Details: `docs/agents/gates.md`.
 - Git runs as a subprocess through `internal/gitx`; there is no git library. Config is
   `$WK_HOME/<repo>.toml` (default `~/.wk`), paths relative to the main checkout, unknown keys are
   errors. Other packages in `internal/`, `docs/incomplete/` and `passoff/`: see the table in `docs/agents/architecture.md`.
-
-## Git
-
-Claude may run `git add`, `git commit` and `git push`. Add no `Co-Authored-By:` trailer and no
-"Generated with" line.
 
 ## Read when needed
 
