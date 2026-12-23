@@ -17,6 +17,7 @@ type HookDeps struct {
 	Exe     string                                    // the absolute wk binary
 	Home    string                                    // WK_HOME
 	LogDir  string                                    // where missed.log and errors.log go
+	Host    HookHost                                  // whose hook format to speak; empty means Claude Code
 	Now     func() time.Time                          // nil means time.Now
 	Resolve func(cwd string) (repo string, err error) // nil means one `git rev-parse --path-format=absolute --git-common-dir` and wk's naming rule
 }
@@ -25,6 +26,29 @@ type HookDeps struct {
 // synchronous subagent's gate that waits for a place past its call's timeout is moved to the
 // background, where the subagent's final response kills it (SLOTS-PLAN.md 0.1, SB-16).
 const hookBashTimeoutMS = 600000
+
+// HookHost is the coding agent whose hook called wk. Each one has its own input and answer format.
+type HookHost string
+
+const (
+	HostClaude HookHost = ""
+	HostCodex  HookHost = "codex"
+	HostGemini HookHost = "gemini"
+)
+
+type geminiInput struct {
+	Cwd      string `json:"cwd"`
+	ToolCall struct {
+		Name string                     `json:"name"`
+		Args map[string]json.RawMessage `json:"args"`
+	} `json:"toolCall"`
+}
+
+type geminiOutput struct {
+	Decision  string         `json:"decision,omitempty"`
+	Reason    string         `json:"reason,omitempty"`
+	Overwrite map[string]any `json:"overwrite,omitempty"`
+}
 
 type hookInput struct {
 	ToolName  string                     `json:"tool_name"`
@@ -107,7 +131,7 @@ func (h *hookRun) read(in io.Reader) (hookInput, string, bool) {
 		h.logError(fmt.Sprintf("wk %q and WK_HOME %q must be absolute", h.deps.Exe, h.deps.Home))
 		return input, "", false
 	}
-	if err := json.NewDecoder(in).Decode(&input); err != nil {
+	if err := h.decode(in, &input); err != nil {
 		h.logError(fmt.Sprintf("PreToolUse input: %v", err))
 		return input, "", false
 	}
@@ -116,6 +140,26 @@ func (h *hookRun) read(in io.Reader) (hookInput, string, bool) {
 		return input, "", false
 	}
 	return input, command, command != ""
+}
+
+func (h *hookRun) decode(in io.Reader, input *hookInput) error {
+	if h.deps.Host != HostGemini {
+		return json.NewDecoder(in).Decode(input)
+	}
+	var call geminiInput
+	if err := json.NewDecoder(in).Decode(&call); err != nil {
+		return err
+	}
+	if call.ToolCall.Name != "run_command" {
+		return nil
+	}
+	input.ToolName = "Bash"
+	input.Cwd = call.Cwd
+	input.ToolInput = map[string]json.RawMessage{
+		"command": call.ToolCall.Args["CommandLine"],
+		"cwd":     call.ToolCall.Args["Cwd"],
+	}
+	return nil
 }
 
 func (h *hookRun) load(input hookInput) (SlotsFile, bool, error) {
@@ -138,6 +182,9 @@ func (h *hookRun) broken(sf SlotsFile, err error) []byte {
 		return nil
 	}
 	reason := fmt.Sprintf("wk hook pre-tool-use: %v; hook.fail_open is false, so every Bash call is refused until the slots file is fixed", err)
+	if h.deps.Host == HostGemini {
+		return h.encodeDocument(geminiOutput{Decision: "deny", Reason: reason})
+	}
 	return h.encode(hookSpecific{HookEventName: "PreToolUse", PermissionDecision: "deny", PermissionDecisionReason: reason})
 }
 
@@ -148,6 +195,13 @@ func (h *hookRun) rewrite(toolInput map[string]json.RawMessage, command string, 
 	}
 	if parseErr != nil || !changed {
 		return nil
+	}
+	switch h.deps.Host {
+	case HostCodex:
+		// Codex refuses updatedInput without an allow, and its shell input holds only the command.
+		return h.encode(hookSpecific{HookEventName: "PreToolUse", PermissionDecision: "allow", UpdatedInput: map[string]any{"command": out}})
+	case HostGemini:
+		return h.encodeDocument(geminiOutput{Overwrite: map[string]any{"CommandLine": out}})
 	}
 	updated := make(map[string]any, len(toolInput)+1)
 	for k, v := range toolInput {
@@ -182,12 +236,16 @@ func (h *hookRun) late(hook HookConfig) bool {
 	return true
 }
 
-// encode leaves &, < and > unescaped so the printed command reads as the agent will see it.
 func (h *hookRun) encode(specific hookSpecific) []byte {
+	return h.encodeDocument(hookOutput{HookSpecificOutput: specific})
+}
+
+// encodeDocument leaves &, < and > unescaped so the printed command reads as the agent will see it.
+func (h *hookRun) encodeDocument(document any) []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	if err := enc.Encode(hookOutput{HookSpecificOutput: specific}); err != nil {
+	if err := enc.Encode(document); err != nil {
 		h.logError(fmt.Sprintf("encode the hook output: %v", err))
 		return nil
 	}

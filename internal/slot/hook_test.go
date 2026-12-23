@@ -327,3 +327,41 @@ func hookTestCPU(t *testing.T) time.Duration {
 	}
 	return total
 }
+
+func TestHookPreToolUseSpeaksCodex(t *testing.T) {
+	env := hookTestSetup(t, matchTestSlotsTOML)
+	env.deps.Host = HostCodex
+	got := env.run(t, hookTestInput("Bash", `{"command":"go test ./..."}`))
+	want := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"command":"/x/wk run --slot check -- go test ./..."}}}` + "\n"
+	if got != want {
+		t.Errorf("stdout\n got %s\nwant %s", got, want)
+	}
+	if got := env.run(t, hookTestInput("Bash", `{"command":"ls"}`)); got != "" {
+		t.Errorf("a command with no slot printed %q", got)
+	}
+}
+
+func TestHookPreToolUseSpeaksGemini(t *testing.T) {
+	env := hookTestSetup(t, matchTestSlotsTOML)
+	env.deps.Host = HostGemini
+	input := func(tool, args string) string {
+		return `{"toolCall":{"id":"t-1","name":"` + tool + `","args":` + args + `},"stepIdx":1,"hookEventName":"PreToolUse","cwd":"/r/ezhomesteading"}`
+	}
+	got := env.run(t, input("run_command", `{"CommandLine":"go test ./...","WaitMsBeforeAsync":5000}`))
+	want := `{"overwrite":{"CommandLine":"/x/wk run --slot check -- go test ./..."}}` + "\n"
+	if got != want {
+		t.Errorf("stdout\n got %s\nwant %s", got, want)
+	}
+	for name, quiet := range map[string]string{
+		"a command with no slot": input("run_command", `{"CommandLine":"ls"}`),
+		"another tool":           input("write_file", `{"CommandLine":"go test ./..."}`),
+	} {
+		if got := env.run(t, quiet); got != "" {
+			t.Errorf("%s printed %q", name, got)
+		}
+	}
+	env.run(t, input("run_command", `{"CommandLine":"go test ./...","Cwd":"/r/other"}`))
+	if last := env.cwds[len(env.cwds)-1]; last != "/r/other" {
+		t.Errorf("resolved %q; want the call's own Cwd", last)
+	}
+}

@@ -54,6 +54,7 @@ const usage = `usage:
   wk [--repo <absolute dir>] sync
   wk [--repo <absolute dir>] land [--loop | --apply --expect <hash>]
   wk hook worktree-create|worktree-remove|subagent-stop|pre-tool-use < <Claude Code hook input>
+  wk hook pre-tool-use codex|gemini < <that agent's hook input>
   wk hook lease --repo <absolute main checkout> < <Claude Code hook input>
   wk run [--slot <class>] [--disk <MB>] [--scratch] [--keep] [--trim <path>]... -- <command> [args...]
   wk slots [--json]
@@ -121,7 +122,8 @@ stopped subagent's own worktree for gc, and never blocks the stop. wk hook workt
 removes a worktree the owner discarded. Their log is $WK_HOME/<repo>/hook.log.
 wk hook pre-tool-use routes each gate of a Bash command listed in $WK_HOME/<repo>.slots.toml
 through wk run --slot, and always exits 0; its misses and errors go to missed.log and
-errors.log in the slots directory.
+errors.log in the slots directory. With codex or gemini it reads and answers in the format of
+that agent's own PreToolUse hook.
 
 wk claim reads row <row>'s "Files it owns" cell from leases.board, prints every token it cannot
 read, and leases the paths it read to the workspace holding the directory; it refuses a path
@@ -492,7 +494,10 @@ func skipRepoFlag(args []string) []string {
 }
 
 func isPreToolUse(rest []string) bool {
-	return len(rest) == 2 && rest[0] == "hook" && rest[1] == "pre-tool-use"
+	if len(rest) < 2 || rest[0] != "hook" || rest[1] != "pre-tool-use" {
+		return false
+	}
+	return len(rest) == 2 || len(rest) == 3 && (rest[2] == string(slot.HostCodex) || rest[2] == string(slot.HostGemini))
 }
 
 // runInFront serves the two verbs that stand in front of every gate and every Bash call, so wk's
@@ -506,7 +511,7 @@ func runInFront(rest []string, stdout, stderr io.Writer) int {
 	if rest[0] == "run" {
 		return runSlot(home, rest[1:], stderr)
 	}
-	return runPreToolUse(home, stdout)
+	return runPreToolUse(home, preToolUseHost(rest), stdout)
 }
 
 type runArgs struct {
@@ -671,16 +676,23 @@ func parseStats(args []string) (r slot.Range, asJSON bool, err error) {
 	return r, asJSON, err
 }
 
+func preToolUseHost(rest []string) slot.HookHost {
+	if len(rest) == 3 {
+		return slot.HookHost(rest[2])
+	}
+	return slot.HostClaude
+}
+
 // runPreToolUse is wk hook pre-tool-use. It exits 0 on every path, a panic included: exit 2 from
 // a PreToolUse hook blocks the Bash call it stands in front of (SB-14).
-func runPreToolUse(home string, stdout io.Writer) (code int) {
+func runPreToolUse(home string, host slot.HookHost, stdout io.Writer) (code int) {
 	defer func() {
 		if recover() != nil {
 			code = exitOK
 		}
 	}()
 	exe, _ := installedExe()
-	slot.HookPreToolUse(stdin, stdout, slot.HookDeps{Exe: exe, Home: home, LogDir: slotsLogDir(home)})
+	slot.HookPreToolUse(stdin, stdout, slot.HookDeps{Exe: exe, Home: home, LogDir: slotsLogDir(home), Host: host})
 	return exitOK
 }
 
