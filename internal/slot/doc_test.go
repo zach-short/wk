@@ -25,6 +25,9 @@ type spec struct {
 	Dir         string   `json:"dir"`
 	Home        string   `json:"home"`
 	MemFile     string   `json:"mem_file"`
+	DiskFile    string   `json:"disk_file"`
+	DiskMB      int      `json:"disk_mb"`
+	Scratch     bool     `json:"scratch"`
 }
 
 func TestMain(m *testing.M) {
@@ -50,16 +53,24 @@ func runAsWK(encoded string, argv []string) int {
 func (s spec) options(stdin, stdout, stderr *os.File) RunOptions {
 	opts := RunOptions{Class: s.Class, Trim: s.Trim, Keep: s.Keep, TrimAllowed: s.TrimAllowed,
 		Dir: s.Dir, Home: s.Home, Stdin: stdin, Stdout: stdout, Stderr: stderr}
+	opts.DiskMB, opts.Scratch = s.DiskMB, s.Scratch
 	if s.MemFile != "" {
-		opts.MemFree = func() (int, error) {
-			data, err := os.ReadFile(s.MemFile)
-			if err != nil {
-				return 0, err
-			}
-			return strconv.Atoi(strings.TrimSpace(string(data)))
-		}
+		opts.MemFree = readsMB(s.MemFile)
+	}
+	if s.DiskFile != "" {
+		opts.DiskFree = readsMB(s.DiskFile)
 	}
 	return opts
+}
+
+func readsMB(path string) func() (int, error) {
+	return func() (int, error) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return 0, err
+		}
+		return strconv.Atoi(strings.TrimSpace(string(data)))
+	}
 }
 
 type fixture struct {

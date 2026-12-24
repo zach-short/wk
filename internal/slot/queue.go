@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zach-short/wk/internal/disk"
 	"github.com/zach-short/wk/internal/flock"
 )
 
@@ -31,6 +32,7 @@ type queue struct {
 	minFreeMB int
 	reserveMB int
 	memFree   func() (int, error)
+	space     *space
 }
 
 // reserveYoung is how long a holder counts against the floor with its class's reserve_mb. A web
@@ -58,6 +60,10 @@ type waitState struct {
 	memErr    error
 	young     int
 	reserveMB int
+	diskLow   bool
+	disk      disk.State
+	diskNeed  int
+	diskErr   error
 }
 
 type queuedTicket struct {
@@ -86,7 +92,7 @@ func (q queue) admitPath() string           { return filepath.Join(q.dir, "admit
 func (q queue) seqPath() string             { return filepath.Join(q.dir, "seq") }
 func ticketName(seq int64) string           { return fmt.Sprintf("%016d%s", seq, ticketSuffix) }
 func (p *place) release() error             { return p.lock.Release() }
-func (st waitState) withinReach(c int) bool { return !st.memLow && st.ahead < c }
+func (st waitState) withinReach(c int) bool { return !st.memLow && !st.diskLow && st.ahead < c }
 
 func (q queue) prepare() error {
 	for _, dir := range []string{q.queueDir(), q.tmpDir()} {
@@ -206,12 +212,17 @@ func (q queue) pass(t *ticket, rec record, st *waitState) (*place, error) {
 		return nil, err
 	}
 	st.holders = holders
-	if !q.admits(len(free), st) {
+	// The disk comes last, so a run that lacks a place or memory never holds space it cannot use.
+	// admit.lock is held here and the ledger's lock is taken inside it, never the other way round.
+	if !q.admits(len(free), st) || !q.space.take(rec, st) {
 		releaseAll(free)
 		return nil, nil
 	}
 	releaseAll(free[1:])
-	return free[0], q.hold(free[0], t, rec)
+	if err := q.hold(free[0], t, rec); err != nil {
+		return nil, errors.Join(err, q.space.release())
+	}
+	return free[0], nil
 }
 
 func (q queue) admits(free int, st *waitState) bool {

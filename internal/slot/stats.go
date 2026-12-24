@@ -176,7 +176,7 @@ func ReadStats(home string, r Range) (Stats, error) {
 	}
 	s := Stats{Dir: m.Dir}
 	s.Since, s.Until = r.bounds()
-	lines, err := readLines(filepath.Join(m.Dir, runsLog))
+	lines, err := readLog(filepath.Join(m.Dir, runsLog))
 	if err != nil {
 		return Stats{}, err
 	}

@@ -348,7 +348,7 @@ func rankRepeats(counts map[commandKey]int) []RepeatGroup {
 }
 
 func stampedLines(path string, r Range) ([]string, error) {
-	lines, err := readLines(path)
+	lines, err := readLog(path)
 	var out []string
 	for _, line := range lines {
 		stamp, rest, _ := strings.Cut(line, "\t")

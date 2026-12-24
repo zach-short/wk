@@ -170,7 +170,7 @@ func readLines(path string) ([]string, error) {
 }
 
 func readRuns(path string) ([]RunRecord, error) {
-	lines, err := readLines(path)
+	lines, err := readLog(path)
 	var runs []RunRecord
 	for _, line := range lines {
 		if rr, ok := parseRun(line); ok {
@@ -233,7 +233,7 @@ func lastRuns(runs []RunRecord, class string) []RunRecord {
 }
 
 func summarizeLog(path string, now time.Time) (LogSummary, error) {
-	lines, err := readLines(path)
+	lines, err := readLog(path)
 	var sum LogSummary
 	for _, line := range lines {
 		stamp, _, _ := strings.Cut(line, "\t")
