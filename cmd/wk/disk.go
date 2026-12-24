@@ -39,7 +39,7 @@ func runDisk(home string, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, err, exitError)
 	}
 	if !found {
-		return fail(stderr, fmt.Errorf("no %s/disk.toml; README.md, \"Share the disk\", has one to start from", home), exitError)
+		return fail(stderr, fmt.Errorf("no %s/disk.toml; REFERENCE.md, \"Share the disk\", has one to start from", home), exitError)
 	}
 	d := diskCmd{led: disk.NewLedger(cfg, nil), cfg: cfg, stdout: stdout, stderr: stderr}
 	verbs := map[string]func([]string) (int, error){"": d.report, "plan": d.plan, "apply": d.apply, "check": d.check,
