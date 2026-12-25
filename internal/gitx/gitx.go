@@ -92,14 +92,14 @@ type Worktree struct {
 }
 
 func Worktrees(dir string) ([]Worktree, error) {
-	out, err := Run(dir, "worktree", "list", "--porcelain")
+	out, err := Run(dir, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return nil, err
 	}
 	var list []Worktree
-	for _, block := range strings.Split(out, "\n\n") {
+	for _, block := range strings.Split(out, "\x00\x00") {
 		var w Worktree
-		for _, line := range strings.Split(block, "\n") {
+		for _, line := range strings.Split(block, "\x00") {
 			key, value, _ := strings.Cut(line, " ")
 			switch key {
 			case "worktree":

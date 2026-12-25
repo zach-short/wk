@@ -78,9 +78,10 @@ func repoNames(home string) ([]string, error) {
 
 func configuredRepo(entry fs.DirEntry) (string, bool) {
 	name, ok := strings.CutSuffix(entry.Name(), ".toml")
-	machineWide := name == "machine" || name == "disk"
-	return name, ok && !entry.IsDir() && !machineWide && !strings.HasSuffix(name, ".slots")
+	return name, ok && !entry.IsDir() && !isMachineConfig(name) && !strings.HasSuffix(name, ".slots")
 }
+
+func isMachineConfig(name string) bool { return name == "machine" || name == "disk" }
 
 var repoStateFiles = []string{
 	checkoutsDir, scheduledFile, goneFile, "gc.log", "hook.log", "git-admin.lock",
@@ -94,7 +95,7 @@ func holdsRepoState(dir string) bool {
 }
 
 func readHealth(home, name string) ([]RepoHealth, error) {
-	shared := RepoHealth{Name: name, Configured: exists(filepath.Join(home, name+".toml"))}
+	shared := RepoHealth{Name: name, Configured: !isMachineConfig(name) && exists(filepath.Join(home, name+".toml"))}
 	state := filepath.Join(home, name)
 	scheduledPath, scheduled, err := readScheduled(state)
 	if err != nil {
@@ -115,7 +116,7 @@ func readHealth(home, name string) ([]RepoHealth, error) {
 	for i, path := range paths {
 		r := shared
 		r.Path = path
-		r.Scheduled = scheduled && (path == "" || sameFolder(path, scheduledPath))
+		r.Scheduled = scheduled && (path == "" || holdsSchedule(path, scheduledPath))
 		hooksErr := r.readCheckout()
 		r.Fix = r.fix(home, hooksErr, len(paths) > 1)
 		rows[i] = r
@@ -128,8 +129,12 @@ func knownCheckouts(state, scheduledPath string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	candidates := recorded
+	if !slices.ContainsFunc(recorded, func(p string) bool { return usesGitDir(p, scheduledPath) }) {
+		candidates = append([]string{scheduledPath}, recorded...)
+	}
 	var paths []string
-	for _, p := range append([]string{scheduledPath}, recorded...) {
+	for _, p := range candidates {
 		known := slices.ContainsFunc(paths, func(q string) bool { return sameFolder(p, q) })
 		if filepath.IsAbs(p) && !known {
 			paths = append(paths, p)
@@ -151,9 +156,18 @@ func sameFolder(a, b string) bool {
 	return aErr == nil && bErr == nil && os.SameFile(ai, bi)
 }
 
+func usesGitDir(checkout, dir string) bool {
+	gitDir, separate := separateGitDir(checkout)
+	return separate && sameFolder(gitDir, dir)
+}
+
+func holdsSchedule(checkout, scheduled string) bool {
+	return sameFolder(checkout, scheduled) || usesGitDir(checkout, scheduled)
+}
+
 func linkedWorktrees(primary string) *int {
 	list, err := gitx.Worktrees(primary)
-	if err != nil || len(list) == 0 || !sameFolder(list[0].Path, primary) {
+	if err != nil || len(list) == 0 || !holdsSchedule(primary, list[0].Path) {
 		return nil
 	}
 	n := 0
@@ -279,18 +293,28 @@ func (r RepoHealth) fix(home string, hooksErr error, sharedName bool) string {
 	case !*r.FolderExists:
 		return r.goneFix(home)
 	case r.LinkedWorktrees == nil && (!r.Scheduled || !r.Configured):
-		return fmt.Sprintf("git cannot list its worktrees: check git -C %s worktree list", shellWord(r.Path))
+		return r.unlistableFix()
 	case !r.Scheduled:
-		return r.scheduleFix()
+		return r.scheduleFix(sharedName)
 	case !r.Configured:
 		return ""
 	}
-	return r.setupFix(hooksErr)
+	if setup := r.setupFix(hooksErr); setup != "" || r.LinkedWorktrees != nil {
+		return setup
+	}
+	return r.unlistableFix()
 }
 
-func (r RepoHealth) scheduleFix() string {
+func (r RepoHealth) unlistableFix() string {
+	return fmt.Sprintf("git cannot list its worktrees: check git -C %s worktree list", shellWord(r.Path))
+}
+
+func (r RepoHealth) scheduleFix(sharedName bool) string {
 	if *r.LinkedWorktrees == 0 {
 		return ""
+	}
+	if sharedName {
+		return fmt.Sprintf("linked worktrees: %d, and not scheduled: another checkout is also named %s, and only one of them can be scheduled: rename one folder", *r.LinkedWorktrees, r.Name)
 	}
 	return fmt.Sprintf("linked worktrees: %d, and not scheduled: wk --repo %s gc schedule install", *r.LinkedWorktrees, shellWord(r.Path))
 }
@@ -319,7 +343,11 @@ func (r RepoHealth) initCommand() string {
 func (r RepoHealth) goneFix(home string) string {
 	archive := filepath.Join(home, "archive")
 	var moved []string
-	for _, file := range []string{r.Name + ".toml", r.Name, r.Name + ".slots.toml"} {
+	files := []string{r.Name, r.Name + ".slots.toml"}
+	if !isMachineConfig(r.Name) {
+		files = append([]string{r.Name + ".toml"}, files...)
+	}
+	for _, file := range files {
 		if p := filepath.Join(home, file); exists(p) {
 			moved = append(moved, shellWord(p))
 		}
