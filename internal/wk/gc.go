@@ -181,6 +181,11 @@ func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
 	case work > 0:
 		keep("%s", count(work, "changed path", "changed paths"))
 	}
+	if holds, err := e.ignoredHolds(w.Path); err != nil {
+		keep("its ignored files could not be checked: %v", err)
+	} else if len(holds) > 0 {
+		keep("%s", ignoredReason(holds))
+	}
 
 	switch {
 	case len(reasons) == 0 && keptOnBranch && !absorbed:

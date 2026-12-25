@@ -183,6 +183,7 @@ func TestGCRemovesAWorktreeWithOnlyIgnoredChanges(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "ignored")
+	f.Write(t, ".env", "SECRET=copy\n")
 	writeIn(t, dir, "node_modules/react/index.js", "react\n")
 	writeIn(t, dir, ".env", "SECRET=copy\n")
 	writeIn(t, dir, "web/.next/cache/x", "cache\n")

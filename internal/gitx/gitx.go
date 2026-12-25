@@ -148,7 +148,8 @@ func Blob(dir, rev, path string) (string, error) {
 // DirtyPaths lists every path in dir that differs from its HEAD, sorted: tracked edits staged
 // or not, deletions, and untracked files that are not ignored. It runs the same two commands as
 // the land-worktrees lib.sh dirty_paths, because `wk gc` must call clean exactly what that
-// skill calls clean. Ignored files such as node_modules and .env are not work.
+// skill calls clean. Ignored files such as node_modules and .env are not work; Ignored lists
+// them for the separate test of what a removal would lose.
 func DirtyPaths(dir string) ([]string, error) {
 	tracked, err := Run(dir, "diff", "--name-only", "--no-renames", "-z", "HEAD")
 	if err != nil {
@@ -172,6 +173,12 @@ func DirtyPaths(dir string) ([]string, error) {
 
 func Untracked(dir string) ([]string, error) {
 	return nulList(dir, "ls-files", "--others", "--exclude-standard", "-z")
+}
+
+// Ignored lists the ignored paths in dir. A directory with nothing but ignored files is one
+// entry with a trailing slash, so git does not list what is inside node_modules.
+func Ignored(dir string) ([]string, error) {
+	return nulList(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
 }
 
 // OnlyUntracked says whether every change git status sees in dir is an untracked file: the
