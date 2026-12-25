@@ -19,6 +19,7 @@ func (s Stats) Text() string {
 	for _, cs := range s.Classes {
 		cs.text(&b)
 	}
+	s.Programs.text(&b)
 	s.Repeats.text(&b)
 	s.Cache.text(&b)
 	s.Missed.text(&b)

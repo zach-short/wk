@@ -17,8 +17,9 @@ import (
 )
 
 type Stats struct {
-	Slots slot.Stats  `json:"slots"`
-	Warm  []WarmStats `json:"warm"`
+	Slots    slot.Stats    `json:"slots"`
+	Warm     []WarmStats   `json:"warm"`
+	Programs slot.Programs `json:"programs"`
 }
 
 type WarmStats struct {
@@ -34,7 +35,7 @@ func ReadStats(home string, r slot.Range) (Stats, error) {
 		return Stats{}, err
 	}
 	warm, err := readWarmStats(home, r)
-	return Stats{Slots: s, Warm: warm}, err
+	return Stats{Slots: s, Warm: warm, Programs: s.Programs}, err
 }
 
 func readWarmStats(home string, r slot.Range) ([]WarmStats, error) {
