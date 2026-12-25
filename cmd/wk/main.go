@@ -763,16 +763,19 @@ func realLaunchd() (wk.Launchd, error) {
 	}, nil
 }
 
+// restoreEntry has a NUL byte, which no argument can hold, so only runGC sets it.
+const restoreEntry = "restore\x00"
+
 func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	what := strings.Join(args, " ")
 	entry := ""
 	if len(args) == 2 && args[0] == "restore" {
-		what, entry = "restore <entry>", args[1]
+		what, entry = restoreEntry, args[1]
 	}
 	switch what {
 	case "scheduled":
 		return fail(stderr, wk.GCScheduled(home, time.Now(), stdout), exitError)
-	case "", "--apply", "--json", "set-aside", "restore <entry>", "schedule install", "schedule uninstall":
+	case "", "--apply", "--json", "set-aside", restoreEntry, "schedule install", "schedule uninstall":
 	default:
 		return fail(stderr, fmt.Errorf("unexpected arguments to wk gc: %q", what), exitUsage)
 	}
@@ -798,7 +801,7 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, env.GCJSON(stdout), exitError)
 	case "set-aside":
 		return fail(stderr, env.ListSetAside(stdout), exitError)
-	case "restore <entry>":
+	case restoreEntry:
 		return fail(stderr, env.RestoreSetAside(stdout, entry), exitError)
 	}
 	l, err := launchd()

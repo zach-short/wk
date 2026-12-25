@@ -101,7 +101,7 @@ func (e *Env) failedTrialCreate(dir string, err error) error {
 		_ = os.Remove(e.trialIntent())
 		return err
 	}
-	return fmt.Errorf("%w; but %s names it as an unfinished trial, so the next worker (the landing timer starts one every minute) removes it with git worktree remove --force and makes it again: copy anything you need out of it first", err, e.trialIntent())
+	return fmt.Errorf("%w; but %s names it as an unfinished trial, so the next worker (the landing timer starts one every minute) removes it with git worktree remove --force and makes it again, or stops when something was added or changed in it: copy anything you need out of it first", err, e.trialIntent())
 }
 
 func (e *Env) trialIntent() string { return filepath.Join(e.State, "trial.making") }
@@ -115,14 +115,25 @@ func (e *Env) removeInterruptedTrial(dir string) error {
 	if _, err := gitx.Run(dir, "symbolic-ref", "-q", "HEAD"); err == nil {
 		return fmt.Errorf("%s names %s as an unfinished trial, but it is on a branch, so it is not the trial; move it, or remove it with git worktree remove", e.trialIntent(), dir)
 	}
-	e.say("%s is a trial a stopped worker did not finish making; removing it to make it again", dir)
+	e.say("%s is a trial a stopped worker did not finish making; checking that it can be removed and made again", dir)
 	lock, err := takeRemovalLock(e.Repo.Primary)
 	if err == nil {
 		defer func() { _ = lock.Release() }()
-		err = e.forceRemoveSparingData(dir)
+		err = e.forceRemoveSparingData(dir, e.refuseCommitBaseLacks)
 	}
 	if err != nil {
-		return fmt.Errorf("%s names %s as an unfinished trial, but wk did not remove it: %w; remove it by hand, and the worker makes the trial there", e.trialIntent(), dir, err)
+		return fmt.Errorf("%s names %s as an unfinished trial, but wk did not remove it: %w; save what you need from it and remove it by hand, and the worker makes the trial there", e.trialIntent(), dir, err)
+	}
+	return nil
+}
+
+func (e *Env) refuseCommitBaseLacks(head string) error {
+	base, err := e.baseCommit()
+	if err != nil {
+		return err
+	}
+	if !gitx.IsAncestor(e.Repo.Primary, head, base) {
+		return fmt.Errorf("its detached HEAD has commits %s does not hold", e.Cfg.Workspace.Base)
 	}
 	return nil
 }

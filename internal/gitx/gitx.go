@@ -223,6 +223,10 @@ func Staged(dir string) ([]string, error) {
 	return nulList(dir, "diff", "--cached", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", "HEAD")
 }
 
+func Added(dir, from, to string) ([]string, error) {
+	return nulList(dir, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", from, to)
+}
+
 // OnlyUntracked says whether every change git status sees in dir is an untracked file: the
 // test `git worktree remove` applies before it refuses. It reads the index too, so it sees a
 // change that is only staged, which `git diff HEAD` against the working tree misses: an edit

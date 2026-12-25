@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,6 +23,7 @@ const PoolMarkerName = "wk-pool"
 const (
 	slotFilling = "filling"
 	slotReady   = "ready"
+	slotKept    = "kept"
 )
 
 type poolSlot struct {
@@ -80,7 +80,7 @@ func (e *Env) claim(dir, branch, commit string, sparse bool) (path string, claim
 		return "", false, nil
 	}
 	start := time.Now()
-	slot, err := e.takeSlot(dir, sparse)
+	slot, err := e.takeSlot(dir, commit, sparse)
 	if err != nil || slot == nil {
 		return "", false, err
 	}
@@ -95,7 +95,7 @@ func (e *Env) claim(dir, branch, commit string, sparse bool) (path string, claim
 // claims never take one slot and a fill never removes the slot being taken. The marker goes
 // before the move: a move that then fails leaves a plain clean worktree, which gc removes, and
 // never a slot marker on someone's workspace, which gc would skip and a fill would delete.
-func (e *Env) takeSlot(dir string, sparse bool) (*slotEntry, error) {
+func (e *Env) takeSlot(dir, commit string, sparse bool) (*slotEntry, error) {
 	lock, err := flock.Take(e.poolLockPath(), true, nil)
 	if err != nil {
 		return nil, err
@@ -109,6 +109,7 @@ func (e *Env) takeSlot(dir string, sparse bool) (*slotEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].slot.MadeAt.Before(entries[j].slot.MadeAt) })
 	var pick *slotEntry
 	for i, s := range entries {
 		if s.slot.State != slotReady || s.slot.Sparse != sparse || s.slot.Shape != e.shape(sparse) || s.slot.RefreshBlob != state.RefreshBlob {
@@ -117,9 +118,12 @@ func (e *Env) takeSlot(dir string, sparse bool) (*slotEntry, error) {
 		if e.holdsItsHead(s) {
 			continue
 		}
-		if pick == nil || s.slot.MadeAt.Before(pick.slot.MadeAt) {
-			pick = &entries[i]
+		if err := e.refuseClaim(s, commit); err != nil {
+			e.keepSlot(s, err)
+			continue
 		}
+		pick = &entries[i]
+		break
 	}
 	if pick == nil {
 		e.say("pool: no ready %s slot", kind(sparse))
@@ -220,6 +224,10 @@ func (e *Env) prunePool() (sparse, need bool, err error) {
 		}
 		var why string
 		switch {
+		case s.branch != "":
+			why = "it was on a branch"
+		case s.slot.State == slotKept:
+			why = "nothing in it needs to be kept now"
 		case s.slot.State != slotReady:
 			why = "a fill stopped while making it"
 		case s.slot.Shape != e.shape(s.slot.Sparse):
@@ -258,57 +266,37 @@ func (e *Env) holdsItsHead(s slotEntry) bool {
 	return true
 }
 
-func slotUse(s slotEntry) string {
-	if s.branch != "" {
-		return "it is on branch " + s.branch
+func (s slotEntry) refuseOtherHead(head string) error {
+	if head != s.slot.Commit {
+		return errors.New("its HEAD is not the commit it was made at")
 	}
-	if _, err := os.Lstat(filepath.Join(filepath.Dir(s.marker), "index")); errors.Is(err, fs.ErrNotExist) {
-		return ""
+	return nil
+}
+
+// keepSlot also takes a ready slot out of the pool, because a claim would overwrite the data the
+// slot is kept for. The caller holds the pool lock.
+func (e *Env) keepSlot(s slotEntry, reason any) {
+	e.say("pool: keeping %s: %v", e.display(s.path), reason)
+	if s.slot.State != slotReady {
+		return
 	}
-	staged, err := gitx.Staged(s.path)
-	if err != nil {
-		return "git could not list its staged changes: " + err.Error()
+	s.slot.State = slotKept
+	if err := writeSlot(s.marker, s.slot); err != nil {
+		e.say("pool: %s could not be marked as kept: %v", e.display(s.path), err)
 	}
-	if len(staged) > 0 {
-		return "it has " + count(len(staged), "staged path", "staged paths")
-	}
-	dirty, err := gitx.DirtyPaths(s.path)
-	if err != nil {
-		return "git could not list its changes: " + err.Error()
-	}
-	copied := readCopied(s.path)
-	work := 0
-	for _, rel := range dirty {
-		file := filepath.Join(s.path, filepath.FromSlash(rel))
-		if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if unchanged, err := copied.unchanged(file, rel); err != nil || !unchanged {
-			work++
-		}
-	}
-	if work > 0 {
-		return "it has " + count(work, "changed path", "changed paths")
-	}
-	return ""
 }
 
 // removeSlot keeps a slot it cannot remove without loss and says why. A kept slot is not
 // counted toward the pool size, so the fill still makes its replacement.
 func (e *Env) removeSlot(s slotEntry, why string) {
-	keep := func(reason any) { e.say("pool: keeping %s: %v", e.display(s.path), reason) }
 	lock, err := takeRemovalLock(e.Repo.Primary)
 	if err != nil {
-		keep(err)
+		e.keepSlot(s, err)
 		return
 	}
 	defer func() { _ = lock.Release() }()
-	if use := slotUse(s); use != "" {
-		keep(use)
-		return
-	}
-	if err := e.forceRemoveSparingData(s.path); err != nil {
-		keep(err)
+	if err := e.forceRemoveSparingData(s.path, s.refuseOtherHead); err != nil {
+		e.keepSlot(s, err)
 		return
 	}
 	e.say("pool: removed %s: %s", e.display(s.path), why)
@@ -340,8 +328,11 @@ func (e *Env) makeSlot(sparse bool) error {
 	if err == nil {
 		err = e.postClone(dir, slot.Commit, state.Commit)
 	}
+	if err == nil && slot.Commit != state.Commit {
+		err = recordCopiesAgain(dir)
+	}
 	if err != nil {
-		return fmt.Errorf("pool slot %s: %w; the next fill removes it", e.display(dir), err)
+		return fmt.Errorf("pool slot %s: %w; the next fill removes it unless something was added or changed in it", e.display(dir), err)
 	}
 	slot.State = slotReady
 	if err := writeSlot(marker, slot); err != nil {

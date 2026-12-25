@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -30,11 +29,12 @@ func (e *Env) setAsideRow(name string, f setAsideFolder, unreadable error) strin
 		return fmt.Sprintf(row, printable(name), "unreadable", "never", printable(unreadable.Error()))
 	}
 	state, deletion := "finished", f.deletionDate()
+	if !f.record.RemovalFinished {
+		state, deletion = "unfinished", "never"
+	}
 	switch _, err := os.Lstat(f.moved()); {
 	case errors.Is(err, fs.ErrNotExist):
 		state = "missing"
-	case !f.record.RemovalFinished:
-		state, deletion = "unfinished", "never"
 	case e.hasExpired(f):
 		state = "expired"
 	}
@@ -44,15 +44,16 @@ func (e *Env) setAsideRow(name string, f setAsideFolder, unreadable error) strin
 // RestoreSetAside restores an unfinished entry too: the removal lock shows that no removal is
 // still running, and the move cannot overwrite what a worktree that survived holds.
 func (e *Env) RestoreSetAside(out io.Writer, name string) error {
-	if name != filepath.Base(name) || name == "." || name == ".." {
-		return fmt.Errorf("%q is not the name of a set-aside entry; wk gc set-aside lists them", name)
-	}
 	lock, err := takeRemovalLock(e.Repo.Primary)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = lock.Release() }()
-	f, err := e.restorable(filepath.Join(e.setAsideDir(), name))
+	entry, err := e.entryNamed(name)
+	if err != nil {
+		return err
+	}
+	f, err := e.restorable(entry)
 	if err != nil {
 		return fmt.Errorf("nothing restored from %s: %w", printable(name), err)
 	}
@@ -63,14 +64,21 @@ func (e *Env) RestoreSetAside(out io.Writer, name string) error {
 	return err
 }
 
+// entryNamed compares name with the directory's own list, so no spelling of a path can match.
+func (e *Env) entryNamed(name string) (string, error) {
+	entries, err := os.ReadDir(e.setAsideDir())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	for _, d := range entries {
+		if d.IsDir() && d.Name() == name {
+			return filepath.Join(e.setAsideDir(), name), nil
+		}
+	}
+	return "", fmt.Errorf("%q is not the name of a set-aside entry; wk gc set-aside lists them", name)
+}
+
 func (e *Env) restorable(entry string) (setAsideFolder, error) {
-	info, err := os.Lstat(entry)
-	if err != nil {
-		return setAsideFolder{}, err
-	}
-	if !info.IsDir() {
-		return setAsideFolder{}, errors.New("it is not a directory")
-	}
 	f, err := e.readSetAside(entry)
 	if err != nil {
 		return setAsideFolder{}, fmt.Errorf("its record cannot be used: %w", err)
@@ -84,7 +92,11 @@ func (e *Env) restorable(entry string) (setAsideFolder, error) {
 // refuseRestoreTarget does not require the path to be in a worktree: the worktree is usually
 // gone, and workspaces can live outside the main checkout.
 func (e *Env) refuseRestoreTarget(original string) error {
-	if slices.Contains(strings.Split(original, string(filepath.Separator)), ".git") {
+	inGit, err := reachesGitDir(original)
+	if err != nil {
+		return err
+	}
+	if inGit {
 		return fmt.Errorf("its original path %s is in a git directory", printable(original))
 	}
 	common, err := commonDir(e.Repo.Primary)
@@ -101,4 +113,19 @@ func (e *Env) refuseRestoreTarget(original string) error {
 		}
 	}
 	return nil
+}
+
+func reachesGitDir(path string) (bool, error) {
+	for _, part := range strings.Split(path, string(filepath.Separator)) {
+		if strings.EqualFold(part, ".git") {
+			return true, nil
+		}
+	}
+	return anyExistingParent(path, func(dir string, _ os.FileInfo) bool {
+		return strings.EqualFold(filepath.Base(dir), ".git") || looksLikeGitDir(dir)
+	})
+}
+
+func looksLikeGitDir(dir string) bool {
+	return exists(filepath.Join(dir, "HEAD")) && exists(filepath.Join(dir, "objects")) && exists(filepath.Join(dir, "refs"))
 }
