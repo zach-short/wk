@@ -9,6 +9,7 @@ import (
 )
 
 func TestGCJSONReportsTheVerdictsAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "candidate")
@@ -34,6 +35,7 @@ func TestGCJSONReportsTheVerdictsAndChangesNothing(t *testing.T) {
 }
 
 func TestGCJSONWithNoWorktreesIsAnEmptyList(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	var out bytes.Buffer

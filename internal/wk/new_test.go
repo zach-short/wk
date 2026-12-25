@@ -90,6 +90,7 @@ func halfMadeSibling(t *testing.T, f testrepo.Fixture) func() {
 }
 
 func TestNewWaitsForAHalfMadeSibling(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	log := &lockedBuffer{}
 	e := open(t, f, log)
@@ -112,6 +113,7 @@ func TestNewWaitsForAHalfMadeSibling(t *testing.T) {
 }
 
 func TestPoolSlotWaitsForAHalfMadeSibling(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	log := &lockedBuffer{}
 	e := openPool(t, f, log, 1, 0)
@@ -132,6 +134,7 @@ func TestPoolSlotWaitsForAHalfMadeSibling(t *testing.T) {
 }
 
 func TestSparseCheckoutWaitsForTheSharedConfig(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	log := &lockedBuffer{}
 	e := open(t, f, log)
@@ -161,6 +164,7 @@ func TestSparseCheckoutWaitsForTheSharedConfig(t *testing.T) {
 }
 
 func TestLaterSparseCheckoutDoesNotWaitForTheAdminLock(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	log := &lockedBuffer{}
 	e := open(t, f, log)

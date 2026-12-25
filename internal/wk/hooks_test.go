@@ -131,6 +131,7 @@ func TestHooksInstallRefusesABrokenSourceAndWritesNothing(t *testing.T) {
 }
 
 func TestStablePathMapsAHomebrewKegToItsOptLink(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"/opt/homebrew/Cellar/wk/0.1.0/bin/wk": "/opt/homebrew/opt/wk/bin/wk",
 		"/usr/local/Cellar/wk/0.1.0_1/bin/wk":  "/usr/local/opt/wk/bin/wk",

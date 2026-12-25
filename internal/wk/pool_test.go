@@ -47,6 +47,7 @@ func countReady(t *testing.T, e *Env, sparse bool) int {
 }
 
 func TestFillMakesEachKindAndGCSkipsThem(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := openPool(t, f, io.Discard, 2, 1)
 	mustFill(t, e)
@@ -84,6 +85,7 @@ func TestFillMakesEachKindAndGCSkipsThem(t *testing.T) {
 }
 
 func TestNewClaimsASlot(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := openPool(t, f, io.Discard, 1, 0)
 	mustFill(t, e)
@@ -125,6 +127,7 @@ func TestNewClaimsASlot(t *testing.T) {
 }
 
 func TestClaimAfterMainMovedChecksOutTheDelta(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := openPool(t, f, io.Discard, 1, 0)
 	mustFill(t, e)
@@ -148,6 +151,7 @@ func TestClaimAfterMainMovedChecksOutTheDelta(t *testing.T) {
 }
 
 func TestStaleSlotsAreNeverClaimedAndFillReplacesThem(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := openPool(t, f, io.Discard, 1, 0)
 	mustFill(t, e)
@@ -178,6 +182,7 @@ func TestStaleSlotsAreNeverClaimedAndFillReplacesThem(t *testing.T) {
 }
 
 func TestSparseAndFullNeverTakeEachOthersSlot(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := openPool(t, f, io.Discard, 0, 1)
 	mustFill(t, e)
@@ -200,6 +205,7 @@ func TestSparseAndFullNeverTakeEachOthersSlot(t *testing.T) {
 }
 
 func TestFillRemovesASlotWhoseFillStopped(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := openPool(t, f, io.Discard, 1, 0)
 	mustFill(t, e)
@@ -221,6 +227,7 @@ func TestFillRemovesASlotWhoseFillStopped(t *testing.T) {
 }
 
 func TestFillTrimsAPoolLargerThanItsSize(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	mustFill(t, openPool(t, f, io.Discard, 2, 0))
 	e := openPool(t, f, io.Discard, 1, 0)
@@ -231,6 +238,7 @@ func TestFillTrimsAPoolLargerThanItsSize(t *testing.T) {
 }
 
 func TestTwoClaimsAtOnceTakeTwoSlots(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	mustFill(t, openPool(t, f, io.Discard, 2, 0))
 	var wg sync.WaitGroup
@@ -256,6 +264,7 @@ func TestTwoClaimsAtOnceTakeTwoSlots(t *testing.T) {
 }
 
 func TestPoolStatus(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := openPool(t, f, io.Discard, 1, 0)
 	mustFill(t, e)
@@ -269,6 +278,7 @@ func TestPoolStatus(t *testing.T) {
 }
 
 func TestSlotsOfAnOldSparseShapeAreReplaced(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := openPool(t, f, io.Discard, 0, 1)
 	mustFill(t, e)
@@ -292,6 +302,7 @@ func TestSlotsOfAnOldSparseShapeAreReplaced(t *testing.T) {
 }
 
 func TestPoolClaimWaitsForAHalfMadeSibling(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	log := &lockedBuffer{}
 	e := openPool(t, f, log, 1, 0)

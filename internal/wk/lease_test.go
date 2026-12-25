@@ -46,6 +46,7 @@ func mustClaim(t *testing.T, e *Env, dir, row string) string {
 }
 
 func TestClaimLeasesTheRowsCell(t *testing.T) {
+	t.Parallel()
 	_, e, a, b := leaseFixture(t)
 	got := mustClaim(t, e, a, "1")
 	for _, want := range []string{"unread: ; per item in the audit", "claimed: row 1 in " + a, "lease: docs/", "lease: packages/core/index.ts", "lease: web/page.ts"} {
@@ -68,6 +69,7 @@ func TestClaimLeasesTheRowsCell(t *testing.T) {
 }
 
 func TestReleaseAndLeaseAdd(t *testing.T) {
+	t.Parallel()
 	_, e, a, b := leaseFixture(t)
 	mustClaim(t, e, a, "1")
 	if err := e.ClaimNone(b, io.Discard); err != nil {
@@ -93,6 +95,7 @@ func TestReleaseAndLeaseAdd(t *testing.T) {
 }
 
 func TestAGoneWorktreeLosesItsClaim(t *testing.T) {
+	t.Parallel()
 	f, e, a, b := leaseFixture(t)
 	mustClaim(t, e, a, "1")
 	f.Git(t, "worktree", "remove", "--force", a)
@@ -100,6 +103,7 @@ func TestAGoneWorktreeLosesItsClaim(t *testing.T) {
 }
 
 func TestClaimRefusesAnotherRepositorysStore(t *testing.T) {
+	t.Parallel()
 	_, e, a, _ := leaseFixture(t)
 	if err := os.WriteFile(leasesPath(e.State), []byte(`{"common_dir": "/elsewhere/.git"}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -110,6 +114,7 @@ func TestClaimRefusesAnotherRepositorysStore(t *testing.T) {
 }
 
 func TestAStaleTempFileIsReaped(t *testing.T) {
+	t.Parallel()
 	_, e, a, _ := leaseFixture(t)
 	stale := filepath.Join(e.State, ".leases.json.123.tmp")
 	if err := os.WriteFile(stale, nil, 0o644); err != nil {
@@ -145,6 +150,7 @@ func hook(t *testing.T, f testrepo.Fixture, tool, cwd, pathOrCommand string) str
 }
 
 func TestHookJudgesEditsAndBash(t *testing.T) {
+	t.Parallel()
 	f, e, a, b := leaseFixture(t)
 	mustClaim(t, e, a, "1")
 	mustClaim(t, e, b, "3")
@@ -176,6 +182,7 @@ func TestHookJudgesEditsAndBash(t *testing.T) {
 }
 
 func TestHookFindsAWorktreeTheStoreDoesNotList(t *testing.T) {
+	t.Parallel()
 	f, e, a, _ := leaseFixture(t)
 	if err := e.ClaimNone(f.Repo, io.Discard); err != nil {
 		t.Fatal(err)
@@ -189,6 +196,7 @@ func TestHookFindsAWorktreeTheStoreDoesNotList(t *testing.T) {
 }
 
 func TestHookPlacesPathsThroughSymlinks(t *testing.T) {
+	t.Parallel()
 	f, e, a, b := leaseFixture(t)
 	mustClaim(t, e, a, "1")
 	mustClaim(t, e, b, "3")
@@ -206,6 +214,7 @@ func TestHookPlacesPathsThroughSymlinks(t *testing.T) {
 }
 
 func TestHookWithLeasesOffAllowsAndLogs(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	if got := hook(t, f, "Edit", f.Repo, f.Repo+"/README.md"); got != "" {
 		t.Fatalf("hook = %q; want an allow", got)
@@ -216,6 +225,7 @@ func TestHookWithLeasesOffAllowsAndLogs(t *testing.T) {
 }
 
 func TestHookFailsClosed(t *testing.T) {
+	t.Parallel()
 	f, _, a, _ := leaseFixture(t)
 	for _, c := range []struct {
 		name, input string
@@ -265,6 +275,7 @@ func containsFold(s, sub string) bool {
 }
 
 func TestHookFoldsCaseOnACaseInsensitiveVolume(t *testing.T) {
+	t.Parallel()
 	f, e, a, b := leaseFixture(t)
 	if _, err := os.Stat(filepath.Join(f.Repo, ".GIT")); err != nil {
 		t.Skip("this volume is case-sensitive: WEB/Page.ts is another file")
@@ -280,6 +291,7 @@ func TestHookFoldsCaseOnACaseInsensitiveVolume(t *testing.T) {
 }
 
 func TestHookDeniesAWriteFromOutsideEveryWorkspace(t *testing.T) {
+	t.Parallel()
 	f, e, a, _ := leaseFixture(t)
 	mustClaim(t, e, a, "1")
 	want := "this session works outside every workspace of the repository"
@@ -294,6 +306,7 @@ func TestHookDeniesAWriteFromOutsideEveryWorkspace(t *testing.T) {
 }
 
 func TestHookFollowsLinksAsTheKernelDoes(t *testing.T) {
+	t.Parallel()
 	f, e, a, b := leaseFixture(t)
 	mustClaim(t, e, a, "1")
 	mustClaim(t, e, b, "3")
@@ -327,6 +340,7 @@ func TestHookFollowsLinksAsTheKernelDoes(t *testing.T) {
 }
 
 func TestHookPanicIsADeny(t *testing.T) {
+	t.Parallel()
 	f, _, _, _ := leaseFixture(t)
 	var out bytes.Buffer
 	LeaseHook(f.Home, []string{"--repo", f.Repo}, nil, &out)
@@ -336,6 +350,7 @@ func TestHookPanicIsADeny(t *testing.T) {
 }
 
 func TestHookJudgesEverySpellingOfAPath(t *testing.T) {
+	t.Parallel()
 	f, e, a, b := leaseFixture(t)
 	mustClaim(t, e, a, "1")
 	mustClaim(t, e, b, "3")

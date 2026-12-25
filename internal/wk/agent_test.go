@@ -51,6 +51,7 @@ func openAt(t *testing.T, f testrepo.Fixture, d time.Duration) *Env {
 }
 
 func TestSubagentStopMarksOnlyTheAgentsOwnWorktree(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	own := addWorktree(t, f, "agent-"+agentID)
 	other := addWorktree(t, f, "agent-a1111111111111111")
@@ -94,6 +95,7 @@ func markStopped(t *testing.T, f testrepo.Fixture, dir string) {
 }
 
 func TestGCRemovesAStoppedSubagentWorktreeAndKeepsItsBranch(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	dir := addWorktree(t, f, "agent-"+agentID)
 	writeIn(t, dir, "web/agent.ts", "export const done = 1;\n")
@@ -114,6 +116,7 @@ func TestGCRemovesAStoppedSubagentWorktreeAndKeepsItsBranch(t *testing.T) {
 }
 
 func TestGCKeepsADirtyStoppedSubagentWorktree(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	dir := addWorktree(t, f, "agent-"+agentID)
 	markStopped(t, f, dir)
@@ -122,6 +125,7 @@ func TestGCKeepsADirtyStoppedSubagentWorktree(t *testing.T) {
 }
 
 func TestGCGivesAnUnmarkedSubagentWorktreeADay(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	dir := addWorktree(t, f, "agent-"+agentID)
 	expect(t, openAt(t, f, 2*time.Hour), dir, Kept, "no stop marker waits 24 hours")
@@ -131,6 +135,7 @@ func TestGCGivesAnUnmarkedSubagentWorktreeADay(t *testing.T) {
 }
 
 func TestWorktreeRemoveForcesItAndKeepsAnUnlandedBranch(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	dir := addWorktree(t, f, "agent-"+agentID)
 	writeIn(t, dir, "web/agent.ts", "export const a = 1;\n")
@@ -155,6 +160,7 @@ func TestWorktreeRemoveForcesItAndKeepsAnUnlandedBranch(t *testing.T) {
 }
 
 func TestWorktreeRemoveRefusals(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	if err := e.RefreshTemplate(); err != nil {
@@ -182,6 +188,7 @@ func TestWorktreeRemoveRefusals(t *testing.T) {
 }
 
 func TestGCKeepsAStoppedDetachedSubagentWorktreeWithUnlandedCommits(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	dir := filepath.Join(f.Repo, ".claude/worktrees", "agent-"+agentID)
 	f.Git(t, "worktree", "add", "--quiet", "--detach", dir, "main")

@@ -9,6 +9,7 @@ import (
 )
 
 func TestTrimAllowedOnlyInAWorkspace(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	add := func(rel, marker string) string {
 		dir := filepath.Join(f.Repo, filepath.FromSlash(rel))

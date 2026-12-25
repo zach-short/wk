@@ -34,6 +34,7 @@ func hookLog(t *testing.T, f testrepo.Fixture) string {
 }
 
 func TestHookMakesAWarmWorktreeFromTheSessionsHead(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	session := mustNew(t, open(t, f, io.Discard), "40", false)
 	testrepo.Git(t, session, "commit", "--quiet", "--allow-empty", "-m", "session work")
@@ -81,6 +82,7 @@ func assertWarmLine(t *testing.T, log, path, source string) {
 }
 
 func TestHookWarmLineNamesAPoolSlot(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	mustFill(t, openPool(t, f, io.Discard, 1, 0))
 	var stderr bytes.Buffer
@@ -121,6 +123,7 @@ func TestHookFallsBackToAPlainWorktree(t *testing.T) {
 }
 
 func TestHookFallsBackWhenTheConfigIsBroken(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	if err := os.WriteFile(filepath.Join(f.Home, "demo.toml"), []byte("[template\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -135,6 +138,7 @@ func TestHookFallsBackWhenTheConfigIsBroken(t *testing.T) {
 }
 
 func TestHookReusesItsOwnWorktreeAndAnOldBranch(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	first, err := WorktreeCreate(f.Home, hookInput(t, "reuse-me", f.Repo), &bytes.Buffer{}, nil)
 	if err != nil {
@@ -156,6 +160,7 @@ func TestHookReusesItsOwnWorktreeAndAnOldBranch(t *testing.T) {
 }
 
 func TestHookRefusesBadInput(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	for name, in := range map[string]*bytes.Reader{
 		"dot segment":  hookInput(t, "..", f.Repo),
@@ -177,6 +182,7 @@ func TestHookRefusesBadInput(t *testing.T) {
 }
 
 func TestHookReuseClearsTheStopMarker(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	name := "agent-" + agentID
 	first, err := WorktreeCreate(f.Home, hookInput(t, name, f.Repo), &bytes.Buffer{}, nil)
@@ -271,6 +277,7 @@ func TestHookFallbackAddsWhenTheLockCannotBeOpened(t *testing.T) {
 }
 
 func TestHookPlainAddWaitsForAHalfMadeSibling(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	repo, err := gitx.Resolve(f.Repo)
 	if err != nil {

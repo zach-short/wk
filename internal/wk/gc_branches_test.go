@@ -42,6 +42,7 @@ func branchLine(out, b string) string {
 }
 
 func TestGCDeletesAMergedOrphanBranch(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	orphan(t, f, "worktree-agent-a0123456789abcdef", false)
 	orphan(t, f, "wk/12", false)
@@ -69,6 +70,7 @@ func TestGCDeletesAMergedOrphanBranch(t *testing.T) {
 }
 
 func TestGCKeepsAnUnmergedOrphanBranch(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	orphan(t, f, "worktree-stopped", true)
 	e := idle(t, f)
@@ -84,6 +86,7 @@ func TestGCKeepsAnUnmergedOrphanBranch(t *testing.T) {
 }
 
 func TestGCKeepsAnOrphanBranchThatJustMoved(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	orphan(t, f, "worktree-claiming", false)
 	e := open(t, f, io.Discard)
@@ -98,6 +101,7 @@ func TestGCKeepsAnOrphanBranchThatJustMoved(t *testing.T) {
 }
 
 func TestGCSkipsABranchAWorktreeHasCheckedOut(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	dir := addWorktree(t, f, "held")
 	f.Git(t, "worktree", "lock", "--reason", "held by the test", dir)
@@ -114,6 +118,7 @@ func TestGCSkipsABranchAWorktreeHasCheckedOut(t *testing.T) {
 }
 
 func TestGCSkipsBranchesOutsideItsPatterns(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	skipped := []string{"feature-x", "wk/landing", "wk/twelve", "worktree-", "row-65-build"}
 	for _, b := range skipped {
@@ -137,6 +142,7 @@ func TestGCSkipsBranchesOutsideItsPatterns(t *testing.T) {
 }
 
 func TestGCDeletesARenamedBranchAPatternNames(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	orphan(t, f, "row-65-build", false)
 	orphan(t, f, "row-66-build", true)
@@ -153,6 +159,7 @@ func TestGCDeletesARenamedBranchAPatternNames(t *testing.T) {
 }
 
 func TestGCDryRunDeletesNoBranch(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	orphan(t, f, "worktree-landed", false)
 	orphan(t, f, "worktree-stopped", true)

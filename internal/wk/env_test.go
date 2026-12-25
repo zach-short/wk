@@ -48,6 +48,7 @@ func mirrorFile(path string, buf *lockedBuffer) (stop func()) {
 }
 
 func TestOpenWaitsForAHalfMadeSibling(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	lockPath := adminLockOf(t, f)
 	log := &lockedBuffer{}
@@ -67,6 +68,7 @@ func TestOpenWaitsForAHalfMadeSibling(t *testing.T) {
 }
 
 func TestResolveWaitsForAHalfMadeSibling(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	lockPath := adminLockOf(t, f)
 	log := &lockedBuffer{}
@@ -101,6 +103,7 @@ func TestOpenReturnsWhenTheLockStaysHeld(t *testing.T) {
 }
 
 func TestOpenReturnsWhenTheLockCannotBeOpened(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	if err := os.MkdirAll(adminLockOf(t, f), 0o755); err != nil {
 		t.Fatal(err)
@@ -115,6 +118,7 @@ func TestOpenReturnsWhenTheLockCannotBeOpened(t *testing.T) {
 }
 
 func TestOpenIsQuietOnAGoodDay(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	state := filepath.Join(f.Home, "demo")
 	if _, err := os.Stat(state); !os.IsNotExist(err) {
@@ -135,6 +139,7 @@ func TestOpenIsQuietOnAGoodDay(t *testing.T) {
 }
 
 func TestWorktreeRemoveWaitsForAHalfMadeSibling(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	lockPath := adminLockOf(t, f)
 	dir := addWorktree(t, f, "gone-bee")
@@ -157,6 +162,7 @@ func TestWorktreeRemoveWaitsForAHalfMadeSibling(t *testing.T) {
 }
 
 func TestSubagentStopLogsBesideAHalfMadeSibling(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	own := addWorktree(t, f, "agent-"+agentID)
 	finish := halfMadeSibling(t, f)
@@ -170,6 +176,7 @@ func TestSubagentStopLogsBesideAHalfMadeSibling(t *testing.T) {
 }
 
 func TestResolveMatchesGitx(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	adminLockOf(t, f)
 	linked := filepath.Join(addWorktree(t, f, "same-ant"), "web")

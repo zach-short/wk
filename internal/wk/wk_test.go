@@ -63,6 +63,7 @@ func assertClean(t *testing.T, dir string) {
 }
 
 func TestNewFull(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	dir := mustNew(t, e, "7", false)
@@ -91,6 +92,7 @@ func TestNewFull(t *testing.T) {
 }
 
 func TestClonedWorkspaceLinkResolvesInsideWorkspace(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	dir := mustNew(t, e, "8", false)
@@ -116,6 +118,7 @@ func TestClonedWorkspaceLinkResolvesInsideWorkspace(t *testing.T) {
 }
 
 func TestNewSparse(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	dir := mustNew(t, e, "9", true)
@@ -132,6 +135,7 @@ func TestNewSparse(t *testing.T) {
 }
 
 func TestNewRefusesBadRows(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	for _, row := range []string{"", "abc", "0", "-3", "07", "1/2", "../x", "1234567890"} {
@@ -142,6 +146,7 @@ func TestNewRefusesBadRows(t *testing.T) {
 }
 
 func TestOpenRefusesRelativePaths(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	if _, err := Open(f.Home, "demo", io.Discard); err == nil || !strings.Contains(err.Error(), "relative") {
 		t.Fatalf("relative repo: err = %v, want a refusal", err)
@@ -152,6 +157,7 @@ func TestOpenRefusesRelativePaths(t *testing.T) {
 }
 
 func TestNewRefusesExistingRowAndBranch(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	mustNew(t, e, "3", false)
@@ -168,6 +174,7 @@ func TestNewRefusesExistingRowAndBranch(t *testing.T) {
 }
 
 func TestNewRefreshesWhenLockfileChanges(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	mustNew(t, e, "1", false)
@@ -204,6 +211,7 @@ func TestNewRefreshesWhenLockfileChanges(t *testing.T) {
 }
 
 func TestNewDoesNotRefreshAnUnchangedTemplate(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	mustNew(t, e, "1", false)
@@ -233,6 +241,7 @@ func (w *waitWriter) Write(p []byte) (int, error) {
 }
 
 func TestNewWaitsForAHeldRefreshLock(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	if err := e.RefreshTemplate(); err != nil {
@@ -284,6 +293,7 @@ func TestNewWaitsForAHeldRefreshLock(t *testing.T) {
 }
 
 func TestRefreshTwiceLeavesOneTemplateAndOneMarker(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	for range 2 {
@@ -318,6 +328,7 @@ func TestRefreshTwiceLeavesOneTemplateAndOneMarker(t *testing.T) {
 }
 
 func TestRefreshRefusesADirtyTemplate(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	if err := e.RefreshTemplate(); err != nil {
@@ -332,6 +343,7 @@ func TestRefreshRefusesADirtyTemplate(t *testing.T) {
 }
 
 func TestRefreshRefusesAForeignDirectory(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	if err := os.MkdirAll(e.TemplateDir(), 0o755); err != nil {
@@ -343,6 +355,7 @@ func TestRefreshRefusesAForeignDirectory(t *testing.T) {
 }
 
 func TestOpenSaysOnceWhenConfigIsMissing(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	if err := os.Remove(filepath.Join(f.Home, "demo.toml")); err != nil {
 		t.Fatal(err)
@@ -358,6 +371,7 @@ func TestOpenSaysOnceWhenConfigIsMissing(t *testing.T) {
 }
 
 func TestPatternSparseKeepsTextAndDropsImages(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	f.Write(t, "docs/incomplete/plan/shots/a.png", "png\n")
 	f.Commit(t, "a screenshot")
@@ -380,6 +394,7 @@ func TestPatternSparseKeepsTextAndDropsImages(t *testing.T) {
 }
 
 func TestSparseExcludesTurnsDirectoriesAndPatternsIntoNegations(t *testing.T) {
+	t.Parallel()
 	got := strings.Join(sparseExcludes([]string{"docs/incomplete", "/docs/x/**/*.svg/"}), " ")
 	if want := "!/docs/incomplete/ !/docs/x/**/*.svg"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
@@ -387,6 +402,7 @@ func TestSparseExcludesTurnsDirectoriesAndPatternsIntoNegations(t *testing.T) {
 }
 
 func TestNewFollowsTheBaseWithALightRefresh(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	mustNew(t, open(t, f, io.Discard), "53", false)
 	f.Write(t, "web/next.ts", "export const next = 1;\n")
@@ -413,6 +429,7 @@ func TestNewFollowsTheBaseWithALightRefresh(t *testing.T) {
 }
 
 func TestNewWithoutFollowBaseRunsThePostCloneCommands(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	mustNew(t, open(t, f, io.Discard), "55", false)
 	f.Write(t, "web/next.ts", "export const next = 1;\n")
@@ -428,6 +445,7 @@ func TestNewWithoutFollowBaseRunsThePostCloneCommands(t *testing.T) {
 }
 
 func TestNewWaitsForACreateSlot(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	if err := e.RefreshTemplate(); err != nil {

@@ -34,6 +34,7 @@ func submoduleCheckoutAssertNothingRecorded(t *testing.T, home, name string) {
 }
 
 func TestSubmoduleInsideALinkedWorktreeIsNotRecordedAsMainCheckout(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	home := t.TempDir()
 	linked := linkWorktree(t, f.Repo)
@@ -46,6 +47,7 @@ func TestSubmoduleInsideALinkedWorktreeIsNotRecordedAsMainCheckout(t *testing.T)
 }
 
 func TestSubmoduleOfARepositoryWithASeparateGitDirIsNotRecordedAsMainCheckout(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	checkout, store := filepath.Join(root, "work"), filepath.Join(root, "stores", "work.git")
 	writeFile(t, filepath.Join(root, "stores", "keep"), "")
@@ -61,6 +63,7 @@ func TestSubmoduleOfARepositoryWithASeparateGitDirIsNotRecordedAsMainCheckout(t 
 }
 
 func TestSeparateGitDirCheckoutIsStillRecorded(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	checkout, store := filepath.Join(root, "work"), filepath.Join(root, "stores", "work.git")
 	writeFile(t, filepath.Join(root, "stores", "keep"), "")
@@ -75,6 +78,7 @@ func TestSeparateGitDirCheckoutIsStillRecorded(t *testing.T) {
 }
 
 func TestDoctorSuggestsScheduleInstallWhenTheSameNamedCheckoutIsGone(t *testing.T) {
+	t.Parallel()
 	live, gone := testrepo.New(t), testrepo.New(t)
 	home := t.TempDir()
 	linkWorktree(t, live.Repo)

@@ -88,6 +88,7 @@ func mainMovedTo(t *testing.T, f testrepo.Fixture, tip string) {
 }
 
 func TestGateLandsAGreenBatchOnceAndMovesMain(t *testing.T) {
+	t.Parallel()
 	f, e, ws, runs := gateFixture(t, "2", "a", "b")
 	writeIn(t, ws["a"], "web/a.ts", "export const a = 1;\n")
 	writeIn(t, ws["b"], "packages/core/b.ts", "export const b = 1;\n")
@@ -112,6 +113,7 @@ func TestGateLandsAGreenBatchOnceAndMovesMain(t *testing.T) {
 }
 
 func TestGateFailsTheBlamedChangesetAfterAGreenRegate(t *testing.T) {
+	t.Parallel()
 	f, e, ws, runs := gateFixture(t, "3", "a", "b", "c")
 	writeIn(t, ws["a"], "web/a.ts", "export const a = 1;\n")
 	writeIn(t, ws["b"], "web/b.ts", "BAD\n")
@@ -143,6 +145,7 @@ func TestGateFailsTheBlamedChangesetAfterAGreenRegate(t *testing.T) {
 }
 
 func TestGateBisectsWhenTheBlamedChangesetWasInnocent(t *testing.T) {
+	t.Parallel()
 	f, e, ws, runs := gateFixture(t, "2", "a", "b")
 	writeIn(t, ws["a"], "web/page.ts", "export const pg = 1;\n")
 	writeIn(t, ws["b"], "web/use.ts", "import { page } from './page';\nconsole.log(page);\n")
@@ -159,6 +162,7 @@ func TestGateBisectsWhenTheBlamedChangesetWasInnocent(t *testing.T) {
 }
 
 func TestGateDefersAConflictWithinTheBatch(t *testing.T) {
+	t.Parallel()
 	_, e, ws, runs := gateFixture(t, "2", "a", "b")
 	writeIn(t, ws["a"], "web/page.ts", "export const page = 'a';\n")
 	writeIn(t, ws["b"], "web/page.ts", "export const page = 'b';\n")
@@ -172,6 +176,7 @@ func TestGateDefersAConflictWithinTheBatch(t *testing.T) {
 }
 
 func TestGateAllSkippedLandsNothing(t *testing.T) {
+	t.Parallel()
 	f, e, ws, _ := gateFixture(t, "1", "a")
 	e.Cfg.Gates.Run = e.Cfg.Gates.Run[2:3]
 	main := gitOut(t, f.Repo, "rev-parse", "refs/heads/main")
@@ -195,6 +200,7 @@ func TestGateAllSkippedLandsNothing(t *testing.T) {
 }
 
 func TestNoGatesLandsOnTheRefAndNeverMovesMain(t *testing.T) {
+	t.Parallel()
 	f, e, ws, _ := gateFixture(t, "1", "a")
 	e.Cfg.Gates.Run = nil
 	main := gitOut(t, f.Repo, "rev-parse", "refs/heads/main")
@@ -218,6 +224,7 @@ func TestNoGatesLandsOnTheRefAndNeverMovesMain(t *testing.T) {
 }
 
 func TestGatedRecordIsGatedAgainAfterAStop(t *testing.T) {
+	t.Parallel()
 	f, e, ws, runs := gateFixture(t, "1", "a")
 	writeIn(t, ws["a"], "web/a.ts", "export const a = 1;\n")
 	id := submit(t, e, ws["a"], "a", "")
@@ -242,6 +249,7 @@ func TestGatedRecordIsGatedAgainAfterAStop(t *testing.T) {
 }
 
 func TestGateWaitsForQuietBeforeABatchForms(t *testing.T) {
+	t.Parallel()
 	_, e, ws, _ := gateFixture(t, "2", "a")
 	e.Cfg.Gates.BatchIdleSeconds = 10
 	now := time.Now()
@@ -258,6 +266,7 @@ func TestGateWaitsForQuietBeforeABatchForms(t *testing.T) {
 }
 
 func TestGateThatCannotStartBlamesNothing(t *testing.T) {
+	t.Parallel()
 	_, e, ws, _ := gateFixture(t, "1", "a")
 	e.Cfg.Gates.Run[1].Run = []string{"/nonexistent/wk-gate"}
 	writeIn(t, ws["a"], "web/a.ts", "export const a = 1;\n")
@@ -276,6 +285,7 @@ func TestGateThatCannotStartBlamesNothing(t *testing.T) {
 }
 
 func TestTrialLockIsHeldWhileGating(t *testing.T) {
+	t.Parallel()
 	f, e, _, _ := gateFixture(t, "1")
 	tree := gitOut(t, f.Repo, "rev-parse", "main^{tree}")
 	err := e.withTrial(tree, func(dir string) error {
@@ -294,6 +304,7 @@ func TestTrialLockIsHeldWhileGating(t *testing.T) {
 }
 
 func TestTrialRefusesAnUnmarkedDirectory(t *testing.T) {
+	t.Parallel()
 	f, e, _, _ := gateFixture(t, "1")
 	f.Git(t, "worktree", "add", "--quiet", "--detach", e.TrialDir(), "main")
 	err := e.withTrial(gitOut(t, f.Repo, "rev-parse", "main^{tree}"), func(string) error { return nil })
@@ -303,6 +314,7 @@ func TestTrialRefusesAnUnmarkedDirectory(t *testing.T) {
 }
 
 func TestSlottedRoutesOnlyAMatchedGate(t *testing.T) {
+	t.Parallel()
 	sf := slot.SlotsFile{Match: []slot.MatchEntry{
 		{Spelling: "go test", Class: "check"},
 		{Spelling: "bun run build", Class: "heavy", TrimAfter: []string{"web/.next/cache"}},
@@ -345,6 +357,7 @@ func slotFixture(t *testing.T, word, exe string, run ...string) (*Env, string) {
 }
 
 func TestSlottedGateWithAMissingCommandBlamesNothing(t *testing.T) {
+	t.Parallel()
 	e, id := slotFixture(t, "wk-test-missing-tool", "echo reached > \"$0.reached\"; exit 1", "wk-test-missing-tool", "--noEmit")
 	err := e.LandLoop(io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "wk-test-missing-tool is not on the gate's PATH") {
@@ -357,6 +370,7 @@ func TestSlottedGateWithAMissingCommandBlamesNothing(t *testing.T) {
 }
 
 func TestSlottedGateExit127IsAStartError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		exe, state string
 	}{
@@ -376,6 +390,7 @@ func TestSlottedGateExit127IsAStartError(t *testing.T) {
 }
 
 func TestSlottedCommandExit127IsAFail(t *testing.T) {
+	t.Parallel()
 	for _, exe := range []string{
 		`echo 'error: script "lint" exited with code 127' >&2; exit 127`,
 		"echo '/bin/sh: eslint: command not found' >&2; exit 127",
@@ -395,6 +410,7 @@ func TestSlottedCommandExit127IsAFail(t *testing.T) {
 // Row 15's call on the shell in front of wk run: when the wk binary itself is gone, /bin/sh
 // exits 127 with a line naming that binary. The gate never ran, so it is a start error.
 func TestSlottedGateWithoutTheWkBinaryIsAStartError(t *testing.T) {
+	t.Parallel()
 	e, id := slotFixture(t, "true", "exit 0", "true")
 	if err := os.Remove(e.WKExe); err != nil {
 		t.Fatal(err)
@@ -407,6 +423,7 @@ func TestSlottedGateWithoutTheWkBinaryIsAStartError(t *testing.T) {
 }
 
 func TestSlottedStartErrorIsNotLoggedAsAFail(t *testing.T) {
+	t.Parallel()
 	e, id := slotFixture(t, "true", "echo 'wk run: gave up after 1s waiting for a check place (slots.max_wait_seconds)' >&2; exit 75", "true")
 	var out bytes.Buffer
 	if err := e.LandLoop(&out); err == nil {
@@ -483,6 +500,7 @@ poll:
 const sayStart = `[ -n "$WK_RUN_SAY_START" ] && echo 'wk run: starting true' >&2; `
 
 func TestSlottedGateTimeoutWhileWaitingIsAStartError(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ exe, state string }{
 		{"echo 'wk run: waiting for a check place: 1 of 1 held; 0 ahead of this run' >&2; " + ready + "sleep 60", changeset.Submitted},
 		{ready + "sleep 60", changeset.Submitted},
@@ -504,6 +522,7 @@ func TestSlottedGateTimeoutWhileWaitingIsAStartError(t *testing.T) {
 }
 
 func TestSlottedGateTimeoutAfterTakingAPlaceIsAFail(t *testing.T) {
+	t.Parallel()
 	const wait = "echo 'wk run: waiting for a check place: 1 of 1 held; 0 ahead of this run' >&2; "
 	const long = "i=0; while [ $i -lt 30 ]; do echo \"checking $i\" >&2; i=$((i+1)); done; "
 	for _, tc := range []struct{ ended, output, reason string }{
@@ -529,6 +548,7 @@ func TestSlottedGateTimeoutAfterTakingAPlaceIsAFail(t *testing.T) {
 }
 
 func TestSlottedGateNeedsEnvMetByGatesEnvIsChecked(t *testing.T) {
+	t.Parallel()
 	const v = "WK_TEST_SLOT_NEEDS"
 	for _, set := range []bool{true, false} {
 		e, id := slotFixture(t, "wk-test-missing-tool", "exit 1", "wk-test-missing-tool")
@@ -547,6 +567,7 @@ func TestSlottedGateNeedsEnvMetByGatesEnvIsChecked(t *testing.T) {
 }
 
 func TestCanStartUsesAccessLikeWkRun(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("as root, access(2) grants execute for any execute bit, so the mode bits and access agree and the case cannot be made")
 	}
@@ -572,6 +593,7 @@ func TestCanStartUsesAccessLikeWkRun(t *testing.T) {
 }
 
 func TestTrialInterruptedBeforeItsMarkerIsMadeAgain(t *testing.T) {
+	t.Parallel()
 	f, e, ws, _ := gateFixture(t, "1", "a")
 	f.Git(t, "worktree", "add", "--quiet", "--no-checkout", "--detach", e.TrialDir(), "main")
 	if err := os.WriteFile(e.trialIntent(), []byte(e.TrialDir()+"\n"), 0o644); err != nil {
@@ -593,6 +615,7 @@ func TestTrialInterruptedBeforeItsMarkerIsMadeAgain(t *testing.T) {
 }
 
 func TestTrialIntentNeverTakesABranch(t *testing.T) {
+	t.Parallel()
 	f, e, _, _ := gateFixture(t, "1")
 	f.Git(t, "worktree", "add", "--quiet", "-b", "someone", e.TrialDir(), "main")
 	if err := os.WriteFile(e.trialIntent(), []byte(e.TrialDir()+"\n"), 0o644); err != nil {
@@ -605,6 +628,7 @@ func TestTrialIntentNeverTakesABranch(t *testing.T) {
 }
 
 func TestTrialCreateFailureSaysTheNextWorkerMakesItAgain(t *testing.T) {
+	t.Parallel()
 	_, e, ws, _ := gateFixture(t, "1", "a")
 	secret := e.inPrimary("secret.env")
 	e.Cfg.Template.CopyFiles = []string{"secret.env"}
@@ -644,6 +668,7 @@ func TestTrialCreateFailureSaysTheNextWorkerMakesItAgain(t *testing.T) {
 }
 
 func TestTrialDirThatAppearsBeforeTheCreateIsNotTaken(t *testing.T) {
+	t.Parallel()
 	f, e, _, _ := gateFixture(t, "1")
 	f.Git(t, "worktree", "add", "--quiet", "--detach", e.TrialDir(), "main")
 	keep := filepath.Join(e.TrialDir(), "theirs.txt")
@@ -682,6 +707,7 @@ func postCloneFixture(t *testing.T) (e *Env, ran func() int, change func(path, b
 }
 
 func TestTrialRunsPostCloneWhenTheBatchChangesRefreshOn(t *testing.T) {
+	t.Parallel()
 	e, ran, change := postCloneFixture(t)
 	batch := func(path, body string) string {
 		id := change(path, body)
@@ -707,6 +733,7 @@ func TestTrialRunsPostCloneWhenTheBatchChangesRefreshOn(t *testing.T) {
 }
 
 func TestTrialPostCloneFailureBlamesTheLockfileChange(t *testing.T) {
+	t.Parallel()
 	e, ran, change := postCloneFixture(t)
 	batch := func(path, body string) string {
 		id := change(path, body)
@@ -727,6 +754,7 @@ func TestTrialPostCloneFailureBlamesTheLockfileChange(t *testing.T) {
 }
 
 func TestTrialPostCloneFailureWithoutALockfileChangeBlamesNothing(t *testing.T) {
+	t.Parallel()
 	e, ran, change := postCloneFixture(t)
 	batch := func(path, body string) string {
 		id := change(path, body)
@@ -755,6 +783,7 @@ func TestTrialPostCloneFailureWithoutALockfileChangeBlamesNothing(t *testing.T) 
 }
 
 func TestGatedRecordEqualToTheTipIsNotTakenAsLanded(t *testing.T) {
+	t.Parallel()
 	f, e, ws, runs := gateFixture(t, "2", "a", "b")
 	writeIn(t, ws["a"], "web/a.ts", "export const a = 1;\n")
 	writeIn(t, ws["b"], "packages/core/b.ts", "export const b = 1;\n")
@@ -779,6 +808,7 @@ func TestGatedRecordEqualToTheTipIsNotTakenAsLanded(t *testing.T) {
 }
 
 func TestStatusSaysAStoppedWorkersBatchIsStale(t *testing.T) {
+	t.Parallel()
 	_, e, _, _ := gateFixture(t, "1")
 	dead := exec.Command("true")
 	if err := dead.Run(); err != nil {

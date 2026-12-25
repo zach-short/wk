@@ -26,6 +26,7 @@ func scheduleCheckout(t *testing.T, home, name, path string) {
 }
 
 func TestDoctorNeverArchivesTheMachineDiskConfig(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	writeFile(t, filepath.Join(home, "disk.toml"), "")
 	scheduleCheckout(t, home, "disk", filepath.Join(t.TempDir(), "disk"))
@@ -36,6 +37,7 @@ func TestDoctorNeverArchivesTheMachineDiskConfig(t *testing.T) {
 }
 
 func TestDoctorSuggestsNoInstallThatDisplacesACheckoutOfOneName(t *testing.T) {
+	t.Parallel()
 	first, second := testrepo.New(t), testrepo.New(t)
 	home := t.TempDir()
 	for _, repo := range []string{first.Repo, second.Repo} {
@@ -59,6 +61,7 @@ func TestDoctorSuggestsNoInstallThatDisplacesACheckoutOfOneName(t *testing.T) {
 }
 
 func TestSubagentStopDoesNotWaitForTheAdminLock(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	home := t.TempDir()
 	id := "a0123456789abcdef"
@@ -75,6 +78,7 @@ func TestSubagentStopDoesNotWaitForTheAdminLock(t *testing.T) {
 }
 
 func TestDoctorReportsAScheduledCheckoutWithNoGitDirectory(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	home := t.TempDir()
 	name := filepath.Base(f.Repo)
@@ -96,6 +100,7 @@ func TestDoctorReportsAScheduledCheckoutWithNoGitDirectory(t *testing.T) {
 }
 
 func TestDoctorListsACheckoutWithASeparateGitDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	checkout, store := filepath.Join(root, "work"), filepath.Join(root, "stores", "work.git")
 	writeFile(t, filepath.Join(root, "stores", "keep"), "")
@@ -116,6 +121,7 @@ func TestDoctorListsACheckoutWithASeparateGitDirectory(t *testing.T) {
 }
 
 func TestDoctorIgnoresADirectoryInTheRecordStore(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	home := t.TempDir()
 	openedRepo(t, home, f.Repo)
@@ -124,6 +130,7 @@ func TestDoctorIgnoresADirectoryInTheRecordStore(t *testing.T) {
 }
 
 func TestASymlinkAliasMakesNoSecondRecord(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	home := t.TempDir()
 	alias := filepath.Join(t.TempDir(), "alias")
@@ -139,6 +146,7 @@ func TestASymlinkAliasMakesNoSecondRecord(t *testing.T) {
 }
 
 func TestDoctorListsACheckoutPathWithANewline(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	checkout := filepath.Join(root, "two\nlines", "repo")
 	writeFile(t, filepath.Join(checkout, "keep"), "")

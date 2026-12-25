@@ -37,6 +37,7 @@ func onlyRow(t *testing.T, home string) RepoHealth {
 }
 
 func TestOpenRecordsTheMainCheckoutFromALinkedWorktree(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	home := t.TempDir()
 	openedRepo(t, home, linkWorktree(t, f.Repo))
@@ -50,6 +51,7 @@ func TestOpenRecordsTheMainCheckoutFromALinkedWorktree(t *testing.T) {
 }
 
 func TestDoctorWantsNothingWithNoLinkedWorktree(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	home := t.TempDir()
 	openedRepo(t, home, f.Repo)
@@ -59,6 +61,7 @@ func TestDoctorWantsNothingWithNoLinkedWorktree(t *testing.T) {
 }
 
 func TestDoctorListsBothRepositoriesOfOneName(t *testing.T) {
+	t.Parallel()
 	first, second := testrepo.New(t), testrepo.New(t)
 	home := t.TempDir()
 	openedRepo(t, home, first.Repo)
@@ -70,6 +73,7 @@ func TestDoctorListsBothRepositoriesOfOneName(t *testing.T) {
 }
 
 func TestDoctorReportsARecordedCheckoutThatIsGone(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	home := t.TempDir()
 	openedRepo(t, home, f.Repo)
@@ -83,6 +87,7 @@ func TestDoctorReportsARecordedCheckoutThatIsGone(t *testing.T) {
 }
 
 func TestDoctorListsOnlyRepositoryState(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	writeFile(t, filepath.Join(home, "old", "git-admin.lock"), "")
 	writeFile(t, filepath.Join(home, "slots", "runs.log"), "")
@@ -96,6 +101,7 @@ func TestDoctorListsOnlyRepositoryState(t *testing.T) {
 }
 
 func TestFailingToRecordDoesNotFailOpen(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	home := t.TempDir()
 	writeFile(t, filepath.Join(home, filepath.Base(f.Repo), checkoutsDir), "a file, not a folder")

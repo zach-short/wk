@@ -13,6 +13,7 @@ import (
 )
 
 func TestRemoveDeadRemovesARemovableWorktreeByItsRelativePath(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "dead")
@@ -29,6 +30,7 @@ func TestRemoveDeadRemovesARemovableWorktreeByItsRelativePath(t *testing.T) {
 }
 
 func TestRemoveDeadKeepsAWorktreeThatIsNotDead(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	dir := addWorktree(t, f, "fresh")
@@ -42,6 +44,7 @@ func TestRemoveDeadKeepsAWorktreeThatIsNotDead(t *testing.T) {
 }
 
 func TestRemoveDeadPrunesAnEntryWhoseDirectoryIsGone(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "vanished")
@@ -59,6 +62,7 @@ func TestRemoveDeadPrunesAnEntryWhoseDirectoryIsGone(t *testing.T) {
 }
 
 func TestRemoveDeadRefusesAPathThatIsNotAWorktree(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	outside := t.TempDir()
@@ -73,6 +77,7 @@ func TestRemoveDeadRefusesAPathThatIsNotAWorktree(t *testing.T) {
 }
 
 func TestRemoveDeadNeverRemovesTheMainCheckout(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 

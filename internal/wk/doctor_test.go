@@ -61,6 +61,7 @@ func doctorRows(t *testing.T, home string) map[string]RepoHealth {
 }
 
 func TestDoctorReadsEachRepository(t *testing.T) {
+	t.Parallel()
 	f := doctorFixture(t)
 	rows := doctorRows(t, f.Home)
 	if len(rows) != 4 {
@@ -89,6 +90,7 @@ func TestDoctorReadsEachRepository(t *testing.T) {
 }
 
 func TestDoctorNamesEachFix(t *testing.T) {
+	t.Parallel()
 	f := doctorFixture(t)
 	rows := doctorRows(t, f.Home)
 	gone := filepath.Join(f.Root, "gone")
@@ -106,6 +108,7 @@ func TestDoctorNamesEachFix(t *testing.T) {
 }
 
 func TestDoctorNamesAFileItCannotRead(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ path, content, want string }{
 		"settings": {"repo", "{", "the hooks cannot be read"},
 		"config":   {"home", "nope = 1\n", "the config does not load"},
@@ -125,6 +128,7 @@ func TestDoctorNamesAFileItCannotRead(t *testing.T) {
 }
 
 func TestDoctorWantsAllFourHooks(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "settings.local.json")
 	writeFile(t, path, `{"hooks":{"WorktreeCreate":[{"hooks":[{"command":"`+doctorExe+` hook worktree-create"}]}]}}`)
 	if installed, err := hooksInstalled(path); err != nil || installed {
@@ -133,6 +137,7 @@ func TestDoctorWantsAllFourHooks(t *testing.T) {
 }
 
 func TestDoctorWritesNothing(t *testing.T) {
+	t.Parallel()
 	f := doctorFixture(t)
 	snapshot := func() string {
 		var b strings.Builder
@@ -160,6 +165,7 @@ func TestDoctorWritesNothing(t *testing.T) {
 }
 
 func TestDoctorWithNoHome(t *testing.T) {
+	t.Parallel()
 	d, err := ReadDoctor(filepath.Join(t.TempDir(), "absent"))
 	if err != nil || d.NeedsAction() || d.Text() != "no repository is configured or recorded\n" {
 		t.Fatalf("doctor = %+v, %v", d, err)

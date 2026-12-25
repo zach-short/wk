@@ -102,6 +102,7 @@ func assertStays(t *testing.T, dir string) {
 }
 
 func TestGCRemovesAnAncestorAndItsBranch(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "landed")
@@ -120,6 +121,7 @@ func TestGCRemovesAnAncestorAndItsBranch(t *testing.T) {
 }
 
 func TestGCKeepsTheBranchOfWorkAbsorbedByContent(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "squashed")
@@ -140,6 +142,7 @@ func TestGCKeepsTheBranchOfWorkAbsorbedByContent(t *testing.T) {
 }
 
 func TestGCKeepsUnlandedCommits(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "unlanded")
@@ -151,6 +154,7 @@ func TestGCKeepsUnlandedCommits(t *testing.T) {
 }
 
 func TestGCKeepsDirtyAbsorbedWorktreesForLandWorktrees(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	tracked := addWorktree(t, f, "tracked")
@@ -175,6 +179,7 @@ func TestGCKeepsDirtyAbsorbedWorktreesForLandWorktrees(t *testing.T) {
 }
 
 func TestGCRemovesAWorktreeWithOnlyIgnoredChanges(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "ignored")
@@ -187,6 +192,7 @@ func TestGCRemovesAWorktreeWithOnlyIgnoredChanges(t *testing.T) {
 }
 
 func TestGCKeepsALockedWorktree(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "locked")
@@ -197,6 +203,7 @@ func TestGCKeepsALockedWorktree(t *testing.T) {
 }
 
 func TestGCKeepsAWorktreeWithAProcessInside(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "live")
@@ -213,6 +220,7 @@ func TestGCKeepsAWorktreeWithAProcessInside(t *testing.T) {
 }
 
 func TestGCReadsAnEmptyReflogWithRecentFilesAsBusy(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := filepath.Join(f.Repo, ".claude/worktrees/noreflog")
@@ -238,6 +246,7 @@ func TestGCReadsAnEmptyReflogWithRecentFilesAsBusy(t *testing.T) {
 }
 
 func TestGCKeepsAWorktreeMadeJustNow(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	dir := addWorktree(t, f, "fresh")
@@ -245,6 +254,7 @@ func TestGCKeepsAWorktreeMadeJustNow(t *testing.T) {
 }
 
 func TestGCReadsDoNotTouchTheIndex(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "quiet")
@@ -266,6 +276,7 @@ func TestGCReadsDoNotTouchTheIndex(t *testing.T) {
 }
 
 func TestGCSkipsTheTemplateAndATrial(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	if err := e.RefreshTemplate(); err != nil {
@@ -291,6 +302,7 @@ func TestGCSkipsTheTemplateAndATrial(t *testing.T) {
 }
 
 func TestGCNeverJudgesTheMainCheckout(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	if _, ok := judgments(t, e)[f.Repo]; ok {
@@ -299,6 +311,7 @@ func TestGCNeverJudgesTheMainCheckout(t *testing.T) {
 }
 
 func TestGCDetachedHeadIsRemovedWithNoBranch(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := filepath.Join(f.Repo, ".claude/worktrees/detached")
@@ -309,6 +322,7 @@ func TestGCDetachedHeadIsRemovedWithNoBranch(t *testing.T) {
 }
 
 func TestGCPrunesAnEntryWhoseDirectoryIsGone(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "vanished")
@@ -326,6 +340,7 @@ func TestGCPrunesAnEntryWhoseDirectoryIsGone(t *testing.T) {
 }
 
 func TestGCApplyJudgesAgainAtTheMomentOfRemoval(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "late")
@@ -343,6 +358,7 @@ func TestGCApplyJudgesAgainAtTheMomentOfRemoval(t *testing.T) {
 }
 
 func TestGCApplyRemovesWhileAWkNewHoldsTheLock(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "busy-template")
@@ -365,6 +381,7 @@ func TestGCApplyRemovesWhileAWkNewHoldsTheLock(t *testing.T) {
 }
 
 func TestGCApplyPruneWaitsForAWkNewHoldingTheLock(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "racing")
@@ -411,6 +428,7 @@ func TestGCApplyPruneWaitsForAWkNewHoldingTheLock(t *testing.T) {
 }
 
 func TestGCDryRunChangesNothing(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "candidate")
@@ -440,6 +458,7 @@ func auditWorktree(t *testing.T, f testrepo.Fixture, name, content string) strin
 }
 
 func TestGCRemovesAWorktreeWhoseOnlyChangeTheBaseHolds(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := auditWorktree(t, f, "audit", "a finding\n")
@@ -458,6 +477,7 @@ func TestGCRemovesAWorktreeWhoseOnlyChangeTheBaseHolds(t *testing.T) {
 }
 
 func TestGCKeepsAnUntrackedFileTheBaseDoesNotHold(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, rel, content string }{
 		{"differs", finding, "a finding, edited later\n"},
 		{"new-path", "docs/incomplete/audit/other.md", "a finding\n"},
@@ -480,6 +500,7 @@ func TestGCKeepsAnUntrackedFileTheBaseDoesNotHold(t *testing.T) {
 }
 
 func TestGCKeepsAHeldFileBesideATrackedEdit(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := auditWorktree(t, f, "mixed", "a finding\n")
@@ -493,6 +514,7 @@ func TestGCKeepsAHeldFileBesideATrackedEdit(t *testing.T) {
 }
 
 func TestGCKeepsAnUntrackedFileWhoseDeletionIsStaged(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "rm-cached")
@@ -519,6 +541,7 @@ func TestGCKeepsAnUntrackedFileWhoseDeletionIsStaged(t *testing.T) {
 }
 
 func TestGCKeepsAHeldFileBesideAChangeOnlyInTheIndex(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		stage func(t *testing.T, dir string)
@@ -562,6 +585,7 @@ func TestGCKeepsAHeldFileBesideAChangeOnlyInTheIndex(t *testing.T) {
 }
 
 func TestGCKeepsAnEqualFileWhoseExecutableBitDiffers(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := auditWorktree(t, f, "chmod", "a finding\n")
@@ -579,6 +603,7 @@ func TestGCKeepsAnEqualFileWhoseExecutableBitDiffers(t *testing.T) {
 // Deleting an untracked .gitignore can turn the files it hides into untracked files, and then
 // git refuses the removal after gc deleted files, so a .gitignore is never held.
 func TestGCKeepsAnUntrackedGitignoreTheBaseHolds(t *testing.T) {
+	t.Parallel()
 	const ignore = "docs/incomplete/audit/.gitignore"
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -601,6 +626,7 @@ func TestGCKeepsAnUntrackedGitignoreTheBaseHolds(t *testing.T) {
 // On a case-insensitive volume, as APFS is by default, git opens sub/.GITIGNORE when it reads
 // sub/.gitignore, so that name hides files too and is never held.
 func TestGCKeepsAnUntrackedGitignoreInAnyCase(t *testing.T) {
+	t.Parallel()
 	const ignore = "docs/incomplete/audit/.GITIGNORE"
 	probe := filepath.Join(t.TempDir(), "case")
 	if err := os.WriteFile(probe, nil, 0o644); err != nil {
@@ -631,6 +657,7 @@ func TestGCKeepsAnUntrackedGitignoreInAnyCase(t *testing.T) {
 // when it reads one, so a damaged object for the base's blob must keep the file: after a delete,
 // the disk copy would be the only good one.
 func TestGCKeepsAFileWhoseBaseBlobIsDamaged(t *testing.T) {
+	t.Parallel()
 	deflate := func(t *testing.T, raw string) []byte {
 		var b bytes.Buffer
 		w := zlib.NewWriter(&b)
@@ -679,6 +706,7 @@ func TestGCKeepsAFileWhoseBaseBlobIsDamaged(t *testing.T) {
 }
 
 func TestGCKeepsASymbolicLinkToAnEqualFile(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "link")
@@ -699,6 +727,7 @@ func TestGCKeepsASymbolicLinkToAnEqualFile(t *testing.T) {
 }
 
 func TestGCApplyKeepsAHeldFileThatChangesBeforeRemoval(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := auditWorktree(t, f, "late-edit", "a finding\n")
@@ -719,6 +748,7 @@ func TestGCApplyKeepsAHeldFileThatChangesBeforeRemoval(t *testing.T) {
 }
 
 func TestGCDeleteHeldDeletesNothingWhenOneFileChanged(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "two")
@@ -745,6 +775,7 @@ func TestGCDeleteHeldDeletesNothingWhenOneFileChanged(t *testing.T) {
 }
 
 func TestGCDryRunLeavesTheHeldFiles(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := auditWorktree(t, f, "dry", "a finding\n")
@@ -777,6 +808,7 @@ func (r *recorder) control(args ...string) error {
 }
 
 func TestScheduleInstallWritesAndLoadsTheAgent(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	r := &recorder{}
@@ -858,6 +890,7 @@ func TestScheduleInstallWritesAndLoadsTheAgent(t *testing.T) {
 }
 
 func TestScheduleIntervalIsTheShortest(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	write(t, filepath.Join(home, "fast.toml"), "[gc]\napply_interval_minutes = 15\n")
 	got := scheduleInterval(home, []scheduledRepo{{name: "slow", primary: home}, {name: "fast", primary: home}})
@@ -867,6 +900,7 @@ func TestScheduleIntervalIsTheShortest(t *testing.T) {
 }
 
 func TestGCScheduledRunsEachRepository(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	write(t, filepath.Join(f.Home, "demo", "scheduled"), f.Repo+"\n")
 	write(t, filepath.Join(f.Home, "gone", "scheduled"), filepath.Join(f.Root, "gone")+"\n")
@@ -887,6 +921,7 @@ func TestGCScheduledRunsEachRepository(t *testing.T) {
 }
 
 func TestScheduleIntervalIgnoresAGoneRepository(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	write(t, filepath.Join(home, "removed.toml"), "[gc]\napply_interval_minutes = 15\n")
 	write(t, filepath.Join(home, "here.toml"), "[gc]\napply_interval_minutes = 30\n")
@@ -928,6 +963,7 @@ func scheduled(home, name string) bool {
 }
 
 func TestGCScheduledKeepsARepositoryGoneFor6Days(t *testing.T) {
+	t.Parallel()
 	home, primary := goneHome(t)
 	skip := "removed: skipped, " + primary + " is gone\n"
 	for _, at := range []time.Time{days(0), days(3), days(6), day0.Add(forgetAfter - time.Second)} {
@@ -944,6 +980,7 @@ func TestGCScheduledKeepsARepositoryGoneFor6Days(t *testing.T) {
 }
 
 func TestGCScheduledForgetsARepositoryGoneFor7Days(t *testing.T) {
+	t.Parallel()
 	home, primary := goneHome(t)
 	write(t, filepath.Join(home, "other", "scheduled"), filepath.Join(home, "checkouts", "other")+"\n")
 	write(t, filepath.Join(home, "other", "gone"), days(5).Format(time.RFC3339)+"\n")
@@ -970,6 +1007,7 @@ func TestGCScheduledForgetsARepositoryGoneFor7Days(t *testing.T) {
 }
 
 func TestGCScheduledNeedsTwoPassesThatFoundItGone(t *testing.T) {
+	t.Parallel()
 	home, _ := goneHome(t)
 	if out := pass(t, home, days(30)); !strings.Contains(out, "removed: skipped") || !scheduled(home, "removed") {
 		t.Fatalf("the first pass that found the folder gone forgot it:\n%s", out)
@@ -984,6 +1022,7 @@ func TestGCScheduledNeedsTwoPassesThatFoundItGone(t *testing.T) {
 }
 
 func TestGCScheduledResetsTheCountWhenTheFolderReturns(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	write(t, filepath.Join(f.Home, "demo", "scheduled"), f.Repo+"\n")
 	record := filepath.Join(f.Home, "demo", "gone")
@@ -1012,6 +1051,7 @@ func TestGCScheduledResetsTheCountWhenTheFolderReturns(t *testing.T) {
 }
 
 func TestGCScheduledCountsOnlyNotExistAsGone(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	locked := filepath.Join(t.TempDir(), "locked")
 	primary := filepath.Join(locked, "repo")
@@ -1043,6 +1083,7 @@ func TestGCScheduledCountsOnlyNotExistAsGone(t *testing.T) {
 }
 
 func TestGCScheduledLeavesTheAgentWhenItForgetsTheLast(t *testing.T) {
+	t.Parallel()
 	home, _ := goneHome(t)
 	pass(t, home, days(0))
 	out := pass(t, home, days(7))
@@ -1056,6 +1097,7 @@ func TestGCScheduledLeavesTheAgentWhenItForgetsTheLast(t *testing.T) {
 }
 
 func TestScheduleUninstallGoneMatchesTheRegistry(t *testing.T) {
+	t.Parallel()
 	home, primary := goneHome(t)
 	write(t, filepath.Join(home, "removed", "gone"), day0.Format(time.RFC3339)+"\n")
 	r := &recorder{}
@@ -1078,6 +1120,7 @@ func TestScheduleUninstallGoneMatchesTheRegistry(t *testing.T) {
 }
 
 func TestScheduleInstallClearsAnOldGoneRecord(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	record := filepath.Join(e.State, "gone")
@@ -1092,6 +1135,7 @@ func TestScheduleInstallClearsAnOldGoneRecord(t *testing.T) {
 }
 
 func TestScheduleInstallRefusesATransientBinary(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	l := Launchd{AgentsDir: filepath.Join(f.Root, "LaunchAgents"), Domain: "gui/501", Control: (&recorder{}).control}
@@ -1109,6 +1153,7 @@ func TestScheduleInstallRefusesATransientBinary(t *testing.T) {
 }
 
 func TestScheduleCheckReportsOnlyAFailedAgent(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := open(t, f, io.Discard)
 	const label = "com.github.zach-short.wk.gc"
@@ -1161,6 +1206,7 @@ func write(t *testing.T, path, body string) {
 // removes a sibling whose commondir is still empty (git 2.56.0). If a later git changes that,
 // this test fails and the prune needs the lock.
 func TestGCPruneLeavesAHalfMadeSiblingAlone(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := addWorktree(t, f, "gone")

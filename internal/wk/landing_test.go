@@ -76,6 +76,7 @@ func record(t *testing.T, e *Env, id string) changeset.Record {
 }
 
 func TestSubmitLandsInOrderAndRefusesTheOverlap(t *testing.T) {
+	t.Parallel()
 	f, e, a, b := landingFixture(t, io.Discard, "")
 	mustClaim(t, e, a, "1")
 	writeIn(t, a, "web/page.ts", "export const page = 'a';\n")
@@ -142,6 +143,7 @@ func TestSubmitLandsInOrderAndRefusesTheOverlap(t *testing.T) {
 }
 
 func TestLoopLandsWhatIsAlreadyOnTheTipWithoutACommit(t *testing.T) {
+	t.Parallel()
 	f, e, a, _ := landingFixture(t, io.Discard, "")
 	writeIn(t, a, "web/page.ts", "export const page = 'a';\n")
 	first := submit(t, e, a, "first", "")
@@ -167,6 +169,7 @@ func TestLoopLandsWhatIsAlreadyOnTheTipWithoutACommit(t *testing.T) {
 }
 
 func TestRequireReviewRefusesAChangesetWithoutOne(t *testing.T) {
+	t.Parallel()
 	_, e, a, _ := landingFixture(t, io.Discard, "require_review = true\n")
 	writeIn(t, a, "web/page.ts", "export const page = 'a';\n")
 	bare := submit(t, e, a, "no review", "")
@@ -235,6 +238,7 @@ func TestLoopAfterACrashLandsOnlyTheSubmittedChange(t *testing.T) {
 }
 
 func TestLandAndStatusSayWhenThePushWasRefused(t *testing.T) {
+	t.Parallel()
 	f, e, a, _ := landingFixture(t, io.Discard, "")
 	f.Git(t, "push", "--quiet", "origin", "main")
 	hook := filepath.Join(f.Root, "origin.git", "hooks", "pre-receive")
@@ -271,6 +275,7 @@ func TestLandAndStatusSayWhenThePushWasRefused(t *testing.T) {
 }
 
 func TestSubmitAndLoopRefusals(t *testing.T) {
+	t.Parallel()
 	f, e, a, _ := landingFixture(t, io.Discard, "")
 	if err := e.Submit(f.Repo, "x", "", "", io.Discard); err == nil || !strings.Contains(err.Error(), "main checkout") {
 		t.Errorf("submit in the primary: %v", err)
@@ -294,6 +299,7 @@ func TestSubmitAndLoopRefusals(t *testing.T) {
 }
 
 func TestLoopLeavesWhenAnotherWorkerHoldsTheLock(t *testing.T) {
+	t.Parallel()
 	_, e, a, _ := landingFixture(t, io.Discard, "")
 	writeIn(t, a, "web/page.ts", "export const page = 'a';\n")
 	id := submit(t, e, a, "held", "")
@@ -313,6 +319,7 @@ func TestLoopLeavesWhenAnotherWorkerHoldsTheLock(t *testing.T) {
 }
 
 func TestSyncFoldsABranchWithCommits(t *testing.T) {
+	t.Parallel()
 	f, e, a, _ := landingFixture(t, io.Discard, "")
 	var log bytes.Buffer
 	e.log = &syncWriter{w: &log}
@@ -338,6 +345,7 @@ func TestSyncFoldsABranchWithCommits(t *testing.T) {
 }
 
 func TestLandPrintsThePlanAndApplyMovesAndPushesMain(t *testing.T) {
+	t.Parallel()
 	f, e, a, _ := landingFixture(t, io.Discard, "")
 	writeIn(t, a, "web/page.ts", "export const page = 'a';\n")
 	id := submit(t, e, a, "page", "")
@@ -378,6 +386,7 @@ func TestLandPrintsThePlanAndApplyMovesAndPushesMain(t *testing.T) {
 }
 
 func TestStatusListsTheQueueAndNamesADivergedRef(t *testing.T) {
+	t.Parallel()
 	f, e, a, _ := landingFixture(t, io.Discard, "")
 	writeIn(t, a, "web/page.ts", "export const page = 'a';\n")
 	id := submit(t, e, a, "page", "")

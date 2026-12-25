@@ -7,6 +7,7 @@ import (
 )
 
 func TestTemplateRefreshWaitsForAHalfMadeSibling(t *testing.T) {
+	t.Parallel()
 	f := testrepo.New(t)
 	log := &lockedBuffer{}
 	e := open(t, f, log)
