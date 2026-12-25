@@ -44,6 +44,9 @@ func (e *Env) ScheduleInstall(exe string, l Launchd, out io.Writer) error {
 	if err := checkInstalled(exe); err != nil {
 		return err
 	}
+	if err := refuseOtherHome(e.home, l, e.legacyLabel(), AgentLabel); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(e.State, 0o755); err != nil {
 		return err
 	}
@@ -104,6 +107,42 @@ func (l Launchd) healthy() bool {
 	return m == nil || m[1] == "0"
 }
 
+var (
+	jobEnvironment = regexp.MustCompile(`(?ms)^[ \t]*environment = \{$(.*?)^[ \t]*\}$`)
+	jobWKHome      = regexp.MustCompile(`(?m)^[ \t]*WK_HOME => (.+)$`)
+)
+
+func (l Launchd) loadedHome(label string) (string, bool) {
+	if l.Print == nil {
+		return "", false
+	}
+	text, err := l.Print(l.Domain + "/" + label)
+	if err != nil {
+		return "", false
+	}
+	block := jobEnvironment.FindStringSubmatch(text)
+	if block == nil {
+		return "", false
+	}
+	m := jobWKHome.FindStringSubmatch(block[1])
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+func refuseOtherHome(home string, l Launchd, labels ...string) error {
+	for _, label := range labels {
+		other, found := l.loadedHome(label)
+		if !found || sameFolder(filepath.Clean(other), filepath.Clean(home)) {
+			continue
+		}
+		return fmt.Errorf("the loaded launchd job %s belongs to WK_HOME %s, and this wk uses %s, so nothing was changed; run the command with WK_HOME=%s, or, if that folder's schedule is not wanted, unload the job with launchctl bootout %s/%s and run the command again",
+			label, other, home, shellWord(other), l.Domain, label)
+	}
+	return nil
+}
+
 func (e *Env) removeAgent(l Launchd, label string) error {
 	path := l.plistPath(label)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -134,13 +173,16 @@ func ScheduleUninstallGone(home, dir string, l Launchd, out io.Writer) error {
 }
 
 func unschedule(home, name string, l Launchd, out io.Writer) error {
+	e := &Env{Repo: gitx.Repo{Name: name}, home: home}
+	if err := refuseOtherHome(home, l, e.legacyLabel(), AgentLabel); err != nil {
+		return err
+	}
 	state := filepath.Join(home, name)
 	for _, f := range []string{scheduledFile, goneFile} {
 		if err := removeIfThere(filepath.Join(state, f)); err != nil {
 			return err
 		}
 	}
-	e := &Env{Repo: gitx.Repo{Name: name}, home: home}
 	if err := e.removeAgent(l, e.legacyLabel()); err != nil {
 		return err
 	}

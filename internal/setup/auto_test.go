@@ -73,7 +73,7 @@ func TestRunStepsRunsInOrderAndStopsAtTheFirstFailure(t *testing.T) {
 	}
 	broke := errors.New("broke")
 	var log bytes.Buffer
-	if err := RunSteps([]Step{step("one", nil), step("two", broke), step("three", nil)}, &log); !errors.Is(err, broke) {
+	if err := RunSteps("init", []Step{step("one", nil), step("two", broke), step("three", nil)}, &log); !errors.Is(err, broke) {
 		t.Fatalf("err = %v, want %v", err, broke)
 	}
 	if want := []string{"one", "two"}; !reflect.DeepEqual(ran, want) {
