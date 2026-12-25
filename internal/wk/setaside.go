@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,8 +19,9 @@ const (
 )
 
 type setAsideRecord struct {
-	Original   string    `json:"original"`
-	SetAsideAt time.Time `json:"set_aside_at"`
+	Original        string    `json:"original"`
+	SetAsideAt      time.Time `json:"set_aside_at"`
+	RemovalFinished bool      `json:"removal_finished"`
 }
 
 type setAsideFolder struct {
@@ -36,12 +38,40 @@ func (f setAsideFolder) deletionDate() string {
 }
 
 func (f setAsideFolder) notice() string {
+	if !f.record.RemovalFinished {
+		return f.unfinished()
+	}
 	return fmt.Sprintf("set aside %s to %s; wk gc --apply deletes it after %s", printable(f.record.Original), f.entry, f.deletionDate())
+}
+
+func (f setAsideFolder) unfinished() string {
+	return fmt.Sprintf("kept %s: its removal did not finish, so wk never deletes it; %s is at %s", f.entry, printable(f.record.Original), f.moved())
+}
+
+func markRemovalFinished(folders []setAsideFolder) ([]setAsideFolder, error) {
+	var failures []error
+	for i, f := range folders {
+		marked := f
+		marked.record.RemovalFinished = true
+		if err := writeSetAsideRecord(marked); err != nil {
+			failures = append(failures, fmt.Errorf("%s could not be marked finished: %w", f.entry, err))
+			continue
+		}
+		folders[i] = marked
+	}
+	return folders, errors.Join(failures...)
 }
 
 func (e *Env) setAsideDir() string { return filepath.Join(e.State, setAsideDirName) }
 
 func (e *Env) setAsideAll(wt string, folders []string) ([]setAsideFolder, error) {
+	inside, err := isInside(e.setAsideDir(), wt)
+	if err != nil {
+		return nil, fmt.Errorf("checking where %s is failed: %w", e.setAsideDir(), err)
+	}
+	if inside {
+		return nil, fmt.Errorf("the state directory %s is inside the worktree, so removing it would delete what wk sets aside", e.State)
+	}
 	var moved []setAsideFolder
 	for _, rel := range folders {
 		f, err := e.setAside(filepath.Join(wt, filepath.FromSlash(rel)))
@@ -119,29 +149,66 @@ func (f setAsideFolder) putBack() error {
 	return dropEntry(f.entry)
 }
 
-func (e *Env) deleteExpiredSetAside() (kept []string, err error) {
+func (e *Env) listSetAside(out io.Writer) error {
+	return e.eachSetAside(func(entry string, f setAsideFolder, unreadable error) error {
+		_, _ = fmt.Fprintln(out, describeSetAside(entry, f, unreadable))
+		return nil
+	})
+}
+
+func (e *Env) expireSetAside(out io.Writer) error {
+	lock, err := takeRemovalLock(e.Repo.Primary)
+	if err != nil {
+		return errors.Join(fmt.Errorf("nothing expired: %w", err), e.listSetAside(out))
+	}
+	defer func() { _ = lock.Release() }()
+	return e.eachSetAside(func(entry string, f setAsideFolder, unreadable error) error {
+		if unreadable != nil || !e.hasExpired(f) {
+			_, _ = fmt.Fprintln(out, describeSetAside(entry, f, unreadable))
+			return nil
+		}
+		if err := f.delete(); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(out, "deleted expired set-aside %s, which held %s\n", entry, printable(f.record.Original))
+		return nil
+	})
+}
+
+func (e *Env) hasExpired(f setAsideFolder) bool {
+	return f.record.RemovalFinished && e.clock().Sub(f.record.SetAsideAt) > setAsideRetention
+}
+
+func describeSetAside(entry string, f setAsideFolder, unreadable error) string {
+	switch {
+	case errors.Is(unreadable, fs.ErrNotExist):
+		return fmt.Sprintf("kept %s: it has no record", entry)
+	case unreadable != nil:
+		return fmt.Sprintf("kept %s: its record cannot be read: %v", entry, unreadable)
+	case !f.record.RemovalFinished:
+		return f.unfinished()
+	}
+	return fmt.Sprintf("set-aside %s holds %s; wk gc --apply deletes it after %s", entry, printable(f.record.Original), f.deletionDate())
+}
+
+func (e *Env) eachSetAside(visit func(entry string, f setAsideFolder, unreadable error) error) error {
 	entries, err := os.ReadDir(e.setAsideDir())
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	var failures []error
 	for _, d := range entries {
 		if !d.IsDir() {
 			continue
 		}
-		f, err := readSetAside(filepath.Join(e.setAsideDir(), d.Name()))
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
-			kept = append(kept, fmt.Sprintf("kept %s: its record cannot be read: %v", filepath.Join(e.setAsideDir(), d.Name()), err))
-		case e.clock().Sub(f.record.SetAsideAt) > setAsideRetention:
-			failures = append(failures, f.delete())
-		}
+		entry := filepath.Join(e.setAsideDir(), d.Name())
+		f, unreadable := readSetAside(entry)
+		failures = append(failures, visit(entry, f, unreadable))
 	}
-	return kept, errors.Join(failures...)
+	return errors.Join(failures...)
 }
 
 func readSetAside(entry string) (setAsideFolder, error) {

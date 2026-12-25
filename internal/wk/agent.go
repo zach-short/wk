@@ -63,7 +63,7 @@ type WorktreeRemoveInput struct {
 // WorktreeRemove answers Claude Code's WorktreeRemove hook. Claude Code sends it when the owner
 // discards a worktree, and also without a prompt when it finds no changed or untracked files, as
 // when an unnamed session exits; it does not count ignored files. So a worktree with no such files
-// that holds ignored files a removal would lose is refused. Any other goes with --force, after its
+// that holds ignored files a removal would lose is refused, as is one with an initialized submodule. Any other goes with --force, after its
 // ignored folders with an ambiguous cache name are set aside; its
 // branch goes only when the base already holds it (BD-11). It refuses the main checkout, anything
 // that is not a worktree of the repository, and wk's own template and pool slots.
@@ -87,6 +87,13 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	lock, err := takeRemovalLock(repo.Primary)
+	if err != nil {
+		err = fmt.Errorf("%s is kept: %w", path, err)
+		_, _ = fmt.Fprintf(log, "%s WorktreeRemove refused: %v\n", time.Now().Format(time.RFC3339), err)
+		return "", err
+	}
+	defer func() { _ = lock.Release() }()
 	w, found := worktreeAt(repo.Primary, path)
 	switch {
 	case physical(path) == physical(repo.Primary):
@@ -108,6 +115,9 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 		_, _ = fmt.Fprintf(log, "%s WorktreeRemove refused: %v\n", time.Now().Format(time.RFC3339), err)
 		return "", err
 	}
+	if err := refuseInitializedSubmodule(path); err != nil {
+		return refuse(fmt.Errorf("%s is kept: %w", path, err))
+	}
 	folders, err := foldersBeforeHookRemoval(env, envErr, path)
 	if err != nil {
 		return refuse(err)
@@ -121,7 +131,11 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 		_, _ = fmt.Fprintf(log, "%s WorktreeRemove %s failed: %v\n", time.Now().Format(time.RFC3339), path, err)
 		return "", err
 	}
+	moved, unmarked := markRemovalFinished(moved)
 	what := "removed " + path
+	if unmarked != nil {
+		what += "; " + unmarked.Error()
+	}
 	if w.Branch != "" {
 		what += "; " + deleteBranchIfHeld(repo.Primary, w.Branch, base)
 	}

@@ -223,6 +223,11 @@ func TestGCApplyDeletesOnlyExpiredEntriesItRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	finished, err := markRemovalFinished([]setAsideFolder{old, fresh})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, fresh = finished[0], finished[1]
 	stranger := filepath.Join(e.State, "set-aside", "stranger")
 	broken := filepath.Join(e.State, "set-aside", "broken")
 	writeIn(t, stranger, "file", "x\n")

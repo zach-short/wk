@@ -103,6 +103,9 @@ func (e *Env) GC(out io.Writer) error {
 		e.printJudgment(out, j.Verdict, j)
 	}
 	_, _ = fmt.Fprintf(out, "%d of %d removable; dry run, nothing removed (wk gc --apply removes them)\n", removable, len(judgments))
+	if err := e.listSetAside(out); err != nil {
+		return fmt.Errorf("set-aside folders: %w", err)
+	}
 	return e.gcBranches(out)
 }
 
@@ -364,13 +367,6 @@ func (e *Env) GCApply(out io.Writer) error {
 		return err
 	}
 	var failures []error
-	unreadable, err := e.deleteExpiredSetAside()
-	if err != nil {
-		failures = append(failures, fmt.Errorf("set-aside folders: %w", err))
-	}
-	for _, line := range unreadable {
-		_, _ = fmt.Fprintln(out, line)
-	}
 	removed, pruned := 0, false
 	for _, j := range judgments {
 		switch j.Verdict {
@@ -395,6 +391,9 @@ func (e *Env) GCApply(out io.Writer) error {
 		}
 	}
 	_, _ = fmt.Fprintf(out, "%d of %d removed\n", removed, len(judgments))
+	if err := e.expireSetAside(out); err != nil {
+		failures = append(failures, fmt.Errorf("set-aside folders: %w", err))
+	}
 	if err := e.applyBranches(out); err != nil {
 		failures = append(failures, err)
 	}
@@ -412,6 +411,12 @@ func (e *Env) prune() error {
 }
 
 func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
+	lock, err := takeRemovalLock(e.Repo.Primary)
+	if err != nil {
+		e.printLine(out, "kept", w, err.Error())
+		return false, err
+	}
+	defer func() { _ = lock.Release() }()
 	j, err := e.rejudge(w)
 	if err != nil {
 		e.printLine(out, "kept", w, "the re-check failed: "+err.Error())
@@ -441,7 +446,11 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 		e.printLine(out, "kept", w, reason)
 		return false, errors.Join(err, notRestored)
 	}
+	moved, unmarked := markRemovalFinished(moved)
 	defer printSetAside(out, moved)
+	if unmarked != nil {
+		_, _ = fmt.Fprintln(out, unmarked)
+	}
 	if !j.DeleteBranch {
 		e.printJudgment(out, "removed", j)
 		return true, nil
