@@ -87,7 +87,8 @@ func markTrial(dir string) error {
 // failedTrialCreate is makeTrial's error when Env.create fails. With nothing at dir, the record
 // is removed, so it cannot outlive this pass and later name a directory someone else puts there.
 // With dir there, the record stays, because dir is the unfinished trial it exists for and the
-// next worker removes it and makes it again without a person. create's own error still ends
+// next worker removes it and makes it again, unless removeInterruptedTrial keeps it, and then a
+// person removes it. create's own error still ends
 // "left for inspection", which is true for wk new, so the trial's error adds what happens here
 // instead (row 15's audit F2). A dir that create found already there appeared after
 // ensureTrial looked: create made nothing, so it is someone else's, and the record goes too, so
