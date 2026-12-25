@@ -112,6 +112,9 @@ func (e *Env) takeSlot(dir string, sparse bool) (*slotEntry, error) {
 		if s.slot.State != slotReady || s.slot.Sparse != sparse || s.slot.Shape != e.shape(sparse) || s.slot.RefreshBlob != state.RefreshBlob {
 			continue
 		}
+		if e.holdsItsHead(s) {
+			continue
+		}
 		if pick == nil || s.slot.MadeAt.Before(pick.slot.MadeAt) {
 			pick = &entries[i]
 		}
@@ -210,6 +213,9 @@ func (e *Env) prunePool() (sparse, need bool, err error) {
 	sort.Slice(entries, func(i, j int) bool { return entries[i].slot.MadeAt.After(entries[j].slot.MadeAt) })
 	ready := map[bool]int{}
 	for _, s := range entries {
+		if e.holdsItsHead(s) {
+			continue
+		}
 		var why string
 		switch {
 		case s.slot.State != slotReady:
@@ -236,6 +242,21 @@ func (e *Env) prunePool() (sparse, need bool, err error) {
 		return true, true, nil
 	}
 	return false, false, nil
+}
+
+// holdsItsHead reports a slot that must be neither claimed nor removed, because its HEAD may be
+// the only reference to a commit made in it.
+func (e *Env) holdsItsHead(s slotEntry) bool {
+	head, err := gitx.Commit(s.path, "HEAD")
+	switch {
+	case err != nil:
+		e.say("pool: leaving %s: its HEAD cannot be read", e.display(s.path))
+	case head != s.slot.Commit:
+		e.say("pool: leaving %s: its HEAD is not the commit it was made at", e.display(s.path))
+	default:
+		return false
+	}
+	return true
 }
 
 func (e *Env) removeSlot(s slotEntry) error {

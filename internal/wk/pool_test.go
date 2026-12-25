@@ -325,3 +325,84 @@ func TestPoolClaimWaitsForAHalfMadeSibling(t *testing.T) {
 		t.Fatalf("branch = %q, want wk/7", got)
 	}
 }
+
+func commitInSlot(t *testing.T, s slotEntry) string {
+	t.Helper()
+	testrepo.Git(t, s.path, "commit", "--quiet", "--allow-empty", "-m", "made in a ready slot")
+	return testrepo.Git(t, s.path, "rev-parse", "HEAD")
+}
+
+func assertSlotKept(t *testing.T, s slotEntry, head string) {
+	t.Helper()
+	if got := testrepo.Git(t, s.path, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("slot HEAD = %s, want the commit made in it %s", got, head)
+	}
+	if _, err := os.Stat(s.marker); err != nil {
+		t.Fatalf("the slot lost its marker: %v", err)
+	}
+}
+
+func TestNewNeverClaimsASlotWithACommit(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	e := openPool(t, f, io.Discard, 1, 0)
+	mustFill(t, e)
+	slot := slotsOf(t, e)[0]
+	head := commitInSlot(t, slot)
+
+	var log bytes.Buffer
+	e = openPool(t, f, &log, 1, 0)
+	dir := mustNew(t, e, "27", false)
+
+	if strings.Contains(log.String(), "claim pool slot") || !strings.Contains(log.String(), "its HEAD is not the commit") {
+		t.Fatalf("wk new:\n%s", log.String())
+	}
+	if got, want := testrepo.Git(t, dir, "rev-parse", "HEAD"), f.Git(t, "rev-parse", "main"); got != want {
+		t.Fatalf("HEAD = %s, want main %s", got, want)
+	}
+	assertClean(t, dir)
+	assertSlotKept(t, slot, head)
+}
+
+func TestFillKeepsASlotWithACommitAndReplacesIt(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	e := openPool(t, f, io.Discard, 1, 0)
+	mustFill(t, e)
+	slot := slotsOf(t, e)[0]
+	head := commitInSlot(t, slot)
+
+	mustFill(t, e)
+	assertSlotKept(t, slot, head)
+	if n := len(slotsOf(t, e)); n != 2 {
+		t.Fatalf("slots = %d, want the kept one and a replacement", n)
+	}
+
+	e = openPool(t, f, io.Discard, 0, 1)
+	mustFill(t, e)
+	assertSlotKept(t, slot, head)
+}
+
+func TestASlotWithAnUnreadableHeadIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	e := openPool(t, f, io.Discard, 1, 0)
+	mustFill(t, e)
+	slot := slotsOf(t, e)[0]
+	missing := strings.Repeat("1", 40) + "\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(slot.marker), "HEAD"), []byte(missing), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var log bytes.Buffer
+	e = openPool(t, f, &log, 1, 0)
+	mustNew(t, e, "28", false)
+	mustFill(t, e)
+
+	if strings.Contains(log.String(), "claim pool slot") || !strings.Contains(log.String(), "its HEAD cannot be read") {
+		t.Fatalf("log:\n%s", log.String())
+	}
+	if _, err := os.Stat(slot.marker); err != nil {
+		t.Fatalf("the slot was removed: %v", err)
+	}
+}

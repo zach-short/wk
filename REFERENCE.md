@@ -116,7 +116,7 @@ Then wk adds the worktree without a checkout. It checks out the tree and clones 
 
 ## The pool
 
-`pool.size` full and `pool.sparse_size` sparse workspaces can be made ahead under `pool.dir`, so the first agents of a burst start in under a second. A marker in each slot's private git directory records its state, its checkout shape and the template it was cloned from. A claim moves the slot to the workspace's path with `git worktree move` and attaches the branch; after every claim, a background `wk pool fill` makes a replacement, with its output in `~/.wk/<repo>/pool.log`. A slot whose template or shape no longer matches is never claimed, and the next fill removes it. `wk pool status` lists the slots. Both sizes default to 0.
+`pool.size` full and `pool.sparse_size` sparse workspaces can be made ahead under `pool.dir`, so the first agents of a burst start in under a second. A marker in each slot's private git directory records its state, its checkout shape and the template it was cloned from. A claim moves the slot to the workspace's path with `git worktree move` and attaches the branch; after every claim, a background `wk pool fill` makes a replacement, with its output in `~/.wk/<repo>/pool.log`. A slot whose template or shape no longer matches is never claimed, and the next fill removes it. A slot whose HEAD is no longer the commit it was made at, or whose HEAD cannot be read, is the exception: it is neither claimed nor removed, so a commit made in it is not lost. `pool.log` or the output of `wk new` names it, and a fill makes a replacement. To give it up, first put its commit on a branch, then run `git worktree remove` on it. `wk pool status` lists the slots. Both sizes default to 0.
 
 ## The template
 
