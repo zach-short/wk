@@ -96,11 +96,13 @@ gc --apply in each of them. A repository whose folder has been gone for 7 days o
 its scheduled file; its config and state stay. uninstall takes the repository out, and deletes
 the agent with the last one; --repo may name a folder that is gone.
 
-wk doctor prints one row for each $WK_HOME/<repo>.toml: the main checkout, whether that folder
-exists, whether the four hooks are installed, whether it is scheduled, the template's last
-refresh, the last hook call and whether a slots file exists. Then it names the fix for each
-repository that needs one. It only reads, runs no fix, and exits 1 when any needs one. --json
-prints the same as one JSON document.
+wk doctor prints one row for each repository that has a $WK_HOME/<repo>.toml or wk state in
+$WK_HOME/<repo>/: the main checkout, whether it is configured, whether the folder exists, its
+linked worktrees, whether the four hooks are installed, whether it is scheduled, the template's
+last refresh, the last hook call and whether a slots file exists. Every command that opens a
+repository records its main checkout for this. Then doctor names the fix for each repository
+that needs one, including one with linked worktrees that is not scheduled. It only reads, runs
+no fix, and exits 1 when any needs one. --json prints the same as one JSON document.
 
 wk viz serves the hive page on --addr (default 127.0.0.1:8787). The page reads the live
 verdicts on every load. Its remove button removes one dead worktree, judged again first, and

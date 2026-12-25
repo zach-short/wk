@@ -161,7 +161,7 @@ func TestDoctorWritesNothing(t *testing.T) {
 
 func TestDoctorWithNoHome(t *testing.T) {
 	d, err := ReadDoctor(filepath.Join(t.TempDir(), "absent"))
-	if err != nil || d.NeedsAction() || d.Text() != "no repository is configured\n" {
+	if err != nil || d.NeedsAction() || d.Text() != "no repository is configured or recorded\n" {
 		t.Fatalf("doctor = %+v, %v", d, err)
 	}
 }

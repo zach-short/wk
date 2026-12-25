@@ -74,6 +74,7 @@ func (h *leaseHook) decide(args []string, in io.Reader) (d lease.Decision) {
 		return lease.Decision{Reason: "wk: " + err.Error()}
 	}
 	h.name = filepath.Base(primary)
+	recordCheckout(h.home, h.name, primary)
 	if err := json.NewDecoder(in).Decode(&h.input); err != nil {
 		return lease.Decision{Reason: fmt.Sprintf("wk: cannot read the hook input: %v", err)}
 	}

@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/zach-short/wk/internal/config"
+	"github.com/zach-short/wk/internal/gitx"
 	"github.com/zach-short/wk/internal/settings"
 )
 
@@ -23,6 +25,8 @@ type Doctor struct {
 type RepoHealth struct {
 	Name              string     `json:"name"`
 	Path              string     `json:"path"`
+	Configured        bool       `json:"configured"`
+	LinkedWorktrees   *int       `json:"linked_worktrees"`
 	FolderExists      *bool      `json:"folder_exists"`
 	HooksInstalled    *bool      `json:"hooks_installed"`
 	Scheduled         bool       `json:"scheduled"`
@@ -34,23 +38,16 @@ type RepoHealth struct {
 
 func ReadDoctor(home string) (Doctor, error) {
 	d := Doctor{Repos: []RepoHealth{}}
-	entries, err := os.ReadDir(home)
-	if errors.Is(err, fs.ErrNotExist) {
-		return d, nil
-	}
+	names, err := repoNames(home)
 	if err != nil {
 		return d, err
 	}
-	for _, entry := range entries {
-		name, ok := configuredRepo(entry)
-		if !ok {
-			continue
-		}
-		r, err := readHealth(home, name)
+	for _, name := range names {
+		rows, err := readHealth(home, name)
 		if err != nil {
 			return d, fmt.Errorf("%s: %w", name, err)
 		}
-		d.Repos = append(d.Repos, r)
+		d.Repos = append(d.Repos, rows...)
 	}
 	return d, nil
 }
@@ -59,28 +56,113 @@ func (d Doctor) NeedsAction() bool {
 	return slices.ContainsFunc(d.Repos, func(r RepoHealth) bool { return r.Fix != "" })
 }
 
-func configuredRepo(entry fs.DirEntry) (string, bool) {
-	name, ok := strings.CutSuffix(entry.Name(), ".toml")
-	return name, ok && !entry.IsDir() && name != "machine" && !strings.HasSuffix(name, ".slots")
+func repoNames(home string) ([]string, error) {
+	entries, err := os.ReadDir(home)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if name, ok := configuredRepo(entry); ok {
+			names = append(names, name)
+		} else if holdsRepoState(filepath.Join(home, entry.Name())) {
+			names = append(names, entry.Name())
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
-func readHealth(home, name string) (RepoHealth, error) {
-	r := RepoHealth{Name: name}
+func configuredRepo(entry fs.DirEntry) (string, bool) {
+	name, ok := strings.CutSuffix(entry.Name(), ".toml")
+	machineWide := name == "machine" || name == "disk"
+	return name, ok && !entry.IsDir() && !machineWide && !strings.HasSuffix(name, ".slots")
+}
+
+var repoStateFiles = []string{
+	checkoutsDir, scheduledFile, goneFile, "gc.log", "hook.log", "git-admin.lock",
+	"template.json", "template.lock", "pool.lock", "pool-fill.lock", "pool.log",
+	"leases.json", "leases.lock", "queue.jsonl", "landing.lock", "landing.log",
+	"trial.lock", "trial.making", "gates.json", "create-0.lock",
+}
+
+func holdsRepoState(dir string) bool {
+	return slices.ContainsFunc(repoStateFiles, func(f string) bool { return exists(filepath.Join(dir, f)) })
+}
+
+func readHealth(home, name string) ([]RepoHealth, error) {
+	shared := RepoHealth{Name: name, Configured: exists(filepath.Join(home, name+".toml"))}
 	state := filepath.Join(home, name)
-	var err error
-	if r.Path, r.Scheduled, err = readScheduled(state); err != nil {
-		return r, err
+	scheduledPath, scheduled, err := readScheduled(state)
+	if err != nil {
+		return nil, err
 	}
-	if r.TemplateRefreshed, err = lastRefresh(state); err != nil {
-		return r, err
+	if shared.TemplateRefreshed, err = lastRefresh(state); err != nil {
+		return nil, err
 	}
-	if r.LastHookCall, err = lastHookCall(state); err != nil {
-		return r, err
+	if shared.LastHookCall, err = lastHookCall(state); err != nil {
+		return nil, err
 	}
-	r.SlotsFile = exists(filepath.Join(home, name+".slots.toml"))
-	hooksErr := r.readCheckout()
-	r.Fix = r.fix(home, hooksErr)
-	return r, nil
+	shared.SlotsFile = exists(filepath.Join(home, name+".slots.toml"))
+	paths, err := knownCheckouts(state, scheduledPath)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]RepoHealth, len(paths))
+	for i, path := range paths {
+		r := shared
+		r.Path = path
+		r.Scheduled = scheduled && (path == "" || sameFolder(path, scheduledPath))
+		hooksErr := r.readCheckout()
+		r.Fix = r.fix(home, hooksErr, len(paths) > 1)
+		rows[i] = r
+	}
+	return rows, nil
+}
+
+func knownCheckouts(state, scheduledPath string) ([]string, error) {
+	recorded, err := recordedCheckouts(state)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range append([]string{scheduledPath}, recorded...) {
+		known := slices.ContainsFunc(paths, func(q string) bool { return sameFolder(p, q) })
+		if filepath.IsAbs(p) && !known {
+			paths = append(paths, p)
+		}
+	}
+	if len(paths) == 0 {
+		return []string{""}, nil
+	}
+	slices.Sort(paths)
+	return paths, nil
+}
+
+func sameFolder(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ai, aErr := os.Stat(a)
+	bi, bErr := os.Stat(b)
+	return aErr == nil && bErr == nil && os.SameFile(ai, bi)
+}
+
+func linkedWorktrees(primary string) *int {
+	list, err := gitx.Worktrees(primary)
+	if err != nil || len(list) == 0 || !sameFolder(list[0].Path, primary) {
+		return nil
+	}
+	n := 0
+	for _, w := range list[1:] {
+		if !w.Prunable {
+			n++
+		}
+	}
+	return &n
 }
 
 func readScheduled(state string) (primary string, scheduled bool, err error) {
@@ -127,8 +209,7 @@ func lastHookCall(state string) (*time.Time, error) {
 }
 
 func (r *RepoHealth) readCheckout() error {
-	if !filepath.IsAbs(r.Path) {
-		r.Path = ""
+	if r.Path == "" {
 		return nil
 	}
 	info, err := os.Stat(r.Path)
@@ -137,6 +218,7 @@ func (r *RepoHealth) readCheckout() error {
 	if !there {
 		return nil
 	}
+	r.LinkedWorktrees = linkedWorktrees(r.Path)
 	installed, err := hooksInstalled(filepath.Join(r.Path, filepath.FromSlash(settingsFile)))
 	if err != nil {
 		return err
@@ -182,17 +264,39 @@ func (g hookGroups) runs(en settings.Entry) bool {
 	return false
 }
 
-func (r RepoHealth) fix(home string, hooksErr error) string {
+func (r RepoHealth) fix(home string, hooksErr error, sharedName bool) string {
 	configPath := filepath.Join(home, r.Name+".toml")
-	if _, _, err := config.Load(configPath); err != nil {
+	if _, _, err := config.Load(configPath); r.Configured && err != nil {
 		return fmt.Sprintf("the config does not load (%v): edit %s", err, shellWord(configPath))
 	}
 	switch {
+	case r.Path == "" && !r.Configured:
+		return fmt.Sprintf("its checkout is unknown: run wk --repo <main checkout of %s> gc, which records it", r.Name)
 	case r.Path == "":
 		return fmt.Sprintf("not scheduled, so its checkout is unknown: wk --repo <main checkout of %s> init", r.Name)
+	case !*r.FolderExists && sharedName:
+		return r.forgetFix(home)
 	case !*r.FolderExists:
 		return r.goneFix(home)
-	case hooksErr != nil:
+	case r.LinkedWorktrees == nil && (!r.Scheduled || !r.Configured):
+		return fmt.Sprintf("git cannot list its worktrees: check git -C %s worktree list", shellWord(r.Path))
+	case !r.Scheduled:
+		return r.scheduleFix()
+	case !r.Configured:
+		return ""
+	}
+	return r.setupFix(hooksErr)
+}
+
+func (r RepoHealth) scheduleFix() string {
+	if *r.LinkedWorktrees == 0 {
+		return ""
+	}
+	return fmt.Sprintf("linked worktrees: %d, and not scheduled: wk --repo %s gc schedule install", *r.LinkedWorktrees, shellWord(r.Path))
+}
+
+func (r RepoHealth) setupFix(hooksErr error) string {
+	if hooksErr != nil {
 		return fmt.Sprintf("the hooks cannot be read (%v): repair the file, then %s", hooksErr, r.initCommand())
 	}
 	var missing []string
@@ -214,15 +318,22 @@ func (r RepoHealth) initCommand() string {
 
 func (r RepoHealth) goneFix(home string) string {
 	archive := filepath.Join(home, "archive")
-	moved := []string{filepath.Join(home, r.Name+".toml"), filepath.Join(home, r.Name)}
-	if r.SlotsFile {
-		moved = append(moved, filepath.Join(home, r.Name+".slots.toml"))
-	}
-	for i, p := range moved {
-		moved[i] = shellWord(p)
+	var moved []string
+	for _, file := range []string{r.Name + ".toml", r.Name, r.Name + ".slots.toml"} {
+		if p := filepath.Join(home, file); exists(p) {
+			moved = append(moved, shellWord(p))
+		}
 	}
 	return fmt.Sprintf("%s is gone: clone it there again and run %s, or retire it: mkdir -p %s && mv %s %s",
 		r.Path, r.initCommand(), shellWord(archive), strings.Join(moved, " "), shellWord(archive))
+}
+
+func (r RepoHealth) forgetFix(home string) string {
+	forget := "rm -f " + shellWord(checkoutRecord(filepath.Join(home, r.Name), r.Path))
+	if r.Scheduled {
+		forget = "wk --repo " + shellWord(r.Path) + " gc schedule uninstall && " + forget
+	}
+	return fmt.Sprintf("%s is gone: clone it there again, or forget it: %s", r.Path, forget)
 }
 
 func shellWord(s string) string {
@@ -234,17 +345,17 @@ func shellWord(s string) string {
 
 func (d Doctor) Text() string {
 	if len(d.Repos) == 0 {
-		return "no repository is configured\n"
+		return "no repository is configured or recorded\n"
 	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NAME\tCHECKOUT\tFOLDER\tHOOKS\tSCHEDULED\tTEMPLATE REFRESHED\tLAST HOOK CALL\tSLOTS FILE")
+	_, _ = fmt.Fprintln(w, "NAME\tCHECKOUT\tCONFIGURED\tFOLDER\tWORKTREES\tHOOKS\tSCHEDULED\tTEMPLATE REFRESHED\tLAST HOOK CALL\tSLOTS FILE")
 	for _, r := range d.Repos {
 		path := r.Path
 		if path == "" {
 			path = "unknown"
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, path, yesNo(r.FolderExists), yesNo(r.HooksInstalled),
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, path, yesNo(&r.Configured), yesNo(r.FolderExists), countText(r.LinkedWorktrees), yesNo(r.HooksInstalled),
 			yesNo(&r.Scheduled), stampText(r.TemplateRefreshed), stampText(r.LastHookCall), yesNo(&r.SlotsFile))
 	}
 	_ = w.Flush()
@@ -267,6 +378,13 @@ func yesNo(v *bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+func countText(n *int) string {
+	if n == nil {
+		return "unknown"
+	}
+	return strconv.Itoa(*n)
 }
 
 func stampText(at *time.Time) string {
