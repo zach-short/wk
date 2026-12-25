@@ -296,11 +296,11 @@ func (r RepoHealth) initCommand() string {
 func (r RepoHealth) goneFix(home string) string {
 	archive := filepath.Join(home, "archive")
 	var moved []string
-	files := []string{r.Name, r.Name + ".slots.toml"}
-	if !isMachineConfig(r.Name) {
-		files = append([]string{r.Name + ".toml"}, files...)
+	configPath := filepath.Join(home, r.Name+".toml")
+	if _, err := os.Lstat(configPath); err == nil && !isMachineConfig(r.Name) {
+		moved = append(moved, shellWord(configPath))
 	}
-	for _, file := range files {
+	for _, file := range []string{r.Name, r.Name + ".slots.toml"} {
 		if p := filepath.Join(home, file); exists(p) {
 			moved = append(moved, shellWord(p))
 		}
