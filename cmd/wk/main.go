@@ -96,14 +96,18 @@ gc --apply in each of them. A repository whose folder has been gone for 7 days o
 its scheduled file; its config and state stay. uninstall takes the repository out, and deletes
 the agent with the last one; --repo may name a folder that is gone.
 
-wk doctor prints one row for each $WK_HOME/<repo>.toml: the main checkout, whether it is
-configured, whether the folder exists, its linked worktrees, whether the four hooks are
-installed, whether it is scheduled, the template's last refresh, the last hook call and whether
-a slots file exists. --coverage also lists each repository that has wk state in $WK_HOME/<repo>/
-and no config. Every command that opens a repository records its main checkout for this. Then
-doctor names the fix for each repository that needs one, including one with linked worktrees
-that is not scheduled. It only reads, runs no fix, and exits 1 when any needs one. --json prints
-the same as one JSON document.
+wk doctor prints one row for each $WK_HOME/<repo>.toml: the main checkout, whether that folder
+exists, whether the four hooks are installed, whether it is scheduled, the template's last
+refresh, the last hook call and whether a slots file exists. Then it names the fix for each
+repository that needs one. It only reads, runs no fix, and exits 1 when any needs one. --json
+prints the same as one JSON document.
+
+wk doctor --coverage also lists repository state without a project config, and the checkouts
+that wk recorded: every command that opens a repository records its main checkout. It adds
+whether each is configured and how many linked worktrees it has, and gives two checkouts of one
+name a row each. State without a config that has a schedule, hook log, template record or Git
+administration lock file always needs action. Anything else it finds without a config needs
+none while its checkout is known and has no linked worktrees.
 
 wk viz serves the hive page on --addr (default 127.0.0.1:8787). The page reads the live
 verdicts on every load. Its remove button removes one dead worktree, judged again first, and
