@@ -116,8 +116,13 @@ func (e *Env) removeInterruptedTrial(dir string) error {
 		return fmt.Errorf("%s names %s as an unfinished trial, but it is on a branch, so it is not the trial; move it, or remove it with git worktree remove", e.trialIntent(), dir)
 	}
 	e.say("%s is a trial a stopped worker did not finish making; removing it to make it again", dir)
-	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", "--force", dir); err != nil {
-		return fmt.Errorf("%s names %s as an unfinished trial, but git worktree remove refused it: %w; remove it by hand, and the worker makes the trial there", e.trialIntent(), dir, err)
+	lock, err := takeRemovalLock(e.Repo.Primary)
+	if err == nil {
+		defer func() { _ = lock.Release() }()
+		err = e.forceRemoveSparingData(dir)
+	}
+	if err != nil {
+		return fmt.Errorf("%s names %s as an unfinished trial, but wk did not remove it: %w; remove it by hand, and the worker makes the trial there", e.trialIntent(), dir, err)
 	}
 	return nil
 }

@@ -220,7 +220,7 @@ func IgnoredItself(dir string, rels []string) (map[string]bool, error) {
 }
 
 func Staged(dir string) ([]string, error) {
-	return nulList(dir, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")
+	return nulList(dir, "diff", "--cached", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", "HEAD")
 }
 
 // OnlyUntracked says whether every change git status sees in dir is an untracked file: the

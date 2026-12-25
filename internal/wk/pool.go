@@ -232,14 +232,7 @@ func (e *Env) prunePool() (sparse, need bool, err error) {
 			ready[s.slot.Sparse]++
 			continue
 		}
-		if use := slotUse(s); use != "" {
-			e.say("pool: keeping %s: %s", e.display(s.path), use)
-			continue
-		}
-		e.say("pool: removing %s: %s", e.display(s.path), why)
-		if err := e.removeSlot(s); err != nil {
-			return false, false, err
-		}
+		e.removeSlot(s, why)
 	}
 	switch {
 	case ready[false] < e.Cfg.Pool.Size:
@@ -300,14 +293,25 @@ func slotUse(s slotEntry) string {
 	return ""
 }
 
-func (e *Env) removeSlot(s slotEntry) error {
-	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", "--force", s.path); err != nil {
-		return err
+// removeSlot keeps a slot it cannot remove without loss and says why. A kept slot is not
+// counted toward the pool size, so the fill still makes its replacement.
+func (e *Env) removeSlot(s slotEntry, why string) {
+	keep := func(reason any) { e.say("pool: keeping %s: %v", e.display(s.path), reason) }
+	lock, err := takeRemovalLock(e.Repo.Primary)
+	if err != nil {
+		keep(err)
+		return
 	}
-	if err := os.Remove(s.marker); err != nil && !os.IsNotExist(err) {
-		return err
+	defer func() { _ = lock.Release() }()
+	if use := slotUse(s); use != "" {
+		keep(use)
+		return
 	}
-	return nil
+	if err := e.forceRemoveSparingData(s.path); err != nil {
+		keep(err)
+		return
+	}
+	e.say("pool: removed %s: %s", e.display(s.path), why)
 }
 
 func (e *Env) makeSlot(sparse bool) error {

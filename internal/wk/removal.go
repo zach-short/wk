@@ -71,6 +71,38 @@ func refuseInitializedSubmodule(wt string) error {
 	return nil
 }
 
+// forceRemoveSparingData removes a worktree wk made for itself. It needs --force for the
+// copies and deletions wk left there, so it first applies the protections gc applies, and
+// returns an error with the worktree still in place when one holds. The caller holds the
+// removal lock.
+func (e *Env) forceRemoveSparingData(wt string) error {
+	if err := refuseInitializedSubmodule(wt); err != nil {
+		return err
+	}
+	ignored, err := e.ignoredContent(wt)
+	if err != nil {
+		return fmt.Errorf("its ignored files could not be checked: %s", printable(err.Error()))
+	}
+	if len(ignored.holds) > 0 {
+		return errors.New(ignoredReason(ignored.holds))
+	}
+	moved, err := e.setAsideAll(wt, ignored.foldersToMove)
+	if err != nil {
+		return err
+	}
+	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", "--force", wt); err != nil {
+		return errors.Join(fmt.Errorf("git worktree remove failed: %w", err), putBack(moved))
+	}
+	moved, unmarked := markRemovalFinished(moved)
+	if unmarked != nil {
+		e.say("%v", unmarked)
+	}
+	for _, f := range moved {
+		e.say("%s", f.notice())
+	}
+	return nil
+}
+
 func isInside(path, dir string) (bool, error) {
 	target, err := os.Stat(dir)
 	if err != nil {

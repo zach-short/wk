@@ -37,6 +37,8 @@ const usage = `usage:
   wk [--repo <absolute dir>] template refresh
   wk [--repo <absolute dir>] new <row> [--sparse|--full]
   wk [--repo <absolute dir>] gc [--apply|--json]
+  wk [--repo <absolute dir>] gc set-aside
+  wk [--repo <absolute dir>] gc restore <entry>
   wk [--repo <absolute dir>] gc schedule install|uninstall
   wk gc scheduled
   wk doctor [--coverage] [--json]
@@ -90,6 +92,10 @@ wk gc lists every worktree with its verdict, then every orphan branch gc owns, a
 nothing; --apply removes the removable worktrees and deletes the removable branches; --json
 prints the worktree verdicts as one JSON document for tools. wk gc also prints one line when
 the launchd agent is loaded and its last exit code is not 0.
+Removing a workspace moves folders that may hold data to $WK_HOME/<repo>/set-aside, and
+wk gc --apply deletes them after 14 days. wk gc set-aside lists each entry with its state,
+deletion date and original path. wk gc restore <entry> moves one folder back. It overwrites
+nothing, and keeps the entry when it fails.
 wk gc schedule install adds the repository to the one launchd agent, which runs wk gc scheduled
 every gc.apply_interval_minutes (the shortest of the repositories'); wk gc scheduled runs
 gc --apply in each of them. A repository whose folder has been gone for 7 days of passes loses
@@ -759,10 +765,14 @@ func realLaunchd() (wk.Launchd, error) {
 
 func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	what := strings.Join(args, " ")
+	entry := ""
+	if len(args) == 2 && args[0] == "restore" {
+		what, entry = "restore <entry>", args[1]
+	}
 	switch what {
 	case "scheduled":
 		return fail(stderr, wk.GCScheduled(home, time.Now(), stdout), exitError)
-	case "", "--apply", "--json", "schedule install", "schedule uninstall":
+	case "", "--apply", "--json", "set-aside", "restore <entry>", "schedule install", "schedule uninstall":
 	default:
 		return fail(stderr, fmt.Errorf("unexpected arguments to wk gc: %q", what), exitUsage)
 	}
@@ -786,6 +796,10 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, env.GCApply(stdout), exitError)
 	case "--json":
 		return fail(stderr, env.GCJSON(stdout), exitError)
+	case "set-aside":
+		return fail(stderr, env.ListSetAside(stdout), exitError)
+	case "restore <entry>":
+		return fail(stderr, env.RestoreSetAside(stdout, entry), exitError)
 	}
 	l, err := launchd()
 	if err != nil {

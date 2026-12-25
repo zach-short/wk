@@ -144,10 +144,13 @@ func (f setAsideFolder) putBack() error {
 	if err := os.MkdirAll(filepath.Dir(f.record.Original), 0o755); err != nil {
 		return err
 	}
-	if err := os.Rename(f.moved(), f.record.Original); err != nil {
+	if err := renameExclusive(f.moved(), f.record.Original); err != nil {
 		return err
 	}
-	return dropEntry(f.entry)
+	if err := dropEntry(f.entry); err != nil {
+		return fmt.Errorf("it is back at its original path, but its entry could not be removed: %w", err)
+	}
+	return nil
 }
 
 func (e *Env) listSetAside(out io.Writer) error {

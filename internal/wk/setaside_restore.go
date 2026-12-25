@@ -1,0 +1,104 @@
+package wk
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+func (e *Env) ListSetAside(out io.Writer) error {
+	found := false
+	err := e.eachSetAside(func(entry string, f setAsideFolder, unreadable error) error {
+		found = true
+		_, err := fmt.Fprintln(out, e.setAsideRow(filepath.Base(entry), f, unreadable))
+		return err
+	})
+	if err == nil && !found {
+		_, err = fmt.Fprintln(out, "no set-aside folders")
+	}
+	return err
+}
+
+func (e *Env) setAsideRow(name string, f setAsideFolder, unreadable error) string {
+	const row = "%-24s %-11s %-11s %s"
+	if unreadable != nil {
+		return fmt.Sprintf(row, printable(name), "unreadable", "never", printable(unreadable.Error()))
+	}
+	state, deletion := "finished", f.deletionDate()
+	switch _, err := os.Lstat(f.moved()); {
+	case errors.Is(err, fs.ErrNotExist):
+		state = "missing"
+	case !f.record.RemovalFinished:
+		state, deletion = "unfinished", "never"
+	case e.hasExpired(f):
+		state = "expired"
+	}
+	return fmt.Sprintf(row, printable(name), state, deletion, printable(f.record.Original))
+}
+
+// RestoreSetAside restores an unfinished entry too: the removal lock shows that no removal is
+// still running, and the move cannot overwrite what a worktree that survived holds.
+func (e *Env) RestoreSetAside(out io.Writer, name string) error {
+	if name != filepath.Base(name) || name == "." || name == ".." {
+		return fmt.Errorf("%q is not the name of a set-aside entry; wk gc set-aside lists them", name)
+	}
+	lock, err := takeRemovalLock(e.Repo.Primary)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+	f, err := e.restorable(filepath.Join(e.setAsideDir(), name))
+	if err != nil {
+		return fmt.Errorf("nothing restored from %s: %w", printable(name), err)
+	}
+	if err := f.putBack(); err != nil {
+		return fmt.Errorf("restoring %s to %s: %w", printable(name), printable(f.record.Original), err)
+	}
+	_, err = fmt.Fprintf(out, "restored %s from set-aside %s\n", printable(f.record.Original), printable(name))
+	return err
+}
+
+func (e *Env) restorable(entry string) (setAsideFolder, error) {
+	info, err := os.Lstat(entry)
+	if err != nil {
+		return setAsideFolder{}, err
+	}
+	if !info.IsDir() {
+		return setAsideFolder{}, errors.New("it is not a directory")
+	}
+	f, err := e.readSetAside(entry)
+	if err != nil {
+		return setAsideFolder{}, fmt.Errorf("its record cannot be used: %w", err)
+	}
+	if _, err := os.Lstat(f.moved()); err != nil {
+		return setAsideFolder{}, fmt.Errorf("its folder cannot be read: %w", err)
+	}
+	return f, e.refuseRestoreTarget(f.record.Original)
+}
+
+// refuseRestoreTarget does not require the path to be in a worktree: the worktree is usually
+// gone, and workspaces can live outside the main checkout.
+func (e *Env) refuseRestoreTarget(original string) error {
+	if slices.Contains(strings.Split(original, string(filepath.Separator)), ".git") {
+		return fmt.Errorf("its original path %s is in a git directory", printable(original))
+	}
+	common, err := commonDir(e.Repo.Primary)
+	if err != nil {
+		return err
+	}
+	for _, dir := range []string{common, e.State} {
+		inside, err := isInside(original, dir)
+		if err != nil {
+			return err
+		}
+		if inside {
+			return fmt.Errorf("its original path %s is inside %s", printable(original), dir)
+		}
+	}
+	return nil
+}
