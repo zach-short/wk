@@ -746,29 +746,13 @@ The tests build throwaway git repositories, stub launchd, never fork a pool fill
 
 ## Release
 
-A release is a tag on `main`. Run the gates first, because the release workflow runs none of them and nothing else checks a push:
+A release is a signed build of a tag on `main`, made on the owner's Mac. The version is the tag without its `v`:
 
 ```bash
-GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l cmd internal)" && go vet ./... && go test -race -count=1 ./... && golangci-lint run ./...'
+scripts/publish.sh 1.2.3
 ```
 
-Then tag and push. The version is the tag without its `v`:
-
-```bash
-git tag -a v0.1.3 -m "wk v0.1.3" && git push origin v0.1.3
-```
-
-The tag starts `.github/workflows/release.yml`, which takes about a minute. It builds the darwin arm64 and amd64 binaries with the version set through `-ldflags "-X main.version=<version>"`, publishes them and a `checksums.txt` as the tag's GitHub release, and writes `Formula/wk.rb` in [zach-short/homebrew-tap](https://github.com/zach-short/homebrew-tap) with the new URLs and SHA-256 sums. It pushes to the tap with a write deploy key of that repository, kept in this repository as the `TAP_DEPLOY_KEY` secret. Watch the run and read the formula it wrote:
-
-```bash
-gh run list -R zach-short/wk -L 1
-```
-
-```bash
-gh api repos/zach-short/homebrew-tap/contents/Formula/wk.rb -q .content | base64 -d
-```
-
-Users then get the release with `brew update && brew upgrade wk`. A failed run leaves the tap at the last release. Fix the cause, delete the release and the tag (`gh release delete v0.1.3 --cleanup-tag`), and push the tag again.
+The script stops unless `main` is clean and equals `origin/main`. It runs the gates, tags, runs `scripts/release.sh` (signed darwin arm64 and amd64 binaries, `checksums.txt`, the GitHub release and `Formula/wk.rb` in [zach-short/homebrew-tap](https://github.com/zach-short/homebrew-tap)), upgrades this Mac's wk and checks its version. Other Macs get the release with `brew update && brew upgrade wk`. If it fails after the tag, correct the cause and run it again with the same version.
 
 ## Provenance
 

@@ -2,22 +2,25 @@
 
 This file answers: how does a change reach the installed wk, and what is the history of that path?
 
-## Current steps (2026-12-07)
+## Current steps (2026-12-25)
 
-Run the gates (`docs/agents/gates.md`), tag, push the tag, then run `scripts/release.sh X.Y.Z` on
-the owner's Mac. The script signs with the Developer ID certificate in the keychain, which the one
-gc agent needs to survive an upgrade. There is one gc agent, `com.github.zach-short.wk.gc`, for
-every scheduled repository.
+After a change lands on `main` and passes its reviews, run this on the Mac mini, without asking:
 
 ```bash
-git tag -a vX.Y.Z -m "wk vX.Y.Z"
-git push origin vX.Y.Z
+scripts/publish.sh X.Y.Z
 ```
 
+It runs the gates, tags, runs `scripts/release.sh`, upgrades this Mac's wk and checks the version.
+Raise the minor number for a new feature and the patch number for a repair. A change that ships
+nothing in the binary needs no release. The MacBook gets it with `brew upgrade wk`.
+
+`scripts/release.sh` signs with the Developer ID certificate in the keychain, which the one gc
+agent needs to survive an upgrade. There is one gc agent, `com.github.zach-short.wk.gc`, for every
+scheduled repository.
+
 The installed wk is the Homebrew release at `/opt/homebrew/bin/wk`, and every project's hooks and
-gc agent run `/opt/homebrew/opt/wk/bin/wk`. A tag ships; `brew upgrade wk` installs it. Do not
-`go install ./cmd/wk` again: `~/go/bin` comes first on `PATH` and would hide the release. Never
-release with a tag alone: run `scripts/release.sh`.
+gc agent run `/opt/homebrew/opt/wk/bin/wk`. Do not `go install ./cmd/wk` again: `~/go/bin` comes
+first on `PATH` and would hide the release.
 
 ## History
 

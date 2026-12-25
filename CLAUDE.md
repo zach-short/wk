@@ -48,9 +48,8 @@ output. Details: `docs/agents/gates.md`.
 
 - Run `go install ./cmd/wk`. Every wk project's hooks and gc agent run
   `/opt/homebrew/opt/wk/bin/wk`; `~/go/bin` is first on `PATH` and would hide the release.
-- Release with a tag alone. Merged is not shipped: run the gates, tag, push the tag, then run
-  `scripts/release.sh X.Y.Z` on the owner's Mac (it signs; the Homebrew tap formula is
-  `zach-short/homebrew-tap`). `brew upgrade wk` installs it. Steps: `docs/agents/release.md`.
+- Release with a tag alone, or leave a landed change unreleased. After a reviewed landing, run
+  `scripts/publish.sh X.Y.Z` on the Mac mini without asking. Steps: `docs/agents/release.md`.
 - Point a test or a manual `wk gc --apply` at a real repository. Use `internal/testrepo` fixtures.
 - Add a byte-copy fallback for non-APFS systems. The refusal is the design
   (`internal/clone/clone_other.go`).
