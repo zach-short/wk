@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -43,6 +44,7 @@ func (e *Env) shape(sparse bool) string {
 
 type slotEntry struct {
 	path   string
+	branch string
 	marker string
 	slot   poolSlot
 }
@@ -230,6 +232,10 @@ func (e *Env) prunePool() (sparse, need bool, err error) {
 			ready[s.slot.Sparse]++
 			continue
 		}
+		if use := slotUse(s); use != "" {
+			e.say("pool: keeping %s: %s", e.display(s.path), use)
+			continue
+		}
 		e.say("pool: removing %s: %s", e.display(s.path), why)
 		if err := e.removeSlot(s); err != nil {
 			return false, false, err
@@ -257,6 +263,34 @@ func (e *Env) holdsItsHead(s slotEntry) bool {
 		return false
 	}
 	return true
+}
+
+func slotUse(s slotEntry) string {
+	if s.branch != "" {
+		return "it is on branch " + s.branch
+	}
+	if _, err := os.Lstat(filepath.Join(filepath.Dir(s.marker), "index")); errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+	dirty, err := gitx.DirtyPaths(s.path)
+	if err != nil {
+		return "git could not list its changes: " + err.Error()
+	}
+	copied := readCopied(s.path)
+	work := 0
+	for _, rel := range dirty {
+		file := filepath.Join(s.path, filepath.FromSlash(rel))
+		if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if unchanged, err := copied.unchanged(file, rel); err != nil || !unchanged {
+			work++
+		}
+	}
+	if work > 0 {
+		return "it has " + count(work, "changed path", "changed paths")
+	}
+	return ""
 }
 
 func (e *Env) removeSlot(s slotEntry) error {
@@ -367,7 +401,7 @@ func (e *Env) slots() ([]slotEntry, error) {
 		if json.Unmarshal(data, &s) != nil {
 			s = poolSlot{State: "unreadable"}
 		}
-		out = append(out, slotEntry{path: w.Path, marker: marker, slot: s})
+		out = append(out, slotEntry{path: w.Path, branch: w.Branch, marker: marker, slot: s})
 	}
 	return out, nil
 }

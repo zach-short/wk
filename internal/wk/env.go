@@ -1,6 +1,8 @@
 package wk
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -173,6 +175,7 @@ func (e *Env) inPrimary(rel string) string {
 // (.env) and generated declarations; they are read and written inside this process and never
 // printed, because a session that reads a .env file is refused by the auto-mode classifier.
 func (e *Env) copyFiles(root string) error {
+	copied := readCopied(root)
 	for _, rel := range e.Cfg.Template.CopyFiles {
 		src := e.inPrimary(rel)
 		info, err := os.Stat(src)
@@ -184,31 +187,37 @@ func (e *Env) copyFiles(root string) error {
 			return err
 		}
 		dst := filepath.Join(root, filepath.FromSlash(rel))
-		if err := copyFile(src, dst, info.Mode().Perm()); err != nil {
+		sum, err := copyFile(src, dst, info.Mode().Perm())
+		if err != nil {
 			return fmt.Errorf("copy %s: %w", rel, err)
 		}
+		copied[copiedKey(rel)] = sum
 	}
-	return nil
+	if len(copied) == 0 {
+		return nil
+	}
+	return writeCopied(root, copied)
 }
 
-func copyFile(src, dst string, perm os.FileMode) error {
+func copyFile(src, dst string, perm os.FileMode) (string, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() { _ = in.Close() }()
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+		return "", err
 	}
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	hash := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(out, hash), in); err != nil {
 		_ = out.Close()
-		return err
+		return "", err
 	}
-	return out.Close()
+	return hex.EncodeToString(hash.Sum(nil)), out.Close()
 }
 
 func (e *Env) runCommands(root string, cmds []config.Command, extraEnv map[string]string) error {

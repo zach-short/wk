@@ -37,10 +37,19 @@ func output(dir string, args ...string) ([]byte, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+		return nil, &commandError{text: fmt.Sprintf("git %s: %s", strings.Join(args, " "), msg), cause: err}
 	}
 	return stdout.Bytes(), nil
 }
+
+type commandError struct {
+	text  string
+	cause error
+}
+
+func (e *commandError) Error() string { return e.text }
+
+func (e *commandError) Unwrap() error { return e.cause }
 
 type Repo struct {
 	Primary   string
@@ -179,6 +188,15 @@ func Untracked(dir string) ([]string, error) {
 // entry with a trailing slash, so git does not list what is inside node_modules.
 func Ignored(dir string) ([]string, error) {
 	return nulList(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+}
+
+func IsIgnored(dir, rel string) (bool, error) {
+	_, err := output(dir, "check-ignore", "--quiet", "--", "./"+rel)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // OnlyUntracked says whether every change git status sees in dir is an untracked file: the

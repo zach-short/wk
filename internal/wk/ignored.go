@@ -9,7 +9,9 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/zach-short/wk/internal/gitx"
 )
@@ -21,6 +23,11 @@ var cacheDirNames = map[string]bool{
 	".cache": true, ".turbo": true, ".parcel-cache": true, ".vite": true, ".gradle": true,
 	"__pycache__": true, ".pytest_cache": true, ".mypy_cache": true, ".ruff_cache": true, ".tox": true,
 	"coverage": true, ".nyc_output": true,
+	".open-next": true, ".swc": true, "test-results": true, "playwright-report": true,
+}
+
+var ambiguousCacheDirNames = map[string]bool{
+	"build": true, "dist": true, "target": true, "coverage": true, "venv": true, ".cache": true, ".output": true,
 }
 
 var cacheFilePatterns = []string{".DS_Store", "*.pyc", "*.tsbuildinfo", ".eslintcache", "next-env.d.ts"}
@@ -32,8 +39,16 @@ func (e *Env) ignoredHolds(wt string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	listed := make(map[string]bool, len(ignored))
+	for _, entry := range ignored {
+		listed[entry] = true
+	}
+	copied := readCopied(wt)
 	var holds []string
 	for _, entry := range ignored {
+		if underListedDir(entry, listed) {
+			continue
+		}
 		err := filepath.WalkDir(filepath.Join(wt, filepath.FromSlash(entry)), func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -43,17 +58,17 @@ func (e *Env) ignoredHolds(wt string) ([]string, error) {
 				return err
 			}
 			rel = filepath.ToSlash(rel)
+			cache, err := e.isCache(wt, rel, d)
 			switch {
-			case e.isCache(rel, d):
-				if d.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			case d.IsDir():
+			case err != nil:
+				return err
+			case cache && d.IsDir():
+				return fs.SkipDir
+			case cache || d.IsDir():
 				return nil
 			}
-			same, err := sameAsPrimary(p, e.inPrimary(rel), d.Type())
-			if err != nil || same {
+			safe, err := e.survivesRemoval(copied, p, rel, d.Type())
+			if err != nil || safe {
 				return err
 			}
 			holds = append(holds, rel)
@@ -72,19 +87,61 @@ func (e *Env) ignoredHolds(wt string) ([]string, error) {
 	return holds, nil
 }
 
-func (e *Env) isCache(rel string, d fs.DirEntry) bool {
-	if slices.ContainsFunc(e.Cfg.Template.CloneDirs, func(dir string) bool { return path.Clean(filepath.ToSlash(dir)) == rel }) {
-		return true
-	}
-	if d.IsDir() || d.Type()&fs.ModeSymlink != 0 {
-		if cacheDirNames[d.Name()] {
+func underListedDir(entry string, listed map[string]bool) bool {
+	for dir := path.Dir(strings.TrimSuffix(entry, "/")); dir != "."; dir = path.Dir(dir) {
+		if listed[dir+"/"] {
 			return true
 		}
+	}
+	return false
+}
+
+func (e *Env) isCache(wt, rel string, d fs.DirEntry) (bool, error) {
+	if slices.ContainsFunc(e.Cfg.Template.CloneDirs, func(dir string) bool { return path.Clean(filepath.ToSlash(dir)) == rel }) {
+		return true, nil
+	}
+	dirOrLink := d.IsDir() || d.Type()&fs.ModeSymlink != 0
+	switch {
+	case dirOrLink && ambiguousCacheDirNames[d.Name()]:
+		return ignoredItself(wt, rel)
+	case dirOrLink && cacheDirNames[d.Name()]:
+		return true, nil
 	}
 	return !d.IsDir() && slices.ContainsFunc(cacheFilePatterns, func(pattern string) bool {
 		matched, _ := path.Match(pattern, d.Name())
 		return matched
-	})
+	}), nil
+}
+
+func ignoredItself(wt, rel string) (bool, error) {
+	if parent := path.Dir(rel); parent != "." {
+		if inherited, err := gitx.IsIgnored(wt, parent); err != nil || inherited {
+			return false, err
+		}
+	}
+	return gitx.IsIgnored(wt, rel)
+}
+
+func (e *Env) survivesRemoval(copied copiedFiles, file, rel string, kind fs.FileMode) (bool, error) {
+	if kind.IsRegular() {
+		if unchanged, err := copied.unchanged(file, rel); err != nil || unchanged {
+			return unchanged, err
+		}
+	}
+	inMain, err := e.hasOwnParentInPrimary(rel)
+	if err != nil || !inMain {
+		return false, err
+	}
+	return sameAsPrimary(file, e.inPrimary(rel), kind)
+}
+
+func (e *Env) hasOwnParentInPrimary(rel string) (bool, error) {
+	parent := filepath.FromSlash(path.Dir(rel))
+	resolved, err := filepath.EvalSymlinks(filepath.Join(e.Repo.Primary, parent))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return resolved == filepath.Join(physical(e.Repo.Primary), parent), err
 }
 
 func sameAsPrimary(file, primary string, kind fs.FileMode) (bool, error) {
@@ -148,8 +205,19 @@ func sameBytes(a, b string) (same bool, err error) {
 	}
 }
 
+func printable(text string) string {
+	if strings.ContainsFunc(text, unicode.IsControl) {
+		return strconv.Quote(text)
+	}
+	return text
+}
+
 func ignoredReason(holds []string) string {
-	shown := strings.Join(holds[:min(len(holds), namedIgnoredLimit)], ", ")
+	names := make([]string, min(len(holds), namedIgnoredLimit))
+	for i := range names {
+		names[i] = printable(holds[i])
+	}
+	shown := strings.Join(names, ", ")
 	if len(holds) > namedIgnoredLimit {
 		shown += " and more"
 	}

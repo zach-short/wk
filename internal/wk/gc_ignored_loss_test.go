@@ -1,0 +1,189 @@
+package wk
+
+import (
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/zach-short/wk/internal/testrepo"
+)
+
+func link(t *testing.T, target, name string) {
+	t.Helper()
+	if err := os.Symlink(target, name); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGCKeepsAFileThatMainReachesThroughASymlinkedDirectory(t *testing.T) {
+	f, e, dir := ignoring(t, "notes")
+	writeIn(t, dir, "notes/only.md", "only here\n")
+	link(t, filepath.Join(dir, "notes"), filepath.Join(f.Repo, "notes"))
+	expect(t, e, dir, Kept, "would lose ignored files: notes/only.md")
+	apply(t, e)
+	assertStays(t, dir)
+}
+
+func TestGCKeepsAnAmbiguousCacheNameThatIsNotIgnoredItself(t *testing.T) {
+	for name, tc := range map[string]struct {
+		patterns []string
+		rel      string
+	}{
+		"inside an ignored directory":     {[]string{"scratch/"}, "scratch/build/plan.md"},
+		"inside one, both names matched":  {[]string{"scratch/", "build/"}, "scratch/build/plan.md"},
+		"listed for its ignored contents": {[]string{"*.md"}, "scratch/build/plan.md"},
+		"self-ignoring":                   {nil, "scratch/dist/plan.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, e, dir := ignoring(t, tc.patterns...)
+			writeIn(t, dir, tc.rel, "only here\n")
+			if tc.patterns == nil {
+				writeIn(t, dir, "scratch/dist/.gitignore", "*\n")
+			}
+			expect(t, e, dir, Kept, "would lose ignored files: ")
+		})
+	}
+}
+
+func TestGCSkipsAnIgnoredCacheDirectory(t *testing.T) {
+	_, e, dir := ignoring(t, "build/", ".open-next/", ".swc/", "test-results/", "playwright-report/")
+	for _, rel := range []string{"fresh/build/out.js", "web/.open-next/w.js", ".swc/plugin", "test-results/r.json", "playwright-report/index.html"} {
+		writeIn(t, dir, rel, "built\n")
+	}
+	expect(t, e, dir, Removable, "clean and idle")
+}
+
+func TestGCStillKeepsNamesThatCanHoldData(t *testing.T) {
+	for _, name := range []string{".wrangler", ".vercel", "bin", "out", "tmp"} {
+		t.Run(name, func(t *testing.T) {
+			_, e, dir := ignoring(t, name+"/")
+			writeIn(t, dir, name+"/data", "only here\n")
+			expect(t, e, dir, Kept, "would lose ignored files: "+name+"/data")
+		})
+	}
+}
+
+func TestGCTreatsAnUnchangedCopyAsNothingToLose(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, f testrepo.Fixture){
+		"main changed": func(t *testing.T, f testrepo.Fixture) { writeIn(t, f.Repo, ".env", "SECRET=rotated\n") },
+		"main removed": func(t *testing.T, f testrepo.Fixture) {
+			if err := os.Remove(filepath.Join(f.Repo, ".env")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"main is a symlink": func(*testing.T, testrepo.Fixture) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, e, dir := ignoring(t)
+			if name == "main is a symlink" {
+				real := filepath.Join(f.Root, "shared.env")
+				writeIn(t, f.Root, "shared.env", "SECRET=shared\n")
+				if err := os.Remove(filepath.Join(f.Repo, ".env")); err != nil {
+					t.Fatal(err)
+				}
+				link(t, real, filepath.Join(f.Repo, ".env"))
+			}
+			if err := e.copyFiles(dir); err != nil {
+				t.Fatal(err)
+			}
+			change(t, f)
+			expect(t, e, dir, Removable, "clean and idle")
+			writeIn(t, dir, ".env", "SECRET=edited-here\n")
+			expect(t, e, dir, Kept, "would lose ignored files: .env")
+		})
+	}
+}
+
+func TestGCUsesTheMainCheckoutWhenTheCopyRecordIsUnreadable(t *testing.T) {
+	f, e, dir := ignoring(t)
+	if err := e.copyFiles(dir); err != nil {
+		t.Fatal(err)
+	}
+	writeIn(t, f.Repo, ".env", "SECRET=rotated\n")
+	gd, err := privateGitDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeIn(t, gd, copiedRecordName, "{")
+	expect(t, e, dir, Kept, "would lose ignored files: .env")
+}
+
+func TestIgnoredReasonsDoNotRepeatOrBreakLines(t *testing.T) {
+	_, e, dir := ignoring(t, "*.local", "build/")
+	writeIn(t, dir, "fresh/build/o", "built\n")
+	writeIn(t, dir, "fresh/deep/x.local", "x\n")
+	writeIn(t, dir, "a\nremovable.local", "x\n")
+	j := expect(t, e, dir, Kept, `"a\nremovable.local", fresh/deep/x.local`)
+	reasons := strings.Join(j.Reasons, "; ")
+	if strings.Count(reasons, "x.local") != 1 || strings.Contains(reasons, "\n") {
+		t.Fatalf("reasons = %q", reasons)
+	}
+}
+
+func TestRemoveDeadRefusalNamesTheReasons(t *testing.T) {
+	_, e, dir := ignoring(t)
+	writeIn(t, dir, ".env", "SECRET=only-here\n")
+	err := e.RemoveDead(io.Discard, dir)
+	if err == nil || !strings.Contains(err.Error(), "ignored files: .env") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestWorktreeRemoveKeepsACleanWorktreeWithIgnoredFiles(t *testing.T) {
+	f, _, dir := ignoring(t)
+	writeIn(t, dir, ".env", "SECRET=only-here\n")
+	_, err := WorktreeRemove(f.Home, removeInput(t, dir))
+	if err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), ".env") || strings.Contains(err.Error(), "only-here") {
+		t.Fatalf("err = %v", err)
+	}
+	assertStays(t, dir)
+
+	writeIn(t, dir, "web/scratch.ts", "discarded\n")
+	if _, err := WorktreeRemove(f.Home, removeInput(t, dir)); err != nil {
+		t.Fatal(err)
+	}
+	assertGone(t, f, dir)
+}
+
+func TestWorktreeRemoveKeepsACleanWorktreeWhenTheCheckFails(t *testing.T) {
+	f, _, dir := ignoring(t, "locked/")
+	writeIn(t, dir, "locked/file", "x\n")
+	locked := filepath.Join(dir, "locked")
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	_, err := WorktreeRemove(f.Home, removeInput(t, dir))
+	if err == nil || !strings.Contains(err.Error(), dir) || !strings.Contains(err.Error(), "could not be checked") {
+		t.Fatalf("err = %v", err)
+	}
+	assertStays(t, dir)
+}
+
+func TestFillKeepsAStaleSlotThatIsInUse(t *testing.T) {
+	for name, use := range map[string]func(t *testing.T, f testrepo.Fixture, slot string){
+		"on a branch": func(t *testing.T, _ testrepo.Fixture, slot string) {
+			testrepo.Git(t, slot, "switch", "--quiet", "-c", "someone")
+		},
+		"changed path": func(t *testing.T, _ testrepo.Fixture, slot string) { writeIn(t, slot, "web/half.ts", "half\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := testrepo.New(t)
+			var log bytes.Buffer
+			e := openPool(t, f, &log, 1, 0)
+			mustFill(t, e)
+			slot := slotsOf(t, e)[0].path
+			use(t, f, slot)
+			e.Cfg.Pool.Size = 0
+			e.Cfg.Pool.SparseSize = 1
+			mustFill(t, e)
+			assertStays(t, slot)
+			if !strings.Contains(log.String(), "pool: keeping") {
+				t.Fatalf("log:\n%s", log.String())
+			}
+		})
+	}
+}

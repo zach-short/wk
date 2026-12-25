@@ -182,7 +182,7 @@ func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
 		keep("%s", count(work, "changed path", "changed paths"))
 	}
 	if holds, err := e.ignoredHolds(w.Path); err != nil {
-		keep("its ignored files could not be checked: %v", err)
+		keep("its ignored files could not be checked: %s", printable(err.Error()))
 	} else if len(holds) > 0 {
 		keep("%s", ignoredReason(holds))
 	}
@@ -495,7 +495,7 @@ func (e *Env) RemoveDead(out io.Writer, path string) error {
 		_, _ = fmt.Fprintf(out, "pruned %s: its directory was gone\n", e.display(path))
 		return nil
 	default:
-		return fmt.Errorf("%s is %s, not dead, so it is kept", e.display(path), j.Verdict)
+		return fmt.Errorf("%s is %s, not dead, so it is kept: %s", e.display(path), j.Verdict, strings.Join(j.Reasons, "; "))
 	}
 }
 
