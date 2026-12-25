@@ -52,15 +52,11 @@ func refuseInitializedSubmodule(wt string) error {
 	if len(modules) > 0 {
 		return errors.New("it has had a submodule initialized, and removing it would delete that submodule's git data")
 	}
-	staged, err := gitx.Run(wt, "ls-files", "--stage", "-z")
+	submodules, err := submodulePaths(wt)
 	if err != nil {
 		return err
 	}
-	for _, entry := range strings.Split(staged, "\x00") {
-		info, rel, _ := strings.Cut(entry, "\t")
-		if !strings.HasPrefix(info, "160000 ") {
-			continue
-		}
+	for _, rel := range submodules {
 		switch _, err := os.Lstat(filepath.Join(wt, filepath.FromSlash(rel), ".git")); {
 		case err == nil:
 			return fmt.Errorf("its submodule %s is initialized, and wk cannot check the ignored files in it", printable(rel))
@@ -71,11 +67,147 @@ func refuseInitializedSubmodule(wt string) error {
 	return nil
 }
 
+func submodulePaths(wt string) ([]string, error) {
+	staged, err := gitx.Run(wt, "ls-files", "--stage", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range strings.Split(staged, "\x00") {
+		if info, rel, _ := strings.Cut(entry, "\t"); strings.HasPrefix(info, "160000 ") {
+			paths = append(paths, rel)
+		}
+	}
+	return paths, nil
+}
+
+func refuseFilesInSubmoduleFolders(wt string) error {
+	submodules, err := submodulePaths(wt)
+	if err != nil {
+		return err
+	}
+	for _, rel := range submodules {
+		entries, err := os.ReadDir(filepath.Join(wt, filepath.FromSlash(rel)))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("the folder of its submodule %s holds files that git does not list", printable(rel))
+		}
+	}
+	return nil
+}
+
+func refuseUse(wt string, refuseHead func(head string) error) error {
+	if branch, err := gitx.Run(wt, "symbolic-ref", "-q", "--short", "HEAD"); err == nil {
+		return errors.New("it is on branch " + branch)
+	}
+	head, err := gitx.Commit(wt, "HEAD")
+	if err != nil {
+		return errors.New("its HEAD cannot be read")
+	}
+	if err := refuseHead(head); err != nil {
+		return err
+	}
+	if err := ensureIndex(wt); err != nil {
+		return fmt.Errorf("its changes could not be checked: %w", err)
+	}
+	return refuseChanges(wt)
+}
+
+// ensureIndex gives a worktree whose checkout stopped early the index of its HEAD, because git
+// cannot tell a file someone added from a checked-out one without it. It writes no file in the
+// worktree itself.
+func ensureIndex(wt string) error {
+	gd, err := privateGitDir(wt)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(gd, "index")); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	_, err = gitx.Run(wt, "read-tree", "HEAD")
+	return err
+}
+
+func refuseChanges(wt string) error {
+	staged, err := gitx.Staged(wt)
+	if err != nil {
+		return fmt.Errorf("git could not list its staged changes: %w", err)
+	}
+	if len(staged) > 0 {
+		return errors.New("it has " + count(len(staged), "staged path", "staged paths"))
+	}
+	dirty, err := gitx.DirtyPaths(wt)
+	if err != nil {
+		return fmt.Errorf("git could not list its changes: %w", err)
+	}
+	copied := readCopied(wt)
+	work := 0
+	for _, rel := range dirty {
+		file := filepath.Join(wt, filepath.FromSlash(rel))
+		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if unchanged, err := copied.unchanged(file, rel); err != nil || !unchanged {
+			work++
+		}
+	}
+	if work > 0 {
+		return errors.New("it has " + count(work, "changed path", "changed paths"))
+	}
+	return nil
+}
+
+// forceRemoveSparingData removes a worktree wk made for itself. It needs --force for the
+// copies and deletions wk left there, so it first applies the protections gc applies, and
+// returns an error with the worktree still in place when one holds. The caller holds the
+// removal lock, and refuseHead says why the detached HEAD may hold a commit nothing else has.
+func (e *Env) forceRemoveSparingData(wt string, refuseHead func(head string) error) error {
+	if err := refuseUse(wt, refuseHead); err != nil {
+		return err
+	}
+	if err := refuseInitializedSubmodule(wt); err != nil {
+		return err
+	}
+	if err := refuseFilesInSubmoduleFolders(wt); err != nil {
+		return err
+	}
+	ignored, err := e.ignoredContent(wt)
+	if err != nil {
+		return fmt.Errorf("its ignored files could not be checked: %s", printable(err.Error()))
+	}
+	if len(ignored.holds) > 0 {
+		return errors.New(ignoredReason(ignored.holds))
+	}
+	moved, err := e.setAsideAll(wt, ignored.foldersToMove)
+	if err != nil {
+		return err
+	}
+	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", "--force", wt); err != nil {
+		return errors.Join(fmt.Errorf("git worktree remove failed: %w", err), putBack(moved))
+	}
+	moved, unmarked := markRemovalFinished(moved)
+	if unmarked != nil {
+		e.say("%v", unmarked)
+	}
+	for _, f := range moved {
+		e.say("%s", f.notice())
+	}
+	return nil
+}
+
 func isInside(path, dir string) (bool, error) {
 	target, err := os.Stat(dir)
 	if err != nil {
 		return false, err
 	}
+	return anyExistingParent(path, func(_ string, info os.FileInfo) bool { return os.SameFile(info, target) })
+}
+
+// anyExistingParent tests each existing directory above path, and path itself, with symlinks
+// resolved.
+func anyExistingParent(path string, test func(dir string, info os.FileInfo) bool) (bool, error) {
 	existing := path
 	for {
 		if _, err := os.Stat(existing); err == nil {
@@ -94,7 +226,7 @@ func isInside(path, dir string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if os.SameFile(info, target) {
+		if test(resolved, info) {
 			return true, nil
 		}
 		if filepath.Dir(resolved) == resolved {

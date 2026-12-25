@@ -192,32 +192,25 @@ func (e *Env) copyFiles(root string) error {
 			return fmt.Errorf("copy %s: %w", rel, err)
 		}
 		copied[copiedKey(rel)] = sum
+		if err := writeCopied(root, copied); err != nil {
+			return err
+		}
 	}
-	if len(copied) == 0 {
-		return nil
-	}
-	return writeCopied(root, copied)
+	return nil
 }
 
+// copyFile reads all of src before it touches dst, so a source that cannot be read leaves no
+// empty file that looks like an edited copy.
 func copyFile(src, dst string, perm os.FileMode) (string, error) {
-	in, err := os.Open(src)
+	data, err := os.ReadFile(src)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = in.Close() }()
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return "", err
 	}
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
-	if err != nil {
-		return "", err
-	}
-	hash := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(out, hash), in); err != nil {
-		_ = out.Close()
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), out.Close()
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), os.WriteFile(dst, data, perm)
 }
 
 func (e *Env) runCommands(root string, cmds []config.Command, extraEnv map[string]string) error {

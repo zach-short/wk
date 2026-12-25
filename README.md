@@ -7,7 +7,7 @@ brew install zach-short/tap/wk
 wk version
 ```
 
-Run `wk setup` in your repository to configure it. Use `wk viz` to see which worktrees are active and which are ready for cleanup.
+Run `wk setup` in your repository to configure it. `wk register` shows which setup steps a repository lacks, and `wk register --apply` runs them. Use `wk viz` to see which worktrees are active and which are ready for cleanup.
 
 ![Worktrees grouped around the base branch](docs/images/wk-hive.png)
 

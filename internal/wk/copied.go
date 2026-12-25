@@ -46,6 +46,32 @@ func writeCopied(wt string, copied copiedFiles) error {
 	return os.Rename(record+".tmp", record)
 }
 
+// recordCopiesAgain is for a slot whose post-clone commands ran: they may rewrite a copied file,
+// and without a new hash every such slot would look edited.
+func recordCopiesAgain(wt string) error {
+	copied := readCopied(wt)
+	for rel := range copied {
+		file := filepath.Join(wt, filepath.FromSlash(rel))
+		info, err := os.Lstat(file)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if copied[rel], err = hashFile(file); err != nil {
+			return err
+		}
+	}
+	if len(copied) == 0 {
+		return nil
+	}
+	return writeCopied(wt, copied)
+}
+
 func (c copiedFiles) unchanged(file, rel string) (bool, error) {
 	want, ok := c[rel]
 	if !ok {

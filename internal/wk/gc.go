@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -155,7 +156,7 @@ func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
 	if live := procs.In(s.procs, dir); len(live) > 0 {
 		keep("a process is working in it: %s", procList(live))
 	}
-	dirty, dirtyErr := gitx.DirtyPaths(w.Path)
+	dirty, dirtyErr := changedOrStaged(w.Path)
 	j.Dirty = len(dirty)
 	if dirtyErr == nil {
 		j.held, j.base = heldByBase(w.Path, s.base, dirty), s.base
@@ -209,6 +210,22 @@ func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
 		j.Reasons = reasons
 	}
 	return j
+}
+
+// changedOrStaged adds the staged paths, because git worktree remove refuses them and DirtyPaths
+// does not show one such as a staged pointer of a submodule set to ignore = all.
+func changedOrStaged(wt string) ([]string, error) {
+	dirty, err := gitx.DirtyPaths(wt)
+	if err != nil {
+		return nil, err
+	}
+	staged, err := gitx.Staged(wt)
+	if err != nil {
+		return nil, err
+	}
+	all := append(dirty, staged...)
+	slices.Sort(all)
+	return slices.Compact(all), nil
 }
 
 // heldByBase is the held list for judge: every changed path, when git status sees nothing but

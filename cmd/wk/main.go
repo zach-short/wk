@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,9 +35,12 @@ const usage = `usage:
   wk [--repo <absolute dir>]
   wk [--repo <absolute dir>] setup --yes [--print]
   wk [--repo <absolute dir>] init
+  wk [--repo <absolute dir>] register [--apply]
   wk [--repo <absolute dir>] template refresh
   wk [--repo <absolute dir>] new <row> [--sparse|--full]
   wk [--repo <absolute dir>] gc [--apply|--json]
+  wk [--repo <absolute dir>] gc set-aside
+  wk [--repo <absolute dir>] gc restore <entry>
   wk [--repo <absolute dir>] gc schedule install|uninstall
   wk gc scheduled
   wk doctor [--coverage] [--json]
@@ -90,12 +94,18 @@ wk gc lists every worktree with its verdict, then every orphan branch gc owns, a
 nothing; --apply removes the removable worktrees and deletes the removable branches; --json
 prints the worktree verdicts as one JSON document for tools. wk gc also prints one line when
 the launchd agent is loaded and its last exit code is not 0.
+Removing a workspace moves folders that may hold data to $WK_HOME/<repo>/set-aside, and
+wk gc --apply deletes them after 14 days. wk gc set-aside lists each entry with its state,
+deletion date and original path. wk gc restore <entry> moves one folder back. It overwrites
+nothing, and keeps the entry when it fails.
 wk gc schedule install adds the repository to the one launchd agent, which runs wk gc scheduled
 every gc.apply_interval_minutes (the shortest of the repositories'); wk gc scheduled runs
 gc --apply in each of them. A repository whose folder has been gone for 7 days of passes loses
 its scheduled file; its config and state stay. uninstall takes the repository out, and deletes
 the agent with the last one; --repo may name a folder that is gone.
 
+wk register names the steps of wk init that this repository still lacks (config, template,
+hooks, schedule) and changes nothing; with --apply it runs only those steps.
 wk doctor prints one row for each $WK_HOME/<repo>.toml: the main checkout, whether that folder
 exists, whether the four hooks are installed, whether it is scheduled, the template's last
 refresh, the last hook call and whether a slots file exists. Then it names the fix for each
@@ -232,6 +242,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runSetupYes(home, repoDir, rest[1:], stdout, stderr)
 	case rest[0] == "init":
 		return runInit(home, repoDir, rest[1:], stdout, stderr)
+	case rest[0] == "register":
+		return runRegister(home, repoDir, rest[1:], stdout, stderr)
 	case len(rest) == 2 && rest[0] == "template" && rest[1] == "refresh":
 		env, err := wk.Open(home, repoDir, stderr)
 		if err != nil {
@@ -757,12 +769,19 @@ func realLaunchd() (wk.Launchd, error) {
 	}, nil
 }
 
+// restoreEntry has a NUL byte, which no argument can hold, so only runGC sets it.
+const restoreEntry = "restore\x00"
+
 func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	what := strings.Join(args, " ")
+	entry := ""
+	if len(args) == 2 && args[0] == "restore" {
+		what, entry = restoreEntry, args[1]
+	}
 	switch what {
 	case "scheduled":
 		return fail(stderr, wk.GCScheduled(home, time.Now(), stdout), exitError)
-	case "", "--apply", "--json", "schedule install", "schedule uninstall":
+	case "", "--apply", "--json", "set-aside", restoreEntry, "schedule install", "schedule uninstall":
 	default:
 		return fail(stderr, fmt.Errorf("unexpected arguments to wk gc: %q", what), exitUsage)
 	}
@@ -786,6 +805,10 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, env.GCApply(stdout), exitError)
 	case "--json":
 		return fail(stderr, env.GCJSON(stdout), exitError)
+	case "set-aside":
+		return fail(stderr, env.ListSetAside(stdout), exitError)
+	case restoreEntry:
+		return fail(stderr, env.RestoreSetAside(stdout, entry), exitError)
 	}
 	l, err := launchd()
 	if err != nil {
@@ -915,7 +938,7 @@ func runInit(home, repoDir string, args []string, stdout, stderr io.Writer) int 
 		return fail(stderr, err, exitError)
 	}
 	path := filepath.Join(home, repo.Name+".toml")
-	if err := setup.RunSteps(initSteps(home, path, repo, stderr), stderr); err != nil {
+	if err := setup.RunSteps("init", initSteps(home, path, repo, stderr), stderr); err != nil {
 		return exitError
 	}
 	_, _ = fmt.Fprintln(stdout, path)
@@ -923,23 +946,32 @@ func runInit(home, repoDir string, args []string, stdout, stderr io.Writer) int 
 }
 
 func initSteps(home, path string, repo gitx.Repo, log io.Writer) []setup.Step {
-	var env *wk.Env
+	open := sync.OnceValues(func() (*wk.Env, error) { return wk.Open(home, repo.Primary, log) })
 	return []setup.Step{
-		{Name: "config", Run: func() (string, error) { return setup.KeepOrWrite(path, repo.Name, repo.Primary) }},
-		{Name: "template", Run: func() (done string, err error) {
-			if env, err = wk.Open(home, repo.Primary, log); err != nil {
+		{Name: wk.StepConfig, Run: func() (string, error) { return setup.KeepOrWrite(path, repo.Name, repo.Primary) }},
+		{Name: wk.StepTemplate, Run: func() (string, error) {
+			env, err := open()
+			if err != nil {
 				return "", err
 			}
 			return "warm at " + env.TemplateDir(), env.RefreshTemplate()
 		}},
-		{Name: "hooks", Run: func() (string, error) {
+		{Name: wk.StepHooks, Run: func() (string, error) {
+			env, err := open()
+			if err != nil {
+				return "", err
+			}
 			exe, err := installedExe()
 			if err != nil {
 				return "", err
 			}
 			return oneLine(func(out io.Writer) error { return env.HooksInstall(exe, out) })
 		}},
-		{Name: "schedule", Run: func() (string, error) {
+		{Name: wk.StepSchedule, Run: func() (string, error) {
+			env, err := open()
+			if err != nil {
+				return "", err
+			}
 			l, err := launchd()
 			if err != nil {
 				return "", err

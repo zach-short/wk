@@ -87,7 +87,8 @@ func markTrial(dir string) error {
 // failedTrialCreate is makeTrial's error when Env.create fails. With nothing at dir, the record
 // is removed, so it cannot outlive this pass and later name a directory someone else puts there.
 // With dir there, the record stays, because dir is the unfinished trial it exists for and the
-// next worker removes it and makes it again without a person. create's own error still ends
+// next worker removes it and makes it again, unless removeInterruptedTrial keeps it, and then a
+// person removes it. create's own error still ends
 // "left for inspection", which is true for wk new, so the trial's error adds what happens here
 // instead (row 15's audit F2). A dir that create found already there appeared after
 // ensureTrial looked: create made nothing, so it is someone else's, and the record goes too, so
@@ -101,7 +102,7 @@ func (e *Env) failedTrialCreate(dir string, err error) error {
 		_ = os.Remove(e.trialIntent())
 		return err
 	}
-	return fmt.Errorf("%w; but %s names it as an unfinished trial, so the next worker (the landing timer starts one every minute) removes it with git worktree remove --force and makes it again: copy anything you need out of it first", err, e.trialIntent())
+	return fmt.Errorf("%w; but %s names it as an unfinished trial, so the next worker (the landing timer starts one every minute) removes it with git worktree remove --force and makes it again, or stops when something was added or changed in it: copy anything you need out of it first", err, e.trialIntent())
 }
 
 func (e *Env) trialIntent() string { return filepath.Join(e.State, "trial.making") }
@@ -115,9 +116,25 @@ func (e *Env) removeInterruptedTrial(dir string) error {
 	if _, err := gitx.Run(dir, "symbolic-ref", "-q", "HEAD"); err == nil {
 		return fmt.Errorf("%s names %s as an unfinished trial, but it is on a branch, so it is not the trial; move it, or remove it with git worktree remove", e.trialIntent(), dir)
 	}
-	e.say("%s is a trial a stopped worker did not finish making; removing it to make it again", dir)
-	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", "--force", dir); err != nil {
-		return fmt.Errorf("%s names %s as an unfinished trial, but git worktree remove refused it: %w; remove it by hand, and the worker makes the trial there", e.trialIntent(), dir, err)
+	e.say("%s is a trial a stopped worker did not finish making; checking that it can be removed and made again", dir)
+	lock, err := takeRemovalLock(e.Repo.Primary)
+	if err == nil {
+		defer func() { _ = lock.Release() }()
+		err = e.forceRemoveSparingData(dir, e.refuseCommitBaseLacks)
+	}
+	if err != nil {
+		return fmt.Errorf("%s names %s as an unfinished trial, but wk did not remove it: %w; save what you need from it and remove it by hand, and the worker makes the trial there", e.trialIntent(), dir, err)
+	}
+	return nil
+}
+
+func (e *Env) refuseCommitBaseLacks(head string) error {
+	base, err := e.baseCommit()
+	if err != nil {
+		return err
+	}
+	if !gitx.IsAncestor(e.Repo.Primary, head, base) {
+		return fmt.Errorf("its detached HEAD has commits %s does not hold", e.Cfg.Workspace.Base)
 	}
 	return nil
 }
