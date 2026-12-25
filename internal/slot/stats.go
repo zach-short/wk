@@ -20,6 +20,7 @@ type Stats struct {
 	Cache     CacheStats    `json:"cache"`
 	Missed    MissedStats   `json:"missed"`
 	Deadlines DeadlineStats `json:"deadlines"`
+	Programs  Programs      `json:"-"`
 }
 
 type ClassStats struct {
@@ -185,6 +186,7 @@ func ReadStats(home string, r Range) (Stats, error) {
 	newRoots(home).resolve(runs)
 	ran, hits := splitHits(runs)
 	s.Classes, s.Repeats, s.Cache = classStats(ran), repeats(ran), cacheStats(hits)
+	s.Programs = programStats(ran)
 	if s.Missed, err = readMissed(filepath.Join(m.Dir, "missed.log"), r); err != nil {
 		return Stats{}, err
 	}
