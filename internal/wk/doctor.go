@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,10 @@ type RepoHealth struct {
 }
 
 func ReadDoctor(home string) (Doctor, error) {
+	return ReadDoctorCoverage(home, false)
+}
+
+func ReadDoctorCoverage(home string, includeState bool) (Doctor, error) {
 	d := Doctor{Repos: []RepoHealth{}}
 	entries, err := os.ReadDir(home)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -41,14 +46,24 @@ func ReadDoctor(home string) (Doctor, error) {
 	if err != nil {
 		return d, err
 	}
+	names := make(map[string]bool)
 	for _, entry := range entries {
-		name, ok := configuredRepo(entry)
-		if !ok {
-			continue
+		if name, ok := configuredRepo(entry); ok {
+			names[name] = true
+		} else if includeState && entry.IsDir() && hasRepoState(filepath.Join(home, entry.Name())) {
+			names[entry.Name()] = false
 		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		r, err := readHealth(home, name)
 		if err != nil {
 			return d, fmt.Errorf("%s: %w", name, err)
+		}
+		if !names[name] {
+			r.Fix = "repository state without a project config: verify the checkout and whether it needs scheduled cleanup"
+			if r.Scheduled && r.Path != "" {
+				r.Fix = "scheduled without a project config: verify the checkout and cleanup defaults"
+			}
 		}
 		d.Repos = append(d.Repos, r)
 	}
@@ -59,9 +74,18 @@ func (d Doctor) NeedsAction() bool {
 	return slices.ContainsFunc(d.Repos, func(r RepoHealth) bool { return r.Fix != "" })
 }
 
+func hasRepoState(state string) bool {
+	for _, path := range []string{adminLockFile(state), filepath.Join(state, scheduledFile), filepath.Join(state, "hook.log"), filepath.Join(state, "template.json")} {
+		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
+}
+
 func configuredRepo(entry fs.DirEntry) (string, bool) {
 	name, ok := strings.CutSuffix(entry.Name(), ".toml")
-	return name, ok && !entry.IsDir() && name != "machine" && !strings.HasSuffix(name, ".slots")
+	return name, ok && !entry.IsDir() && name != "machine" && name != "disk" && !strings.HasSuffix(name, ".slots")
 }
 
 func readHealth(home, name string) (RepoHealth, error) {

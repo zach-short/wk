@@ -87,6 +87,8 @@ wk doctor
 
 `wk doctor` runs from any directory and prints one row for each `<repo>.toml` in `~/.wk`: the name, the path of the main checkout, whether that folder exists, whether the four hooks are installed, whether the repository is scheduled, the last refresh of the template, the last hook call, and whether a slots file exists. Only a scheduled repository has a known path, because the schedule is what records it. Below the table there is one line for each repository that needs action, with the command that fixes it. A repository with no hook call or no slots file needs none.
 
+Use `wk doctor --coverage` to include state directories with a Git administration lock file, template record, hook log or schedule but no project configuration. These entries need review and produce exit code 1. A lock file can outlive a task. Its presence does not prove a checkout is active or safe to remove. Repositories that left no such record remain invisible. Combine with `--json` for automated checks. Both modes exclude the shared machine and disk configurations.
+
 The command only reads. It names a fix and never runs it. The exit code is 0 when every repository is whole and 1 when any needs action, so a scheduled check can use it. `wk doctor --json` prints the same fields, with `null` for a value wk cannot tell.
 
 ## Make a workspace

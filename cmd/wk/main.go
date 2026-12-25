@@ -39,7 +39,7 @@ const usage = `usage:
   wk [--repo <absolute dir>] gc [--apply|--json]
   wk [--repo <absolute dir>] gc schedule install|uninstall
   wk gc scheduled
-  wk doctor [--json]
+  wk doctor [--coverage] [--json]
   wk [--repo <absolute dir>] viz [--addr <host:port>]
   wk [--repo <absolute dir>] hive
   wk [--repo <absolute dir>] pool fill|status
@@ -100,7 +100,7 @@ wk doctor prints one row for each $WK_HOME/<repo>.toml: the main checkout, wheth
 exists, whether the four hooks are installed, whether it is scheduled, the template's last
 refresh, the last hook call and whether a slots file exists. Then it names the fix for each
 repository that needs one. It only reads, runs no fix, and exits 1 when any needs one. --json
-prints the same as one JSON document.
+prints the same as one JSON document. --coverage includes repository state without a project config.
 
 wk viz serves the hive page on --addr (default 127.0.0.1:8787). The page reads the live
 verdicts on every load. Its remove button removes one dead worktree, judged again first, and
@@ -591,11 +591,18 @@ func runSlots(home string, args []string, stdout, stderr io.Writer) int {
 }
 
 func runDoctor(home string, args []string, stdout, stderr io.Writer) int {
-	asJSON := len(args) == 1 && args[0] == "--json"
-	if len(args) > 0 && !asJSON {
-		return fail(stderr, fmt.Errorf("unexpected arguments to wk doctor: %q", strings.Join(args, " ")), exitUsage)
+	var asJSON, coverage bool
+	for _, arg := range args {
+		switch {
+		case arg == "--json" && !asJSON:
+			asJSON = true
+		case arg == "--coverage" && !coverage:
+			coverage = true
+		default:
+			return fail(stderr, fmt.Errorf("unexpected arguments to wk doctor: %q", strings.Join(args, " ")), exitUsage)
+		}
 	}
-	d, err := wk.ReadDoctor(home)
+	d, err := wk.ReadDoctorCoverage(home, coverage)
 	if err != nil {
 		return fail(stderr, err, exitError)
 	}
