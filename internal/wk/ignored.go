@@ -103,7 +103,7 @@ func (e *Env) isCache(wt, rel string, d fs.DirEntry) (bool, error) {
 	dirOrLink := d.IsDir() || d.Type()&fs.ModeSymlink != 0
 	switch {
 	case dirOrLink && ambiguousCacheDirNames[d.Name()]:
-		return ignoredItself(wt, rel)
+		return ignoredByName(wt, rel)
 	case dirOrLink && cacheDirNames[d.Name()]:
 		return true, nil
 	}
@@ -113,13 +113,12 @@ func (e *Env) isCache(wt, rel string, d fs.DirEntry) (bool, error) {
 	}), nil
 }
 
-func ignoredItself(wt, rel string) (bool, error) {
-	if parent := path.Dir(rel); parent != "." {
-		if inherited, err := gitx.IsIgnored(wt, parent); err != nil || inherited {
-			return false, err
-		}
+func ignoredByName(wt, rel string) (bool, error) {
+	pattern, matched, err := gitx.IgnoreRule(wt, rel)
+	if err != nil || !matched {
+		return false, err
 	}
-	return gitx.IsIgnored(wt, rel)
+	return path.Base(strings.TrimSuffix(pattern, "/")) == path.Base(rel), nil
 }
 
 func (e *Env) survivesRemoval(copied copiedFiles, file, rel string, kind fs.FileMode) (bool, error) {

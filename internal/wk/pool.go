@@ -45,6 +45,7 @@ func (e *Env) shape(sparse bool) string {
 type slotEntry struct {
 	path   string
 	branch string
+	head   string
 	marker string
 	slot   poolSlot
 }
@@ -269,6 +270,9 @@ func slotUse(s slotEntry) string {
 	if s.branch != "" {
 		return "it is on branch " + s.branch
 	}
+	if s.head != s.slot.Commit {
+		return "its HEAD is not the commit it was made at"
+	}
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(s.marker), "index")); errors.Is(err, fs.ErrNotExist) {
 		return ""
 	}
@@ -401,7 +405,7 @@ func (e *Env) slots() ([]slotEntry, error) {
 		if json.Unmarshal(data, &s) != nil {
 			s = poolSlot{State: "unreadable"}
 		}
-		out = append(out, slotEntry{path: w.Path, branch: w.Branch, marker: marker, slot: s})
+		out = append(out, slotEntry{path: w.Path, branch: w.Branch, head: w.Head, marker: marker, slot: s})
 	}
 	return out, nil
 }

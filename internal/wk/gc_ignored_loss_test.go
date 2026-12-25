@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -168,6 +169,9 @@ func TestFillKeepsAStaleSlotThatIsInUse(t *testing.T) {
 		"on a branch": func(t *testing.T, _ testrepo.Fixture, slot string) {
 			testrepo.Git(t, slot, "switch", "--quiet", "-c", "someone")
 		},
+		"own commit": func(t *testing.T, _ testrepo.Fixture, slot string) {
+			testrepo.Git(t, slot, "commit", "--quiet", "--allow-empty", "-m", "only here")
+		},
 		"changed path": func(t *testing.T, _ testrepo.Fixture, slot string) { writeIn(t, slot, "web/half.ts", "half\n") },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -184,6 +188,66 @@ func TestFillKeepsAStaleSlotThatIsInUse(t *testing.T) {
 			if !strings.Contains(log.String(), "pool: keeping") {
 				t.Fatalf("log:\n%s", log.String())
 			}
+		})
+	}
+}
+
+func TestAnAmbiguousCacheNameCountsOnlyWhenItsIgnoreRuleNamesIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		patterns []string
+		tracked  string
+	}{
+		"contents ignored with an exception":    {patterns: []string{"scratch/*", "!scratch/.gitkeep"}},
+		"ignored directory with a tracked file": {patterns: []string{"scratch/"}, tracked: "scratch/README.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := testrepo.New(t)
+			writeIn(t, f.Repo, ".git/info/exclude", strings.Join(tc.patterns, "\n")+"\n")
+			if tc.tracked != "" {
+				writeIn(t, f.Repo, tc.tracked, "tracked\n")
+				testrepo.Git(t, f.Repo, "add", "--force", tc.tracked)
+				testrepo.Git(t, f.Repo, "commit", "--quiet", "-m", "track")
+			}
+			e := idle(t, f)
+			dir := addWorktree(t, f, "ignored")
+			writeIn(t, dir, "scratch/build/plan.md", "only here\n")
+			expect(t, e, dir, Kept, "would lose ignored files: scratch/build/plan.md")
+			apply(t, e)
+			assertStays(t, dir)
+			if _, err := WorktreeRemove(f.Home, removeInput(t, dir)); err == nil || !strings.Contains(err.Error(), "scratch/build/plan.md") {
+				t.Fatalf("err = %v", err)
+			}
+			assertStays(t, dir)
+		})
+	}
+}
+
+func TestAnUnusableIgnoreRuleAnswerKeepsTheWorktree(t *testing.T) {
+	for name, answer := range map[string]string{
+		"failure":    "exit 128",
+		"empty":      "exit 0",
+		"unexpected": "echo build/; exit 0",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, e, dir := ignoring(t, "build/")
+			writeIn(t, dir, "build/out.js", "built\n")
+			expect(t, e, dir, Removable, "clean and idle")
+			real, err := exec.LookPath("git")
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin := t.TempDir()
+			script := "#!/bin/sh\ncase \" $* \" in *\" check-ignore \"*) " + answer + ";; esac\nexec '" + real + "' \"$@\"\n"
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			apply(t, e)
+			assertStays(t, dir)
+			if _, err := WorktreeRemove(f.Home, removeInput(t, dir)); err == nil || !strings.Contains(err.Error(), "could not be checked") {
+				t.Fatalf("err = %v", err)
+			}
+			assertStays(t, dir)
 		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,9 +28,14 @@ func Run(dir string, args ...string) (string, error) {
 // read. Without it every read wk makes bumps the index mtime, and `wk gc` reads that mtime as
 // a session's activity (BD-10), so an hourly gc would keep every worktree "busy" for ever.
 func output(dir string, args ...string) ([]byte, error) {
+	return outputFrom(nil, dir, args...)
+}
+
+func outputFrom(input io.Reader, dir string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var stdout, stderr bytes.Buffer
+	cmd.Stdin = input
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -190,13 +196,23 @@ func Ignored(dir string) ([]string, error) {
 	return nulList(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
 }
 
-func IsIgnored(dir, rel string) (bool, error) {
-	_, err := output(dir, "check-ignore", "--quiet", "--", "./"+rel)
+// IgnoreRule returns the pattern of the ignore rule that decides rel. It reads the rules
+// without the index, so a directory that holds tracked files is judged like any other.
+func IgnoreRule(dir, rel string) (pattern string, matched bool, err error) {
+	asked := "./" + rel
+	out, err := outputFrom(strings.NewReader(asked+"\x00"), dir, "check-ignore", "--no-index", "--verbose", "-z", "--stdin")
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return false, nil
+		return "", false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return "", false, err
+	}
+	fields := strings.Split(string(out), "\x00")
+	if len(fields) != 5 || fields[2] == "" || fields[3] != asked || fields[4] != "" {
+		return "", false, fmt.Errorf("git check-ignore %s: unexpected answer %q", rel, out)
+	}
+	return fields[2], true, nil
 }
 
 // OnlyUntracked says whether every change git status sees in dir is an untracked file: the
