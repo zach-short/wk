@@ -21,7 +21,7 @@ func setAsideEntries(t *testing.T, e *Env) []setAsideFolder {
 	}
 	var folders []setAsideFolder
 	for _, entry := range found {
-		f, err := readSetAside(entry)
+		f, err := e.readSetAside(entry)
 		if err != nil {
 			t.Fatalf("%s: %v", entry, err)
 		}

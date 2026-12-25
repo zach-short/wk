@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,9 +28,14 @@ func Run(dir string, args ...string) (string, error) {
 // read. Without it every read wk makes bumps the index mtime, and `wk gc` reads that mtime as
 // a session's activity (BD-10), so an hourly gc would keep every worktree "busy" for ever.
 func output(dir string, args ...string) ([]byte, error) {
+	return outputWithInput(dir, nil, args...)
+}
+
+func outputWithInput(dir string, stdin io.Reader, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var stdout, stderr bytes.Buffer
+	cmd.Stdin = stdin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -37,10 +43,19 @@ func output(dir string, args ...string) ([]byte, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+		return nil, &runError{text: fmt.Sprintf("git %s: %s", strings.Join(args, " "), msg), cause: err}
 	}
 	return stdout.Bytes(), nil
 }
+
+type runError struct {
+	text  string
+	cause error
+}
+
+func (e *runError) Error() string { return e.text }
+
+func (e *runError) Unwrap() error { return e.cause }
 
 type Repo struct {
 	Primary   string
@@ -179,6 +194,33 @@ func Untracked(dir string) ([]string, error) {
 // entry with a trailing slash, so git does not list what is inside node_modules.
 func Ignored(dir string) ([]string, error) {
 	return nulList(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+}
+
+// IgnoredItself returns the rels an ignore rule covers, which Ignored does not promise for a
+// directory it lists. A path takes no trailing slash: with one, git matches `build/*` or a `*`
+// in the directory's own .gitignore against the directory.
+func IgnoredItself(dir string, rels []string) (map[string]bool, error) {
+	var paths strings.Builder
+	for _, rel := range rels {
+		paths.WriteString("./" + rel + "\x00")
+	}
+	out, err := outputWithInput(dir, strings.NewReader(paths.String()), "check-ignore", "--stdin", "-z")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ignored := map[string]bool{}
+	for _, p := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		ignored[strings.TrimPrefix(p, "./")] = true
+	}
+	return ignored, nil
+}
+
+func Staged(dir string) ([]string, error) {
+	return nulList(dir, "diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD")
 }
 
 // OnlyUntracked says whether every change git status sees in dir is an untracked file: the

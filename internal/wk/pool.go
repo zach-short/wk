@@ -272,6 +272,13 @@ func slotUse(s slotEntry) string {
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(s.marker), "index")); errors.Is(err, fs.ErrNotExist) {
 		return ""
 	}
+	staged, err := gitx.Staged(s.path)
+	if err != nil {
+		return "git could not list its staged changes: " + err.Error()
+	}
+	if len(staged) > 0 {
+		return "it has " + count(len(staged), "staged path", "staged paths")
+	}
 	dirty, err := gitx.DirtyPaths(s.path)
 	if err != nil {
 		return "git could not list its changes: " + err.Error()
@@ -410,13 +417,23 @@ func privateGitDir(wt string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(wt, ".git"))
 	if err == nil {
 		if gd, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: "); ok {
-			if !filepath.IsAbs(gd) {
-				gd = filepath.Join(wt, gd)
+			if filepath.IsAbs(gd) {
+				return gd, nil
 			}
-			return gd, nil
+			return resolveFrom(wt, gd)
 		}
 	}
 	return gitx.GitDir(wt)
+}
+
+// resolveFrom does not use filepath.Join, which would apply a ".." in rel before the symlinks
+// it follows are resolved.
+func resolveFrom(dir, rel string) (string, error) {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(real + string(filepath.Separator) + rel)
 }
 
 func writeSlot(marker string, s poolSlot) error {

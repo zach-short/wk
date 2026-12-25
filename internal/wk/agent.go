@@ -152,7 +152,7 @@ func foldersBeforeHookRemoval(env *Env, envErr error, wt string) ([]string, erro
 		return nil, fmt.Errorf("%s is kept: git could not list its changes: %w", wt, err)
 	}
 	if len(dirty) > 0 {
-		folders, err := env.ambiguousIgnoredFolders(wt)
+		folders, err := env.foldersToSetAside(wt)
 		if err != nil {
 			return nil, uncheckedIgnored(wt, err)
 		}

@@ -7,8 +7,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
-	"strings"
+	"slices"
 	"time"
 )
 
@@ -205,13 +206,13 @@ func (e *Env) eachSetAside(visit func(entry string, f setAsideFolder, unreadable
 			continue
 		}
 		entry := filepath.Join(e.setAsideDir(), d.Name())
-		f, unreadable := readSetAside(entry)
+		f, unreadable := e.readSetAside(entry)
 		failures = append(failures, visit(entry, f, unreadable))
 	}
 	return errors.Join(failures...)
 }
 
-func readSetAside(entry string) (setAsideFolder, error) {
+func (e *Env) readSetAside(entry string) (setAsideFolder, error) {
 	data, err := os.ReadFile(filepath.Join(entry, setAsideRecordName))
 	if err != nil {
 		return setAsideFolder{}, err
@@ -221,10 +222,14 @@ func readSetAside(entry string) (setAsideFolder, error) {
 		return setAsideFolder{}, err
 	}
 	original := f.record.Original
-	if !filepath.IsAbs(original) || !ambiguousCacheDirNames[filepath.Base(original)] || strings.HasSuffix(original, string(filepath.Separator)) || f.record.SetAsideAt.IsZero() {
+	if !filepath.IsAbs(original) || !e.isSetAsideName(filepath.Base(original)) || filepath.Clean(original) != original || f.record.SetAsideAt.IsZero() {
 		return setAsideFolder{}, errors.New("it does not name a set-aside folder and a time")
 	}
 	return f, nil
+}
+
+func (e *Env) isSetAsideName(name string) bool {
+	return cacheDirNames[name] || slices.ContainsFunc(e.Cfg.Template.CloneDirs, func(dir string) bool { return path.Base(filepath.ToSlash(dir)) == name })
 }
 
 func (f setAsideFolder) delete() error {

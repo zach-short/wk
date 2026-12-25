@@ -42,39 +42,55 @@ type ignoredContent struct {
 func (e *Env) ignoredContent(wt string) (ignoredContent, error) {
 	var content ignoredContent
 	copied := readCopied(wt)
-	err := walkIgnored(wt, func(p, rel string, d fs.DirEntry) error {
-		switch {
-		case isAmbiguousFolder(d):
-			content.foldersToMove = append(content.foldersToMove, rel)
-			return skipContents(d)
-		case e.isCache(rel, d):
-			return skipContents(d)
-		case d.IsDir() || len(content.holds) > namedIgnoredLimit:
+	folders, err := e.sortIgnored(wt, func(p, rel string, kind fs.FileMode) error {
+		if len(content.holds) > namedIgnoredLimit {
 			return nil
 		}
-		safe, err := e.survivesRemoval(copied, p, rel, d.Type())
+		safe, err := e.survivesRemoval(copied, p, rel, kind)
 		if err != nil || safe {
 			return err
 		}
 		content.holds = append(content.holds, rel)
 		return nil
 	})
+	content.foldersToMove = folders
 	return content, err
 }
 
-func (e *Env) ambiguousIgnoredFolders(wt string) ([]string, error) {
-	var folders []string
-	err := walkIgnored(wt, func(_, rel string, d fs.DirEntry) error {
+func (e *Env) foldersToSetAside(wt string) ([]string, error) {
+	return e.sortIgnored(wt, func(string, string, fs.FileMode) error { return nil })
+}
+
+func (e *Env) sortIgnored(wt string, unknownFile func(path, rel string, kind fs.FileMode) error) ([]string, error) {
+	var ambiguous, caches []string
+	err := walkIgnored(wt, func(p, rel string, d fs.DirEntry) error {
 		switch {
 		case isAmbiguousFolder(d):
-			folders = append(folders, rel)
+			ambiguous = append(ambiguous, rel)
 			return skipContents(d)
-		case e.isCache(rel, d):
+		case e.isCacheFolder(rel, d):
+			caches = append(caches, rel)
 			return skipContents(d)
+		case d.IsDir() || e.isCacheFile(rel, d):
+			return nil
 		}
-		return nil
+		return unknownFile(p, rel, d.Type())
 	})
-	return folders, err
+	if err != nil {
+		return nil, err
+	}
+	return append(ambiguous, notIgnoredThemselves(wt, caches)...), nil
+}
+
+func notIgnoredThemselves(wt string, folders []string) []string {
+	if len(folders) == 0 {
+		return nil
+	}
+	ignored, err := gitx.IgnoredItself(wt, folders)
+	if err != nil {
+		return folders
+	}
+	return slices.DeleteFunc(folders, func(rel string) bool { return ignored[rel] })
 }
 
 func walkIgnored(wt string, visit func(path, rel string, d fs.DirEntry) error) error {
@@ -131,14 +147,19 @@ func underListedDir(entry string, listed map[string]bool) bool {
 	return false
 }
 
-func (e *Env) isCache(rel string, d fs.DirEntry) bool {
-	if slices.ContainsFunc(e.Cfg.Template.CloneDirs, func(dir string) bool { return path.Clean(filepath.ToSlash(dir)) == rel }) {
-		return true
+func (e *Env) isCloneDir(rel string) bool {
+	return slices.ContainsFunc(e.Cfg.Template.CloneDirs, func(dir string) bool { return path.Clean(filepath.ToSlash(dir)) == rel })
+}
+
+func (e *Env) isCacheFolder(rel string, d fs.DirEntry) bool {
+	return isDirOrLink(d) && (cacheDirNames[d.Name()] || e.isCloneDir(rel))
+}
+
+func (e *Env) isCacheFile(rel string, d fs.DirEntry) bool {
+	if d.IsDir() {
+		return false
 	}
-	if isDirOrLink(d) && cacheDirNames[d.Name()] {
-		return true
-	}
-	return !d.IsDir() && slices.ContainsFunc(cacheFilePatterns, func(pattern string) bool {
+	return e.isCloneDir(rel) || slices.ContainsFunc(cacheFilePatterns, func(pattern string) bool {
 		matched, _ := path.Match(pattern, d.Name())
 		return matched
 	})
