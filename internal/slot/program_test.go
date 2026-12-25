@@ -33,6 +33,30 @@ func TestProgramNameLooksThroughWrappers(t *testing.T) {
 	}
 }
 
+func TestProgramNameReadsFlagValuesAndClusters(t *testing.T) {
+	cases := []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"bash", "-euo", "pipefail", "-c", "go test ./..."}, "go test"},
+		{[]string{"bash", "-eo", "pipefail", "-c", "bun run lint"}, "bun run lint"},
+		{[]string{"pnpm", "-F", "web", "run", "build"}, "pnpm run build"},
+		{[]string{"bun", "-F", "web", "run", "lint"}, "bun run lint"},
+		{[]string{"xcodebuild", "-scheme", "App", "-derivedDataPath", "build", "test"}, "xcodebuild test"},
+		{[]string{"xcodebuild", "-scheme", "test", "build"}, "xcodebuild build"},
+		{[]string{"time", "-l", "go", "test", "./..."}, "go test"},
+		{[]string{"time", "-o", "file", "go", "test", "./..."}, "go test"},
+		{[]string{"env", "-iu", "FOO", "go", "test"}, "go test"},
+		{[]string{"/usr/bin/time", "-ao", "file", "go", "test"}, "go test"},
+		{[]string{"gtimeout", "-k", "5", "600", "go", "test"}, "go test"},
+	}
+	for _, c := range cases {
+		if got := programName(formatCommand(c.argv)); got != c.want {
+			t.Errorf("programName(%q) = %q, want %q", c.argv, got, c.want)
+		}
+	}
+}
+
 func TestProgramStatsGroupsAndRanksByRunTime(t *testing.T) {
 	run := func(cmd, exit string, ran, waited float64) timedRun {
 		return timedRun{RunRecord: RunRecord{Command: cmd, Exit: exit, RunSeconds: ran, WaitSeconds: waited}}

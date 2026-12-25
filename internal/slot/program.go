@@ -20,25 +20,31 @@ var (
 		"nice":         {valued: []string{"-n", "--adjustment"}},
 		"sandbox-exec": {valued: []string{"-f", "-p", "-n", "-D"}},
 		"time":         {valued: []string{"-o"}},
-		"timeout":      {valued: []string{"-s", "-k", "--signal", "--kill-after"}, operands: 1},
+		"timeout":      timeoutWrapper,
+		"gtimeout":     timeoutWrapper,
 		"caffeinate":   {valued: []string{"-t", "-w"}},
 		"nohup":        {},
 		"command":      {},
 		"exec":         {valued: []string{"-a"}},
 	}
-	subcommands = map[string][]string{
+	timeoutWrapper = wrapper{valued: []string{"-s", "-k", "--signal", "--kill-after"}, operands: 1}
+	subcommands    = map[string][]string{
 		"go":    {"-C"},
 		"swift": {"--package-path"},
 		"cargo": {"--manifest-path"},
 		"git":   {"-C", "-c"},
-		"bun":   {"--cwd", "--filter"},
+		"bun":   {"--cwd", "--filter", "-F"},
 		"npm":   {"--prefix", "-w", "--workspace"},
-		"pnpm":  {"-C", "--dir", "--filter"},
+		"pnpm":  {"-C", "--dir", "--filter", "-F"},
 		"yarn":  {"--cwd"},
 		"xcrun": {"--sdk", "--toolchain"},
 		"make":  {"-C", "-f", "-j"},
 	}
 	xcodebuildActions = []string{"test", "build", "build-for-testing", "test-without-building", "archive", "analyze", "clean"}
+	xcodebuildValued  = []string{"-workspace", "-project", "-scheme", "-target", "-configuration", "-sdk", "-arch",
+		"-destination", "-destination-timeout", "-derivedDataPath", "-resultBundlePath", "-xcconfig", "-archivePath",
+		"-exportPath", "-exportOptionsPlist", "-testPlan", "-only-testing", "-skip-testing", "-toolchain",
+		"-parallel-testing-worker-count", "-clonedSourcePackagesDirPath", "-packageCachePath"}
 )
 
 type wrapper struct {
@@ -67,6 +73,9 @@ func scriptProgram(script string, depth int) string {
 			argv := literalWords(script, n.Args)
 			if found != "" || len(argv) == 0 {
 				return false
+			}
+			if strings.HasPrefix(argv[0], "-") {
+				argv = append([]string{"time"}, argv...)
 			}
 			if !slices.Contains(setupCommands, path.Base(argv[0])) {
 				found = argvProgram(argv, depth)
@@ -167,7 +176,7 @@ func operandsAfterFlags(args, valued []string) []string {
 		if args[i] == "--" {
 			return args[i+1:]
 		}
-		if slices.Contains(valued, args[i]) {
+		if takesValue(args[i], valued) {
 			i++
 		}
 		i++
@@ -175,16 +184,32 @@ func operandsAfterFlags(args, valued []string) []string {
 	return args[min(i, len(args)):]
 }
 
+func takesValue(arg string, valued []string) bool {
+	if slices.Contains(valued, arg) {
+		return true
+	}
+	if strings.HasPrefix(arg, "--") {
+		return false
+	}
+	for j := 1; j < len(arg); j++ {
+		if slices.Contains(valued, "-"+arg[j:j+1]) {
+			return j == len(arg)-1
+		}
+	}
+	return false
+}
+
 func shellProgram(shell string, args []string, depth int) string {
 	runsString := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "-o" || a == "+o":
-			i++
 		case strings.HasPrefix(a, "--"):
-		case strings.HasPrefix(a, "-"):
+		case strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+"):
 			runsString = runsString || strings.Contains(a, "c")
+			if strings.ContainsRune(a[1:], 'o') {
+				i++
+			}
 		case runsString:
 			if inner := scriptProgram(a, depth); inner != "" {
 				return inner
@@ -217,9 +242,12 @@ func nodeProgram(args []string) string {
 }
 
 func xcodebuildProgram(args []string) string {
-	for _, a := range args {
-		if slices.Contains(xcodebuildActions, a) {
-			return "xcodebuild " + a
+	for i := 0; i < len(args); i++ {
+		switch {
+		case slices.Contains(xcodebuildValued, args[i]):
+			i++
+		case slices.Contains(xcodebuildActions, args[i]):
+			return "xcodebuild " + args[i]
 		}
 	}
 	return "xcodebuild"
