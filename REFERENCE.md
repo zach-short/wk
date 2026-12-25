@@ -71,6 +71,15 @@ wk gc schedule install
 
 The one difference is the first step: where `wk setup --yes` refuses a config that exists, `wk init` keeps it and runs the other three, so a second run is safe where git ignores `.claude/settings.local.json`. Where it does not, the hooks leave the template with a changed path, and the next template refresh refuses it. A config that does not load stops the command and is left as it is. Each step reports its result in one line on stderr, below any progress of the template build. The first step that fails stops the command with exit 1 and a line that names it, and the later steps do not run. The config's path is the only line on stdout, and it is printed when all four steps succeed. `wk hooks install` reads the slots file to write its permission twins (see "Install order" below), so run `wk init` again after you add or change that file.
 
+### Add only what is missing
+
+```bash
+wk register
+wk register --apply
+```
+
+`wk register` prints the steps of `wk init` that the repository still lacks, by the names `config`, `template`, `hooks` and `schedule`, or says that nothing is missing. It changes nothing. A step is missing when: there is no config file; the template was never built or its folder or marker is gone (a stale template is not missing); the main checkout or the template lacks a hook; or the repository is not in the schedule, or the agent is not installed, not loaded, or loaded for another `WK_HOME`. It does not compare the permission twins of the slots file. `wk register --apply` runs only the missing steps, as `wk init` does.
+
 ### Guided setup
 
 Run `wk` with no arguments inside a repository, in a terminal. The first time, it opens a guided setup. It reads the repository for package manifests, lockfiles, `.env` files and local branches, then asks which to use. It looks at file names only, so a `.env` file is listed and never opened. After the review step it writes the config to `~/.wk/<repo>.toml`. Two last choices are to build the template at once and, on macOS, to install the scheduled cleanup.
@@ -552,6 +561,8 @@ A subagent that renames its branch, as `/delegate` does with names such as `row-
 wk gc schedule install
 wk gc schedule uninstall
 ```
+
+All repositories share one launchd job, so `install` and `uninstall` change nothing and report an error when the loaded job belongs to a `WK_HOME` other than the one in use.
 
 `install` adds the repository to `com.github.zach-short.wk.gc`, the one launchd agent, by writing its path to `~/.wk/<repo>/scheduled`. The agent runs `wk gc scheduled`, which runs `gc --apply` in each repository added this way, one after another. Its interval is the shortest `gc.apply_interval_minutes` (60 by default) among them. Each repository's log is `~/.wk/<repo>/gc.log`, and a failure of the run itself is in `~/.wk/gc.log`. One repository's failure does not stop the others. `uninstall` takes the repository out, and deletes the agent with the last one.
 

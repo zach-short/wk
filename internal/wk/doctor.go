@@ -213,7 +213,7 @@ type hookGroups map[string][]struct {
 	} `json:"hooks"`
 }
 
-func hooksInstalled(path string) (bool, error) {
+func hooksInstalled(path string, extra ...settings.Entry) (bool, error) {
 	b, err := readSource(path)
 	if err != nil || len(b) == 0 {
 		return false, err
@@ -224,7 +224,7 @@ func hooksInstalled(path string) (bool, error) {
 	if err := json.Unmarshal(b, &file); err != nil {
 		return false, fmt.Errorf("%s: %w", path, err)
 	}
-	for _, en := range settings.Entries {
+	for _, en := range append(slices.Clone(settings.Entries), extra...) {
 		if !file.Hooks.runs(en) {
 			return false, nil
 		}

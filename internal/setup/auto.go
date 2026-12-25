@@ -14,14 +14,14 @@ type Step struct {
 	Run  func() (string, error)
 }
 
-func RunSteps(steps []Step, log io.Writer) error {
+func RunSteps(command string, steps []Step, log io.Writer) error {
 	for _, s := range steps {
 		done, err := s.Run()
 		if err != nil {
-			_, _ = fmt.Fprintf(log, "wk init: stopped at the %s step: %v\n", s.Name, err)
+			_, _ = fmt.Fprintf(log, "wk %s: stopped at the %s step: %v\n", command, s.Name, err)
 			return err
 		}
-		_, _ = fmt.Fprintf(log, "wk init: %s: %s\n", s.Name, done)
+		_, _ = fmt.Fprintf(log, "wk %s: %s: %s\n", command, s.Name, done)
 	}
 	return nil
 }
