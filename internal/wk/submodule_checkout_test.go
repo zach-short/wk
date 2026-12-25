@@ -9,14 +9,14 @@ import (
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
-func addSubmodule(t *testing.T, parent string) string {
+func commitSubmodule(t *testing.T, parent string) string {
 	t.Helper()
 	source := testrepo.New(t).Repo
 	mustGit(t, parent, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", source, "sub")
 	return filepath.Join(parent, "sub")
 }
 
-func recordFromHook(t *testing.T, home, name, dir string) {
+func submoduleCheckoutRecordFromHook(t *testing.T, home, name, dir string) {
 	t.Helper()
 	common, err := commonDir(dir)
 	if err != nil {
@@ -25,7 +25,7 @@ func recordFromHook(t *testing.T, home, name, dir string) {
 	recordMainCheckout(home, name, dir, common)
 }
 
-func assertNothingRecorded(t *testing.T, home, name string) {
+func submoduleCheckoutAssertNothingRecorded(t *testing.T, home, name string) {
 	t.Helper()
 	paths, err := recordedCheckouts(filepath.Join(home, name))
 	if err != nil || len(paths) != 0 {
@@ -37,9 +37,9 @@ func TestSubmoduleInsideALinkedWorktreeIsNotRecordedAsMainCheckout(t *testing.T)
 	f := testrepo.New(t)
 	home := t.TempDir()
 	linked := linkWorktree(t, f.Repo)
-	sub := addSubmodule(t, linked)
-	recordFromHook(t, home, "demo", sub)
-	assertNothingRecorded(t, home, "demo")
+	sub := commitSubmodule(t, linked)
+	submoduleCheckoutRecordFromHook(t, home, "demo", sub)
+	submoduleCheckoutAssertNothingRecorded(t, home, "demo")
 	if isMainCheckout(sub) {
 		t.Fatalf("isMainCheckout(%q) = true", sub)
 	}
@@ -51,10 +51,10 @@ func TestSubmoduleOfARepositoryWithASeparateGitDirIsNotRecordedAsMainCheckout(t 
 	writeFile(t, filepath.Join(root, "stores", "keep"), "")
 	mustGit(t, root, "init", "--quiet", "--separate-git-dir="+store, checkout)
 	mustGit(t, checkout, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "c")
-	sub := addSubmodule(t, checkout)
+	sub := commitSubmodule(t, checkout)
 	home := t.TempDir()
-	recordFromHook(t, home, "work", sub)
-	assertNothingRecorded(t, home, "work")
+	submoduleCheckoutRecordFromHook(t, home, "work", sub)
+	submoduleCheckoutAssertNothingRecorded(t, home, "work")
 	if isMainCheckout(sub) {
 		t.Fatalf("isMainCheckout(%q) = true", sub)
 	}
@@ -67,7 +67,7 @@ func TestSeparateGitDirCheckoutIsStillRecorded(t *testing.T) {
 	mustGit(t, root, "init", "--quiet", "--separate-git-dir="+store, checkout)
 	mustGit(t, checkout, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "c")
 	home := t.TempDir()
-	recordFromHook(t, home, "work", checkout)
+	submoduleCheckoutRecordFromHook(t, home, "work", checkout)
 	paths, err := recordedCheckouts(filepath.Join(home, "work"))
 	if err != nil || len(paths) != 1 || !sameFolder(paths[0], checkout) {
 		t.Fatalf("paths = %q, %v", paths, err)
