@@ -87,7 +87,7 @@ func TestDoctorSuggestsScheduleInstallWhenTheSameNamedCheckoutIsGone(t *testing.
 	if err := os.RemoveAll(gone.Repo); err != nil {
 		t.Fatal(err)
 	}
-	d, err := ReadDoctor(home)
+	d, err := ReadDoctorCoverage(home, true)
 	if err != nil || len(d.Repos) != 2 {
 		t.Fatalf("doctor = %+v, %v", d, err)
 	}

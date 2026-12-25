@@ -48,7 +48,7 @@ func TestDoctorSuggestsNoInstallThatDisplacesACheckoutOfOneName(t *testing.T) {
 		if scheduled != "" {
 			scheduleCheckout(t, home, filepath.Base(scheduled), scheduled)
 		}
-		d, err := ReadDoctor(home)
+		d, err := ReadDoctorCoverage(home, true)
 		if err != nil {
 			t.Fatal(err)
 		}

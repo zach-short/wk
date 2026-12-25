@@ -29,7 +29,7 @@ func linkWorktree(t *testing.T, repo string) string {
 
 func onlyRow(t *testing.T, home string) RepoHealth {
 	t.Helper()
-	d, err := ReadDoctor(home)
+	d, err := ReadDoctorCoverage(home, true)
 	if err != nil || len(d.Repos) != 1 {
 		t.Fatalf("doctor = %+v, %v", d, err)
 	}
@@ -66,7 +66,7 @@ func TestDoctorListsBothRepositoriesOfOneName(t *testing.T) {
 	home := t.TempDir()
 	openedRepo(t, home, first.Repo)
 	openedRepo(t, home, second.Repo)
-	d, err := ReadDoctor(home)
+	d, err := ReadDoctorCoverage(home, true)
 	if err != nil || len(d.Repos) != 2 || d.Repos[0].Path == d.Repos[1].Path {
 		t.Fatalf("doctor = %+v, %v", d, err)
 	}

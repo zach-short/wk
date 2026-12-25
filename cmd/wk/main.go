@@ -39,7 +39,7 @@ const usage = `usage:
   wk [--repo <absolute dir>] gc [--apply|--json]
   wk [--repo <absolute dir>] gc schedule install|uninstall
   wk gc scheduled
-  wk doctor [--json]
+  wk doctor [--coverage] [--json]
   wk [--repo <absolute dir>] viz [--addr <host:port>]
   wk [--repo <absolute dir>] hive
   wk [--repo <absolute dir>] pool fill|status
@@ -96,13 +96,14 @@ gc --apply in each of them. A repository whose folder has been gone for 7 days o
 its scheduled file; its config and state stay. uninstall takes the repository out, and deletes
 the agent with the last one; --repo may name a folder that is gone.
 
-wk doctor prints one row for each repository that has a $WK_HOME/<repo>.toml or wk state in
-$WK_HOME/<repo>/: the main checkout, whether it is configured, whether the folder exists, its
-linked worktrees, whether the four hooks are installed, whether it is scheduled, the template's
-last refresh, the last hook call and whether a slots file exists. Every command that opens a
-repository records its main checkout for this. Then doctor names the fix for each repository
-that needs one, including one with linked worktrees that is not scheduled. It only reads, runs
-no fix, and exits 1 when any needs one. --json prints the same as one JSON document.
+wk doctor prints one row for each $WK_HOME/<repo>.toml: the main checkout, whether it is
+configured, whether the folder exists, its linked worktrees, whether the four hooks are
+installed, whether it is scheduled, the template's last refresh, the last hook call and whether
+a slots file exists. --coverage also lists each repository that has wk state in $WK_HOME/<repo>/
+and no config. Every command that opens a repository records its main checkout for this. Then
+doctor names the fix for each repository that needs one, including one with linked worktrees
+that is not scheduled. It only reads, runs no fix, and exits 1 when any needs one. --json prints
+the same as one JSON document.
 
 wk viz serves the hive page on --addr (default 127.0.0.1:8787). The page reads the live
 verdicts on every load. Its remove button removes one dead worktree, judged again first, and
@@ -593,11 +594,18 @@ func runSlots(home string, args []string, stdout, stderr io.Writer) int {
 }
 
 func runDoctor(home string, args []string, stdout, stderr io.Writer) int {
-	asJSON := len(args) == 1 && args[0] == "--json"
-	if len(args) > 0 && !asJSON {
-		return fail(stderr, fmt.Errorf("unexpected arguments to wk doctor: %q", strings.Join(args, " ")), exitUsage)
+	var asJSON, coverage bool
+	for _, arg := range args {
+		switch {
+		case arg == "--json" && !asJSON:
+			asJSON = true
+		case arg == "--coverage" && !coverage:
+			coverage = true
+		default:
+			return fail(stderr, fmt.Errorf("unexpected arguments to wk doctor: %q", strings.Join(args, " ")), exitUsage)
+		}
 	}
-	d, err := wk.ReadDoctor(home)
+	d, err := wk.ReadDoctorCoverage(home, coverage)
 	if err != nil {
 		return fail(stderr, err, exitError)
 	}

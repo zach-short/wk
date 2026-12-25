@@ -19,7 +19,8 @@ import (
 )
 
 type Doctor struct {
-	Repos []RepoHealth `json:"repos"`
+	Repos    []RepoHealth `json:"repos"`
+	coverage bool
 }
 
 type RepoHealth struct {
@@ -37,8 +38,12 @@ type RepoHealth struct {
 }
 
 func ReadDoctor(home string) (Doctor, error) {
-	d := Doctor{Repos: []RepoHealth{}}
-	names, err := repoNames(home)
+	return ReadDoctorCoverage(home, false)
+}
+
+func ReadDoctorCoverage(home string, includeState bool) (Doctor, error) {
+	d := Doctor{Repos: []RepoHealth{}, coverage: includeState}
+	names, err := repoNames(home, includeState)
 	if err != nil {
 		return d, err
 	}
@@ -56,7 +61,7 @@ func (d Doctor) NeedsAction() bool {
 	return slices.ContainsFunc(d.Repos, func(r RepoHealth) bool { return r.Fix != "" })
 }
 
-func repoNames(home string) ([]string, error) {
+func repoNames(home string, includeState bool) ([]string, error) {
 	entries, err := os.ReadDir(home)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -68,7 +73,7 @@ func repoNames(home string) ([]string, error) {
 	for _, entry := range entries {
 		if name, ok := configuredRepo(entry); ok {
 			names = append(names, name)
-		} else if holdsRepoState(filepath.Join(home, entry.Name())) {
+		} else if includeState && holdsRepoState(filepath.Join(home, entry.Name())) {
 			names = append(names, entry.Name())
 		}
 	}
@@ -394,7 +399,10 @@ func shellWord(s string) string {
 
 func (d Doctor) Text() string {
 	if len(d.Repos) == 0 {
-		return "no repository is configured or recorded\n"
+		if d.coverage {
+			return "no repository is configured or recorded\n"
+		}
+		return "no repository is configured\n"
 	}
 	var b strings.Builder
 	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
