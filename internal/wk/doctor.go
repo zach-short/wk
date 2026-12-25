@@ -112,16 +112,37 @@ func readHealth(home, name string) ([]RepoHealth, error) {
 	if err != nil {
 		return nil, err
 	}
+	live := liveCheckouts(paths)
 	rows := make([]RepoHealth, len(paths))
 	for i, path := range paths {
 		r := shared
 		r.Path = path
 		r.Scheduled = scheduled && (path == "" || holdsSchedule(path, scheduledPath))
 		hooksErr := r.readCheckout()
-		r.Fix = r.fix(home, hooksErr, len(paths) > 1)
+		r.Fix = r.fix(home, hooksErr, r.sharesName(len(paths), live))
 		rows[i] = r
 	}
 	return rows, nil
+}
+
+func liveCheckouts(paths []string) int {
+	n := 0
+	for _, p := range paths {
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			n++
+		}
+	}
+	return n
+}
+
+func (r RepoHealth) sharesName(recorded, live int) bool {
+	switch {
+	case r.Path == "":
+		return false
+	case r.FolderExists == nil || !*r.FolderExists:
+		return recorded > 1
+	}
+	return live > 1
 }
 
 func knownCheckouts(state, scheduledPath string) ([]string, error) {

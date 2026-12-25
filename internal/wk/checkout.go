@@ -12,7 +12,10 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-const checkoutsDir = "checkouts"
+const (
+	checkoutsDir  = "checkouts"
+	submodulesDir = "modules"
+)
 
 func checkoutRecord(state, primary string) string {
 	sum := sha256.Sum256([]byte(primary))
@@ -52,9 +55,17 @@ func separateGitDir(dir string) (string, bool) {
 	if !filepath.IsAbs(target) {
 		target = filepath.Join(dir, target)
 	}
-	submodule := strings.Contains(filepath.ToSlash(target), "/.git/modules/")
 	linkedWorktree := exists(filepath.Join(target, "commondir"))
-	return target, !submodule && !linkedWorktree && exists(filepath.Join(target, "HEAD"))
+	return target, !isSubmoduleGitDir(target) && !linkedWorktree && exists(filepath.Join(target, "HEAD"))
+}
+
+func isSubmoduleGitDir(gitDir string) bool {
+	for dir := filepath.Dir(gitDir); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if filepath.Base(dir) == submodulesDir && exists(filepath.Join(filepath.Dir(dir), "HEAD")) {
+			return true
+		}
+	}
+	return false
 }
 
 func recordMainCheckout(home, name, dir, common string) {
