@@ -251,3 +251,60 @@ func TestAnUnusableIgnoreRuleAnswerKeepsTheWorktree(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyALiteralIgnoreRuleMakesAnAmbiguousDirectoryACache(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file, rules, dir string
+		cache            bool
+		tracked          string
+	}{
+		"name":                       {".gitignore", "build/", "web/build", true, ""},
+		"name without a slash":       {".gitignore", "build", "build", true, ""},
+		"leading slash":              {".gitignore", "/dist", "dist", true, ""},
+		"any depth":                  {".gitignore", "**/target/", "crates/a/target", true, ""},
+		"path":                       {".gitignore", "apps/web/dist/", "apps/web/dist", true, ""},
+		"nested ignore file":         {"apps/.gitignore", "/web/dist", "apps/web/dist", true, ""},
+		"local exclude":              {".git/info/exclude", "apps/web/dist/", "apps/web/dist", true, ""},
+		"negated directory":          {".gitignore", "*.md\n!scratch/build/", "scratch/build", false, ""},
+		"negated name":               {".gitignore", "*.md\n!build", "scratch/build", false, ""},
+		"trailing wildcard":          {".gitignore", "build*/", "build", false, ""},
+		"single character":           {".gitignore", "buil?", "build", false, ""},
+		"bracket":                    {".gitignore", "[b]uild/", "build", false, ""},
+		"escape":                     {".gitignore", "\\build/", "build", false, ""},
+		"wildcard before the path":   {".gitignore", "**/scratch/build/", "scratch/build", false, ""},
+		"wildcard folder":            {".gitignore", "*/build", "scratch/build", false, ""},
+		"parent rule":                {".gitignore", "scratch/", "scratch/build", false, ""},
+		"parent with the same name":  {".gitignore", "/build", "build/a/build", false, "build/README.md"},
+		"contents of the directory":  {".gitignore", "build/*", "build", false, ""},
+		"only the files are ignored": {".gitignore", "*.md", "build", false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := testrepo.New(t)
+			writeIn(t, f.Repo, tc.file, tc.rules+"\n")
+			if !strings.HasPrefix(tc.file, ".git/") {
+				testrepo.Git(t, f.Repo, "add", "--force", tc.file)
+				testrepo.Git(t, f.Repo, "commit", "--quiet", "-m", "rules")
+			}
+			if tc.tracked != "" {
+				writeIn(t, f.Repo, tc.tracked, "tracked\n")
+				testrepo.Git(t, f.Repo, "add", "--force", tc.tracked)
+				testrepo.Git(t, f.Repo, "commit", "--quiet", "-m", "track")
+			}
+			e := idle(t, f)
+			dir := addWorktree(t, f, "ignored")
+			writeIn(t, dir, tc.dir+"/plan.md", "only here\n")
+			if tc.cache {
+				expect(t, e, dir, Removable, "clean and idle")
+				return
+			}
+			held := "would lose ignored files: " + tc.dir + "/plan.md"
+			expect(t, e, dir, Kept, held)
+			apply(t, e)
+			assertStays(t, dir)
+			if _, err := WorktreeRemove(f.Home, removeInput(t, dir)); err == nil || !strings.Contains(err.Error(), tc.dir+"/plan.md") {
+				t.Fatalf("err = %v", err)
+			}
+			assertStays(t, dir)
+		})
+	}
+}

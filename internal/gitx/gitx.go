@@ -196,11 +196,38 @@ func Ignored(dir string) ([]string, error) {
 	return nulList(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
 }
 
-// IgnoreRule returns the pattern of the ignore rule that decides rel. It reads the rules
-// without the index, so a directory that holds tracked files is judged like any other.
-func IgnoreRule(dir, rel string) (pattern string, matched bool, err error) {
+// IsIgnored says whether the ignore rules exclude rel. It reads them without the index, so a
+// directory that holds tracked files is judged like any other.
+func IsIgnored(dir, rel string) (bool, error) {
 	asked := "./" + rel
-	out, err := outputFrom(strings.NewReader(asked+"\x00"), dir, "check-ignore", "--no-index", "--verbose", "-z", "--stdin")
+	out, matched, err := checkIgnore(dir, asked)
+	if err != nil || !matched {
+		return false, err
+	}
+	if out != asked+"\x00" {
+		return false, fmt.Errorf("git check-ignore %s: unexpected answer %q", rel, out)
+	}
+	return true, nil
+}
+
+// IgnoreRule returns the ignore file and the pattern of the rule that decides rel. A pattern
+// that starts with "!" means the rules do not exclude rel.
+func IgnoreRule(dir, rel string) (source, pattern string, matched bool, err error) {
+	asked := "./" + rel
+	out, matched, err := checkIgnore(dir, asked, "--verbose")
+	if err != nil || !matched {
+		return "", "", false, err
+	}
+	fields := strings.Split(out, "\x00")
+	if len(fields) != 5 || fields[0] == "" || fields[2] == "" || fields[3] != asked || fields[4] != "" {
+		return "", "", false, fmt.Errorf("git check-ignore %s: unexpected answer %q", rel, out)
+	}
+	return fields[0], fields[2], true, nil
+}
+
+func checkIgnore(dir, asked string, flags ...string) (out string, matched bool, err error) {
+	args := append([]string{"check-ignore", "--no-index", "-z", "--stdin"}, flags...)
+	answer, err := outputFrom(strings.NewReader(asked+"\x00"), dir, args...)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return "", false, nil
@@ -208,11 +235,7 @@ func IgnoreRule(dir, rel string) (pattern string, matched bool, err error) {
 	if err != nil {
 		return "", false, err
 	}
-	fields := strings.Split(string(out), "\x00")
-	if len(fields) != 5 || fields[2] == "" || fields[3] != asked || fields[4] != "" {
-		return "", false, fmt.Errorf("git check-ignore %s: unexpected answer %q", rel, out)
-	}
-	return fields[2], true, nil
+	return string(answer), true, nil
 }
 
 // OnlyUntracked says whether every change git status sees in dir is an untracked file: the

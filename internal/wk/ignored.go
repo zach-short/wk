@@ -114,11 +114,39 @@ func (e *Env) isCache(wt, rel string, d fs.DirEntry) (bool, error) {
 }
 
 func ignoredByName(wt, rel string) (bool, error) {
-	pattern, matched, err := gitx.IgnoreRule(wt, rel)
+	ignored, err := gitx.IsIgnored(wt, rel)
+	if err != nil || !ignored {
+		return false, err
+	}
+	source, pattern, matched, err := gitx.IgnoreRule(wt, rel)
 	if err != nil || !matched {
 		return false, err
 	}
-	return path.Base(strings.TrimSuffix(pattern, "/")) == path.Base(rel), nil
+	return namesDirectory(source, pattern, rel), nil
+}
+
+func namesDirectory(source, pattern, rel string) bool {
+	if strings.HasPrefix(pattern, "!") {
+		return false
+	}
+	body := strings.TrimSuffix(pattern, "/")
+	unanchored := strings.TrimPrefix(body, "/")
+	name := path.Base(rel)
+	if body == name || unanchored == "**/"+name {
+		return true
+	}
+	fromFolder, known := relFromIgnoreFolder(source, rel)
+	return known && unanchored == fromFolder && !strings.ContainsAny(fromFolder, `*?[]\`)
+}
+
+func relFromIgnoreFolder(source, rel string) (string, bool) {
+	switch {
+	case filepath.IsAbs(source) || source == ".git/info/exclude" || source == ".gitignore":
+		return rel, true
+	case path.Base(source) == ".gitignore":
+		return strings.CutPrefix(rel, path.Dir(source)+"/")
+	}
+	return "", false
 }
 
 func (e *Env) survivesRemoval(copied copiedFiles, file, rel string, kind fs.FileMode) (bool, error) {
