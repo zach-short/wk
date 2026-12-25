@@ -20,11 +20,13 @@ type Machine struct {
 	MaxWaitSeconds int
 	MinFreeMB      int
 	Classes        map[string]Class
+	LimitsErr      error
 }
 
 type Class struct {
-	Capacity  int
-	ReserveMB int
+	Capacity       int
+	ReserveMB      int
+	OnePerCheckout bool
 }
 
 const (
@@ -60,6 +62,7 @@ func LoadMachine(home string) (m Machine, found bool, err error) {
 	if err != nil {
 		return Machine{}, true, fmt.Errorf("%s: %w", path, err)
 	}
+	m.LimitsErr = applyCheckoutLimits(home, &m)
 	return m, true, nil
 }
 
@@ -96,7 +99,7 @@ func decodeSlotsKey(md *toml.MetaData, name string, prim toml.Primitive, m *Mach
 	if err := md.PrimitiveDecode(prim, &c); err != nil {
 		return fmt.Errorf("slots.%s: %w", name, err)
 	}
-	m.Classes[name] = Class(c)
+	m.Classes[name] = Class{Capacity: c.Capacity, ReserveMB: c.ReserveMB}
 	return nil
 }
 

@@ -245,6 +245,24 @@ The dials, with the values ezhomesteading uses:
 
 No class name or spelling is built into wk. An unknown key in either file is an error, so a typo never drops a gate in silence. A spelling may be listed once only, a class name may hold only letters, digits, `-` and `_`, and a `trim_after` path must be relative and hold no `..`, `cache.ttl_hours` must be above 0, and each `cache.env` entry must be a variable name.
 
+### One place per checkout
+
+`$WK_HOME/checkout-limits.conf` is optional. It raises a class's capacity and lets one checkout hold at most one of its places. It is TOML, under another extension on purpose:
+
+```toml
+[slots.swift]
+capacity = 2
+one_per_checkout = true
+```
+
+For a listed class, `capacity` replaces the one in `machine.toml`. It must be that number or more, the class must exist in `machine.toml`, and `one_per_checkout` must be `true`. Keep the `machine.toml` capacity at the number that is safe without this limit. **An older wk ignores the file and uses the `machine.toml` capacity.** Such a binary also does not know the limit, so its run can hold a place beside a newer run from the same checkout, within the `machine.toml` capacity only.
+
+A checkout is the git worktree root of the directory `wk run` starts in, with symlinks resolved, or that directory itself outside git. Each linked worktree is a checkout of its own.
+
+A run whose checkout already holds a place, or has an earlier run waiting, waits and says so. It keeps its place in the queue, and runs from other checkouts pass it while it cannot take a place. A holder that is killed frees its place. Under `order = "any"` there is no queue, so the only rule is the one place per checkout. A waiting run from an older wk counts as any other waiter. It cannot take the added places, so a newer run behind it can wait while one of them is free.
+
+An absent file, or a class it does not list, changes nothing. If the file cannot be read or breaks a rule above, no part of it applies: `wk run` says so, writes a line to `errors.log` and uses the `machine.toml` capacity. `wk slots` shows the capacity in force and the limit, and `wk slots --json` gives `one_per_checkout` for each class and `limits_error` for a rejected file.
+
 ### The memory floor
 
 `slots.min_free_mb` is read once, when a waiter asks for a place. Nothing reads memory while a run holds its place, and wk never stops or pauses a run. So runs admitted within a few seconds of each other all pass the same reading, before any of them has taken memory, and then grow together. On 2026-12-10, on a Mac mini with about 34 GB held by another process, six web builds at heavy capacity 3 started at 13,074 MB free, over a floor of 8,192 MB, and took free memory to 5,013 MB. One web build took about 2,700 to 2,950 MB and reached its peak about 30 s into a 36 s run (`docs/bench/ANALYSIS.md`, `docs/bench/data/D-capacity-samples.csv`).

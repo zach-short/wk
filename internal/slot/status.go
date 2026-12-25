@@ -22,6 +22,7 @@ type Status struct {
 	Dir         string        `json:"dir"`
 	Order       string        `json:"order"`
 	Now         time.Time     `json:"now"`
+	LimitsError string        `json:"limits_error,omitempty"`
 	Classes     []ClassStatus `json:"classes"`
 	Missed      LogSummary    `json:"missed"`
 	Errors      LogSummary    `json:"errors"`
@@ -33,6 +34,8 @@ type ClassStatus struct {
 	Places   []PlaceStatus `json:"places"`
 	Waiters  []Occupant    `json:"waiters"`
 	LastRuns []RunRecord   `json:"last_runs"`
+
+	OnePerCheckout bool `json:"one_per_checkout"`
 }
 
 type PlaceStatus struct {
@@ -74,6 +77,9 @@ func ReadStatus(home string) (Status, error) {
 		return Status{}, err
 	}
 	s := Status{MachineFile: machinePath(home), Found: found, Dir: m.Dir, Order: m.Order, Now: time.Now(), Classes: []ClassStatus{}}
+	if m.LimitsErr != nil {
+		s.LimitsError = m.LimitsErr.Error()
+	}
 	runs, err := readRuns(filepath.Join(m.Dir, runsLog))
 	if err != nil {
 		return Status{}, err
@@ -95,7 +101,8 @@ func ReadStatus(home string) (Status, error) {
 
 func readClass(m Machine, name string, now time.Time) (ClassStatus, error) {
 	q := newQueue(m, name, nil)
-	cs := ClassStatus{Name: name, Capacity: q.capacity, Places: make([]PlaceStatus, q.capacity), Waiters: []Occupant{}}
+	cs := ClassStatus{Name: name, Capacity: q.capacity, Places: make([]PlaceStatus, q.capacity), Waiters: []Occupant{},
+		OnePerCheckout: q.onePerCheckout}
 	for i := range cs.Places {
 		cs.Places[i].Index = i
 	}
@@ -253,6 +260,9 @@ func (s Status) Text() string {
 	} else {
 		fmt.Fprintf(&b, "machine file %s: places under %s, order %s\n", s.MachineFile, s.Dir, s.Order)
 	}
+	if s.LimitsError != "" {
+		fmt.Fprintf(&b, "checkout limits not applied: %s\n", s.LimitsError)
+	}
 	for _, cs := range s.Classes {
 		cs.text(&b)
 	}
@@ -262,7 +272,11 @@ func (s Status) Text() string {
 }
 
 func (cs ClassStatus) text(b *strings.Builder) {
-	fmt.Fprintf(b, "%s: %s\n", cs.Name, plural(cs.Capacity, "place"))
+	limit := ""
+	if cs.OnePerCheckout {
+		limit = ", at most one per checkout"
+	}
+	fmt.Fprintf(b, "%s: %s%s\n", cs.Name, plural(cs.Capacity, "place"), limit)
 	for _, p := range cs.Places {
 		holder := "free"
 		if p.Holder != nil {

@@ -62,6 +62,7 @@ type runner struct {
 	waited    time.Duration
 	memWarned bool
 	diskWarn  bool
+	saidHeld  bool
 	sayStart  bool
 	space     *space
 	cache     *gateCache
@@ -227,6 +228,11 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 		r.say("running unslotted: no machine file at %s", machinePath(r.opts.Home))
 		return r.spaceOnly(0, sigs)
 	}
+	if m.LimitsErr != nil {
+		reason := "checkout limits not applied: " + m.LimitsErr.Error()
+		r.say("%s", reason)
+		r.logError(m.Dir, reason)
+	}
 	maxWait := time.Duration(m.MaxWaitSeconds) * time.Second
 	if _, ok := m.Classes[r.opts.Class]; !ok {
 		r.unslotted(m.Dir, fmt.Sprintf("no class %q in %s", r.opts.Class, machinePath(r.opts.Home)))
@@ -296,8 +302,9 @@ func (r *runner) notePass(q queue, st waitState, pass int, admitted bool) {
 	switch {
 	case admitted && pass > 0:
 		r.say("took a %s place after %s", q.class, r.waited.Round(100*time.Millisecond))
-	case !admitted && pass == 0:
+	case !admitted && (pass == 0 || st.ownHolder != nil && !r.saidHeld):
 		r.sayWaiting(q, st)
+		r.saidHeld = st.ownHolder != nil
 	}
 	if st.memErr != nil && !r.memWarned {
 		r.warn("slots.min_free_mb not applied: " + st.memErr.Error())
@@ -310,10 +317,21 @@ func (r *runner) notePass(q queue, st waitState, pass int, admitted bool) {
 }
 
 func (r *runner) record() record {
-	return record{PID: os.Getpid(), Workspace: r.dir, Command: formatCommand(r.argv), Start: time.Now()}
+	return record{PID: os.Getpid(), Workspace: r.dir, Command: formatCommand(r.argv), Start: time.Now(),
+		Checkout: checkoutOf(r.dir)}
 }
 
 func (r *runner) sayWaiting(q queue, st waitState) {
+	if st.ownHolder != nil {
+		r.say("waiting for a %s place: this checkout already holds a place, %s; one checkout holds at most one of %d",
+			q.class, st.ownHolder.describe(time.Now()), q.capacity)
+		return
+	}
+	if st.ownWaiting {
+		r.say("waiting for a %s place: an earlier run from this checkout is waiting; one checkout holds at most one of %d",
+			q.class, q.capacity)
+		return
+	}
 	if st.diskLow {
 		r.say("waiting for a %s place: %s; wk disk plan lists what can go", q.class, st.disk.Why(st.diskNeed))
 		return

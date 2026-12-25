@@ -22,6 +22,7 @@ type record struct {
 	Workspace string    `json:"workspace"`
 	Command   string    `json:"command"`
 	Start     time.Time `json:"start"`
+	Checkout  string    `json:"checkout,omitempty"`
 }
 
 type queue struct {
@@ -33,6 +34,8 @@ type queue struct {
 	reserveMB int
 	memFree   func() (int, error)
 	space     *space
+
+	onePerCheckout bool
 }
 
 // reserveYoung is how long a holder counts against the floor with its class's reserve_mb. A web
@@ -53,7 +56,7 @@ type place struct {
 }
 
 type waitState struct {
-	ahead     int
+	standing
 	holders   []record
 	memLow    bool
 	memMB     int
@@ -82,6 +85,8 @@ func newQueue(m Machine, class string, memFree func() (int, error)) queue {
 		minFreeMB: m.MinFreeMB,
 		reserveMB: m.Classes[class].ReserveMB,
 		memFree:   memFree,
+
+		onePerCheckout: m.Classes[class].OnePerCheckout,
 	}
 }
 
@@ -203,8 +208,8 @@ func (q queue) tryAdmit(t *ticket, rec record) (*place, waitState, error) {
 }
 
 func (q queue) pass(t *ticket, rec record, st *waitState) (*place, error) {
-	var err error
-	if st.ahead, err = q.liveAhead(t); err != nil {
+	earlier, err := q.liveEarlier(t)
+	if err != nil {
 		return nil, err
 	}
 	free, holders, err := q.probePlaces()
@@ -212,6 +217,7 @@ func (q queue) pass(t *ticket, rec record, st *waitState) (*place, error) {
 		return nil, err
 	}
 	st.holders = holders
+	st.standing = q.standing(rec.Checkout, holders, earlier)
 	// The disk comes last, so a run that lacks a place or memory never holds space it cannot use.
 	// admit.lock is held here and the ledger's lock is taken inside it, never the other way round.
 	if !q.admits(len(free), st) || !q.space.take(rec, st) {
@@ -226,7 +232,7 @@ func (q queue) pass(t *ticket, rec record, st *waitState) (*place, error) {
 }
 
 func (q queue) admits(free int, st *waitState) bool {
-	if st.ahead >= free {
+	if st.checkoutBlocked() || st.ahead >= free {
 		return false
 	}
 	if q.minFreeMB <= 0 {
@@ -275,28 +281,35 @@ func (q queue) hold(p *place, t *ticket, rec record) error {
 	return nil
 }
 
-func (q queue) liveAhead(t *ticket) (int, error) {
+func (q queue) standing(checkout string, holders, earlier []record) standing {
+	if !q.onePerCheckout {
+		return standing{ahead: len(earlier)}
+	}
+	return standingOf(checkout, holders, earlier)
+}
+
+func (q queue) liveEarlier(t *ticket) ([]record, error) {
 	if t == nil {
-		return 0, nil
+		return nil, nil
 	}
 	tickets, err := q.tickets()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	ahead := 0
+	var earlier []record
 	for _, other := range tickets {
 		if other.seq >= t.seq {
 			break
 		}
 		live, err := ticketLive(other.path)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		if live {
-			ahead++
+			earlier = append(earlier, readRecord(other.path))
 		}
 	}
-	return ahead, nil
+	return earlier, nil
 }
 
 func (q queue) tickets() ([]queuedTicket, error) {
