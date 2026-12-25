@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,27 +25,6 @@ func TestGCKeepsAFileThatMainReachesThroughASymlinkedDirectory(t *testing.T) {
 	expect(t, e, dir, Kept, "would lose ignored files: notes/only.md")
 	apply(t, e)
 	assertStays(t, dir)
-}
-
-func TestGCKeepsAnAmbiguousCacheNameThatIsNotIgnoredItself(t *testing.T) {
-	for name, tc := range map[string]struct {
-		patterns []string
-		rel      string
-	}{
-		"inside an ignored directory":     {[]string{"scratch/"}, "scratch/build/plan.md"},
-		"inside one, both names matched":  {[]string{"scratch/", "build/"}, "scratch/build/plan.md"},
-		"listed for its ignored contents": {[]string{"*.md"}, "scratch/build/plan.md"},
-		"self-ignoring":                   {nil, "scratch/dist/plan.md"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, e, dir := ignoring(t, tc.patterns...)
-			writeIn(t, dir, tc.rel, "only here\n")
-			if tc.patterns == nil {
-				writeIn(t, dir, "scratch/dist/.gitignore", "*\n")
-			}
-			expect(t, e, dir, Kept, "would lose ignored files: ")
-		})
-	}
 }
 
 func TestGCSkipsAnIgnoredCacheDirectory(t *testing.T) {
@@ -185,126 +163,13 @@ func TestFillKeepsAStaleSlotThatIsInUse(t *testing.T) {
 			e.Cfg.Pool.SparseSize = 1
 			mustFill(t, e)
 			assertStays(t, slot)
-			if !strings.Contains(log.String(), "pool: keeping") {
+			report := "pool: keeping"
+			if name == "own commit" {
+				report = "pool: leaving"
+			}
+			if !strings.Contains(log.String(), report) {
 				t.Fatalf("log:\n%s", log.String())
 			}
-		})
-	}
-}
-
-func TestAnAmbiguousCacheNameCountsOnlyWhenItsIgnoreRuleNamesIt(t *testing.T) {
-	for name, tc := range map[string]struct {
-		patterns []string
-		tracked  string
-	}{
-		"contents ignored with an exception":    {patterns: []string{"scratch/*", "!scratch/.gitkeep"}},
-		"ignored directory with a tracked file": {patterns: []string{"scratch/"}, tracked: "scratch/README.md"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := testrepo.New(t)
-			writeIn(t, f.Repo, ".git/info/exclude", strings.Join(tc.patterns, "\n")+"\n")
-			if tc.tracked != "" {
-				writeIn(t, f.Repo, tc.tracked, "tracked\n")
-				testrepo.Git(t, f.Repo, "add", "--force", tc.tracked)
-				testrepo.Git(t, f.Repo, "commit", "--quiet", "-m", "track")
-			}
-			e := idle(t, f)
-			dir := addWorktree(t, f, "ignored")
-			writeIn(t, dir, "scratch/build/plan.md", "only here\n")
-			expect(t, e, dir, Kept, "would lose ignored files: scratch/build/plan.md")
-			apply(t, e)
-			assertStays(t, dir)
-			if _, err := WorktreeRemove(f.Home, removeInput(t, dir)); err == nil || !strings.Contains(err.Error(), "scratch/build/plan.md") {
-				t.Fatalf("err = %v", err)
-			}
-			assertStays(t, dir)
-		})
-	}
-}
-
-func TestAnUnusableIgnoreRuleAnswerKeepsTheWorktree(t *testing.T) {
-	for name, answer := range map[string]string{
-		"failure":    "exit 128",
-		"empty":      "exit 0",
-		"unexpected": "echo build/; exit 0",
-	} {
-		t.Run(name, func(t *testing.T) {
-			f, e, dir := ignoring(t, "build/")
-			writeIn(t, dir, "build/out.js", "built\n")
-			expect(t, e, dir, Removable, "clean and idle")
-			real, err := exec.LookPath("git")
-			if err != nil {
-				t.Fatal(err)
-			}
-			bin := t.TempDir()
-			script := "#!/bin/sh\ncase \" $* \" in *\" check-ignore \"*) " + answer + ";; esac\nexec '" + real + "' \"$@\"\n"
-			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-			apply(t, e)
-			assertStays(t, dir)
-			if _, err := WorktreeRemove(f.Home, removeInput(t, dir)); err == nil || !strings.Contains(err.Error(), "could not be checked") {
-				t.Fatalf("err = %v", err)
-			}
-			assertStays(t, dir)
-		})
-	}
-}
-
-func TestOnlyALiteralIgnoreRuleMakesAnAmbiguousDirectoryACache(t *testing.T) {
-	for name, tc := range map[string]struct {
-		file, rules, dir string
-		cache            bool
-		tracked          string
-	}{
-		"name":                       {".gitignore", "build/", "web/build", true, ""},
-		"name without a slash":       {".gitignore", "build", "build", true, ""},
-		"leading slash":              {".gitignore", "/dist", "dist", true, ""},
-		"any depth":                  {".gitignore", "**/target/", "crates/a/target", true, ""},
-		"path":                       {".gitignore", "apps/web/dist/", "apps/web/dist", true, ""},
-		"nested ignore file":         {"apps/.gitignore", "/web/dist", "apps/web/dist", true, ""},
-		"local exclude":              {".git/info/exclude", "apps/web/dist/", "apps/web/dist", true, ""},
-		"negated directory":          {".gitignore", "*.md\n!scratch/build/", "scratch/build", false, ""},
-		"negated name":               {".gitignore", "*.md\n!build", "scratch/build", false, ""},
-		"trailing wildcard":          {".gitignore", "build*/", "build", false, ""},
-		"single character":           {".gitignore", "buil?", "build", false, ""},
-		"bracket":                    {".gitignore", "[b]uild/", "build", false, ""},
-		"escape":                     {".gitignore", "\\build/", "build", false, ""},
-		"wildcard before the path":   {".gitignore", "**/scratch/build/", "scratch/build", false, ""},
-		"wildcard folder":            {".gitignore", "*/build", "scratch/build", false, ""},
-		"parent rule":                {".gitignore", "scratch/", "scratch/build", false, ""},
-		"parent with the same name":  {".gitignore", "/build", "build/a/build", false, "build/README.md"},
-		"contents of the directory":  {".gitignore", "build/*", "build", false, ""},
-		"only the files are ignored": {".gitignore", "*.md", "build", false, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := testrepo.New(t)
-			writeIn(t, f.Repo, tc.file, tc.rules+"\n")
-			if !strings.HasPrefix(tc.file, ".git/") {
-				testrepo.Git(t, f.Repo, "add", "--force", tc.file)
-				testrepo.Git(t, f.Repo, "commit", "--quiet", "-m", "rules")
-			}
-			if tc.tracked != "" {
-				writeIn(t, f.Repo, tc.tracked, "tracked\n")
-				testrepo.Git(t, f.Repo, "add", "--force", tc.tracked)
-				testrepo.Git(t, f.Repo, "commit", "--quiet", "-m", "track")
-			}
-			e := idle(t, f)
-			dir := addWorktree(t, f, "ignored")
-			writeIn(t, dir, tc.dir+"/plan.md", "only here\n")
-			if tc.cache {
-				expect(t, e, dir, Removable, "clean and idle")
-				return
-			}
-			held := "would lose ignored files: " + tc.dir + "/plan.md"
-			expect(t, e, dir, Kept, held)
-			apply(t, e)
-			assertStays(t, dir)
-			if _, err := WorktreeRemove(f.Home, removeInput(t, dir)); err == nil || !strings.Contains(err.Error(), tc.dir+"/plan.md") {
-				t.Fatalf("err = %v", err)
-			}
-			assertStays(t, dir)
 		})
 	}
 }

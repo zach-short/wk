@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,14 +27,9 @@ func Run(dir string, args ...string) (string, error) {
 // read. Without it every read wk makes bumps the index mtime, and `wk gc` reads that mtime as
 // a session's activity (BD-10), so an hourly gc would keep every worktree "busy" for ever.
 func output(dir string, args ...string) ([]byte, error) {
-	return outputFrom(nil, dir, args...)
-}
-
-func outputFrom(input io.Reader, dir string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var stdout, stderr bytes.Buffer
-	cmd.Stdin = input
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -43,19 +37,10 @@ func outputFrom(input io.Reader, dir string, args ...string) ([]byte, error) {
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, &commandError{text: fmt.Sprintf("git %s: %s", strings.Join(args, " "), msg), cause: err}
+		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
 	}
 	return stdout.Bytes(), nil
 }
-
-type commandError struct {
-	text  string
-	cause error
-}
-
-func (e *commandError) Error() string { return e.text }
-
-func (e *commandError) Unwrap() error { return e.cause }
 
 type Repo struct {
 	Primary   string
@@ -194,48 +179,6 @@ func Untracked(dir string) ([]string, error) {
 // entry with a trailing slash, so git does not list what is inside node_modules.
 func Ignored(dir string) ([]string, error) {
 	return nulList(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
-}
-
-// IsIgnored says whether the ignore rules exclude rel. It reads them without the index, so a
-// directory that holds tracked files is judged like any other.
-func IsIgnored(dir, rel string) (bool, error) {
-	asked := "./" + rel
-	out, matched, err := checkIgnore(dir, asked)
-	if err != nil || !matched {
-		return false, err
-	}
-	if out != asked+"\x00" {
-		return false, fmt.Errorf("git check-ignore %s: unexpected answer %q", rel, out)
-	}
-	return true, nil
-}
-
-// IgnoreRule returns the ignore file and the pattern of the rule that decides rel. A pattern
-// that starts with "!" means the rules do not exclude rel.
-func IgnoreRule(dir, rel string) (source, pattern string, matched bool, err error) {
-	asked := "./" + rel
-	out, matched, err := checkIgnore(dir, asked, "--verbose")
-	if err != nil || !matched {
-		return "", "", false, err
-	}
-	fields := strings.Split(out, "\x00")
-	if len(fields) != 5 || fields[0] == "" || fields[2] == "" || fields[3] != asked || fields[4] != "" {
-		return "", "", false, fmt.Errorf("git check-ignore %s: unexpected answer %q", rel, out)
-	}
-	return fields[0], fields[2], true, nil
-}
-
-func checkIgnore(dir, asked string, flags ...string) (out string, matched bool, err error) {
-	args := append([]string{"check-ignore", "--no-index", "-z", "--stdin"}, flags...)
-	answer, err := outputFrom(strings.NewReader(asked+"\x00"), dir, args...)
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return string(answer), true, nil
 }
 
 // OnlyUntracked says whether every change git status sees in dir is an untracked file: the

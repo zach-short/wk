@@ -2,6 +2,7 @@ package wk
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -62,7 +63,8 @@ type WorktreeRemoveInput struct {
 // WorktreeRemove answers Claude Code's WorktreeRemove hook. Claude Code sends it when the owner
 // discards a worktree, and also without a prompt when it finds no changed or untracked files, as
 // when an unnamed session exits; it does not count ignored files. So a worktree with no such files
-// that holds ignored files a removal would lose is refused. Any other goes with --force; its
+// that holds ignored files a removal would lose is refused. Any other goes with --force, after its
+// ignored folders with an ambiguous cache name are set aside; its
 // branch goes only when the base already holds it (BD-11). It refuses the main checkout, anything
 // that is not a worktree of the repository, and wk's own template and pool slots.
 func WorktreeRemove(home string, in io.Reader) (string, error) {
@@ -99,12 +101,23 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 	env, envErr := openRepo(home, repo, io.Discard)
 	if envErr == nil {
 		base = env.Cfg.Workspace.Base
+	} else {
+		env = &Env{Repo: repo, State: filepath.Join(home, repo.Name), clock: time.Now}
 	}
-	if err := refuseIgnoredLoss(env, envErr, path); err != nil {
+	refuse := func(err error) (string, error) {
 		_, _ = fmt.Fprintf(log, "%s WorktreeRemove refused: %v\n", time.Now().Format(time.RFC3339), err)
 		return "", err
 	}
+	folders, err := foldersBeforeHookRemoval(env, envErr, path)
+	if err != nil {
+		return refuse(err)
+	}
+	moved, err := env.setAsideAll(path, folders)
+	if err != nil {
+		return refuse(fmt.Errorf("%s is kept: %w", path, err))
+	}
 	if _, err := gitx.Run(repo.Primary, "worktree", "remove", "--force", path); err != nil {
+		err = errors.Join(err, putBack(moved))
 		_, _ = fmt.Fprintf(log, "%s WorktreeRemove %s failed: %v\n", time.Now().Format(time.RFC3339), path, err)
 		return "", err
 	}
@@ -112,29 +125,40 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 	if w.Branch != "" {
 		what += "; " + deleteBranchIfHeld(repo.Primary, w.Branch, base)
 	}
+	for _, f := range moved {
+		what += "; " + f.notice()
+	}
 	_, _ = fmt.Fprintf(log, "%s WorktreeRemove %s\n", time.Now().Format(time.RFC3339), what)
 	return what, nil
 }
 
-func refuseIgnoredLoss(env *Env, envErr error, wt string) error {
+func foldersBeforeHookRemoval(env *Env, envErr error, wt string) ([]string, error) {
 	dirty, err := gitx.DirtyPaths(wt)
 	if err != nil {
-		return fmt.Errorf("%s is kept: git could not list its changes: %w", wt, err)
+		return nil, fmt.Errorf("%s is kept: git could not list its changes: %w", wt, err)
 	}
 	if len(dirty) > 0 {
-		return nil
+		folders, err := env.ambiguousIgnoredFolders(wt)
+		if err != nil {
+			return nil, uncheckedIgnored(wt, err)
+		}
+		return folders, nil
 	}
 	if envErr != nil {
-		return fmt.Errorf("%s is kept: its ignored files could not be checked: %w", wt, envErr)
+		return nil, uncheckedIgnored(wt, envErr)
 	}
-	holds, err := env.ignoredHolds(wt)
+	ignored, err := env.ignoredContent(wt)
 	if err != nil {
-		return fmt.Errorf("%s is kept: its ignored files could not be checked: %s", wt, printable(err.Error()))
+		return nil, uncheckedIgnored(wt, err)
 	}
-	if len(holds) > 0 {
-		return fmt.Errorf("%s is kept: %s", wt, ignoredReason(holds))
+	if len(ignored.holds) > 0 {
+		return nil, fmt.Errorf("%s is kept: %s", wt, ignoredReason(ignored.holds))
 	}
-	return nil
+	return ignored.foldersToMove, nil
+}
+
+func uncheckedIgnored(wt string, err error) error {
+	return fmt.Errorf("%s is kept: its ignored files could not be checked: %s", wt, printable(err.Error()))
 }
 
 func deleteBranchIfHeld(primary, branch, base string) string {

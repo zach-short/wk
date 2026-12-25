@@ -48,8 +48,9 @@ type Judgment struct {
 	// byte for byte, and base is that commit. Such a worktree is not kept for its changes:
 	// removeOne checks the files again and deletes them, so `git worktree remove` can run
 	// without --force.
-	held []heldFile
-	base string
+	held          []heldFile
+	base          string
+	foldersToMove []string
 }
 
 type heldFile struct {
@@ -181,10 +182,12 @@ func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
 	case work > 0:
 		keep("%s", count(work, "changed path", "changed paths"))
 	}
-	if holds, err := e.ignoredHolds(w.Path); err != nil {
+	if ignored, err := e.ignoredContent(w.Path); err != nil {
 		keep("its ignored files could not be checked: %s", printable(err.Error()))
-	} else if len(holds) > 0 {
-		keep("%s", ignoredReason(holds))
+	} else if len(ignored.holds) > 0 {
+		keep("%s", ignoredReason(ignored.holds))
+	} else {
+		j.foldersToMove = ignored.foldersToMove
 	}
 
 	switch {
@@ -361,6 +364,13 @@ func (e *Env) GCApply(out io.Writer) error {
 		return err
 	}
 	var failures []error
+	unreadable, err := e.deleteExpiredSetAside()
+	if err != nil {
+		failures = append(failures, fmt.Errorf("set-aside folders: %w", err))
+	}
+	for _, line := range unreadable {
+		_, _ = fmt.Fprintln(out, line)
+	}
 	removed, pruned := 0, false
 	for _, j := range judgments {
 		switch j.Verdict {
@@ -411,17 +421,27 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 		e.printJudgment(out, j.Verdict, j)
 		return false, nil
 	}
-	if ok, err := e.deleteHeld(out, j); !ok {
+	moved, err := e.setAsideAll(j.Worktree.Path, j.foldersToMove)
+	if err != nil {
+		e.printLine(out, "kept", w, err.Error())
 		return false, err
 	}
+	if ok, err := e.deleteHeld(out, j); !ok {
+		return false, errors.Join(err, putBack(moved))
+	}
 	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", j.Worktree.Path); err != nil {
+		notRestored := putBack(moved)
 		reason := "git worktree remove refused: " + err.Error()
 		if len(j.held) > 0 {
 			reason += "; the " + count(len(j.held), "file deleted before it is", "files deleted before it are") + " still in " + e.Cfg.Workspace.Base
 		}
+		if notRestored != nil {
+			reason += "; " + notRestored.Error()
+		}
 		e.printLine(out, "kept", w, reason)
-		return false, err
+		return false, errors.Join(err, notRestored)
 	}
+	defer printSetAside(out, moved)
 	if !j.DeleteBranch {
 		e.printJudgment(out, "removed", j)
 		return true, nil
@@ -436,6 +456,12 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 	}
 	e.printLine(out, "removed", w, "branch "+j.Worktree.Branch+" deleted")
 	return true, nil
+}
+
+func printSetAside(out io.Writer, moved []setAsideFolder) {
+	for _, f := range moved {
+		_, _ = fmt.Fprintln(out, f.notice())
+	}
 }
 
 func (e *Env) deleteHeld(out io.Writer, j Judgment) (bool, error) {

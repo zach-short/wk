@@ -34,17 +34,58 @@ var cacheFilePatterns = []string{".DS_Store", "*.pyc", "*.tsbuildinfo", ".eslint
 
 const namedIgnoredLimit = 3
 
-func (e *Env) ignoredHolds(wt string) ([]string, error) {
+type ignoredContent struct {
+	holds         []string
+	foldersToMove []string
+}
+
+func (e *Env) ignoredContent(wt string) (ignoredContent, error) {
+	var content ignoredContent
+	copied := readCopied(wt)
+	err := walkIgnored(wt, func(p, rel string, d fs.DirEntry) error {
+		switch {
+		case isAmbiguousFolder(d):
+			content.foldersToMove = append(content.foldersToMove, rel)
+			return skipContents(d)
+		case e.isCache(rel, d):
+			return skipContents(d)
+		case d.IsDir() || len(content.holds) > namedIgnoredLimit:
+			return nil
+		}
+		safe, err := e.survivesRemoval(copied, p, rel, d.Type())
+		if err != nil || safe {
+			return err
+		}
+		content.holds = append(content.holds, rel)
+		return nil
+	})
+	return content, err
+}
+
+func (e *Env) ambiguousIgnoredFolders(wt string) ([]string, error) {
+	var folders []string
+	err := walkIgnored(wt, func(_, rel string, d fs.DirEntry) error {
+		switch {
+		case isAmbiguousFolder(d):
+			folders = append(folders, rel)
+			return skipContents(d)
+		case e.isCache(rel, d):
+			return skipContents(d)
+		}
+		return nil
+	})
+	return folders, err
+}
+
+func walkIgnored(wt string, visit func(path, rel string, d fs.DirEntry) error) error {
 	ignored, err := gitx.Ignored(wt)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	listed := make(map[string]bool, len(ignored))
 	for _, entry := range ignored {
 		listed[entry] = true
 	}
-	copied := readCopied(wt)
-	var holds []string
 	for _, entry := range ignored {
 		if underListedDir(entry, listed) {
 			continue
@@ -57,34 +98,28 @@ func (e *Env) ignoredHolds(wt string) ([]string, error) {
 			if err != nil {
 				return err
 			}
-			rel = filepath.ToSlash(rel)
-			cache, err := e.isCache(wt, rel, d)
-			switch {
-			case err != nil:
-				return err
-			case cache && d.IsDir():
-				return fs.SkipDir
-			case cache || d.IsDir():
-				return nil
-			}
-			safe, err := e.survivesRemoval(copied, p, rel, d.Type())
-			if err != nil || safe {
-				return err
-			}
-			holds = append(holds, rel)
-			if len(holds) > namedIgnoredLimit {
-				return fs.SkipAll
-			}
-			return nil
+			return visit(p, filepath.ToSlash(rel), d)
 		})
 		if err != nil {
-			return nil, err
-		}
-		if len(holds) > namedIgnoredLimit {
-			break
+			return err
 		}
 	}
-	return holds, nil
+	return nil
+}
+
+func skipContents(d fs.DirEntry) error {
+	if d.IsDir() {
+		return fs.SkipDir
+	}
+	return nil
+}
+
+func isDirOrLink(d fs.DirEntry) bool {
+	return d.IsDir() || d.Type()&fs.ModeSymlink != 0
+}
+
+func isAmbiguousFolder(d fs.DirEntry) bool {
+	return isDirOrLink(d) && ambiguousCacheDirNames[d.Name()]
 }
 
 func underListedDir(entry string, listed map[string]bool) bool {
@@ -96,57 +131,17 @@ func underListedDir(entry string, listed map[string]bool) bool {
 	return false
 }
 
-func (e *Env) isCache(wt, rel string, d fs.DirEntry) (bool, error) {
+func (e *Env) isCache(rel string, d fs.DirEntry) bool {
 	if slices.ContainsFunc(e.Cfg.Template.CloneDirs, func(dir string) bool { return path.Clean(filepath.ToSlash(dir)) == rel }) {
-		return true, nil
+		return true
 	}
-	dirOrLink := d.IsDir() || d.Type()&fs.ModeSymlink != 0
-	switch {
-	case dirOrLink && ambiguousCacheDirNames[d.Name()]:
-		return ignoredByName(wt, rel)
-	case dirOrLink && cacheDirNames[d.Name()]:
-		return true, nil
+	if isDirOrLink(d) && cacheDirNames[d.Name()] {
+		return true
 	}
 	return !d.IsDir() && slices.ContainsFunc(cacheFilePatterns, func(pattern string) bool {
 		matched, _ := path.Match(pattern, d.Name())
 		return matched
-	}), nil
-}
-
-func ignoredByName(wt, rel string) (bool, error) {
-	ignored, err := gitx.IsIgnored(wt, rel)
-	if err != nil || !ignored {
-		return false, err
-	}
-	source, pattern, matched, err := gitx.IgnoreRule(wt, rel)
-	if err != nil || !matched {
-		return false, err
-	}
-	return namesDirectory(source, pattern, rel), nil
-}
-
-func namesDirectory(source, pattern, rel string) bool {
-	if strings.HasPrefix(pattern, "!") {
-		return false
-	}
-	body := strings.TrimSuffix(pattern, "/")
-	unanchored := strings.TrimPrefix(body, "/")
-	name := path.Base(rel)
-	if body == name || unanchored == "**/"+name {
-		return true
-	}
-	fromFolder, known := relFromIgnoreFolder(source, rel)
-	return known && unanchored == fromFolder && !strings.ContainsAny(fromFolder, `*?[]\`)
-}
-
-func relFromIgnoreFolder(source, rel string) (string, bool) {
-	switch {
-	case filepath.IsAbs(source) || source == ".git/info/exclude" || source == ".gitignore":
-		return rel, true
-	case path.Base(source) == ".gitignore":
-		return strings.CutPrefix(rel, path.Dir(source)+"/")
-	}
-	return "", false
+	})
 }
 
 func (e *Env) survivesRemoval(copied copiedFiles, file, rel string, kind fs.FileMode) (bool, error) {
