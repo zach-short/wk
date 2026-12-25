@@ -92,7 +92,7 @@ func resolveGuarded(home, dir string, wait, note func(string)) (gitx.Repo, error
 	if len(list) == 0 {
 		return gitx.Repo{}, errors.New("git worktree list printed no main checkout")
 	}
-	recordCheckout(home, name, list[0].Path)
+	recordMainCheckout(home, name, dir, common)
 	return gitx.Repo{Primary: list[0].Path, CommonDir: common, Name: name}, nil
 }
 

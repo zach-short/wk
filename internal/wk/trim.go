@@ -14,7 +14,7 @@ func TrimAllowed(home, dir string) bool {
 	}
 	repo, err := gitx.Resolve(dir)
 	if err == nil {
-		recordCheckout(home, repo.Name, repo.Primary)
+		recordMainCheckout(home, repo.Name, dir, repo.CommonDir)
 	}
 	if err != nil || physical(top) == physical(repo.Primary) || ownedByWK(top) {
 		return false

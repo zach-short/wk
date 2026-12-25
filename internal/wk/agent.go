@@ -43,8 +43,9 @@ func SubagentStop(home string, in io.Reader) string {
 	}
 	log, closeLog := openHookLogFor(home, top)
 	defer closeLog()
-	note := lineTo(log, "")
-	_, _ = resolveGuarded(home, top, note, note)
+	if common, err := commonDir(top); err == nil {
+		recordMainCheckout(home, filepath.Base(filepath.Dir(common)), top, common)
+	}
 	stamp := time.Now().Format(time.RFC3339)
 	if err := os.WriteFile(filepath.Join(gd, StoppedMarkerName), []byte(stamp+"\n"), 0o644); err != nil {
 		_, _ = fmt.Fprintf(log, "%s SubagentStop %s: marker not written: %v\n", stamp, top, err)

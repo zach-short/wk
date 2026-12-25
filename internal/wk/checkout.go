@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/zach-short/wk/internal/gitx"
 )
 
 const checkoutsDir = "checkouts"
@@ -21,6 +23,7 @@ func recordCheckout(home, name, primary string) {
 	if !filepath.IsAbs(home) || !isMainCheckout(primary) {
 		return
 	}
+	primary = canonical(primary)
 	record := checkoutRecord(filepath.Join(home, name), primary)
 	if b, err := os.ReadFile(record); err == nil && string(b) == primary+"\n" {
 		return
@@ -30,7 +33,38 @@ func recordCheckout(home, name, primary string) {
 
 func isMainCheckout(dir string) bool {
 	info, err := os.Stat(filepath.Join(dir, ".git"))
-	return err == nil && info.IsDir()
+	if err != nil {
+		return false
+	}
+	_, separate := separateGitDir(dir)
+	return info.IsDir() || separate
+}
+
+func separateGitDir(dir string) (string, bool) {
+	data, err := os.ReadFile(filepath.Join(dir, ".git"))
+	if err != nil {
+		return "", false
+	}
+	target, ok := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), "gitdir: ")
+	if !ok {
+		return "", false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(dir, target)
+	}
+	submodule := strings.Contains(filepath.ToSlash(target), "/.git/modules/")
+	linkedWorktree := exists(filepath.Join(target, "commondir"))
+	return target, !submodule && !linkedWorktree && exists(filepath.Join(target, "HEAD"))
+}
+
+func recordMainCheckout(home, name, dir, common string) {
+	if primary := filepath.Dir(common); filepath.Base(common) == ".git" && isMainCheckout(primary) {
+		recordCheckout(home, name, primary)
+		return
+	}
+	if top, err := gitx.Run(dir, "rev-parse", "--show-toplevel"); err == nil {
+		recordCheckout(home, name, top)
+	}
 }
 
 func writeByRename(path, content string) error {
@@ -59,7 +93,7 @@ func recordedCheckouts(state string) ([]string, error) {
 	}
 	var paths []string
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") {
+		if strings.HasPrefix(entry.Name(), ".") || !entry.Type().IsRegular() {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(state, checkoutsDir, entry.Name()))
