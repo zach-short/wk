@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const swiftThree = "[slots.swift]\ncapacity = 3\none_per_checkout = true\n"
@@ -165,5 +166,77 @@ func TestADanglingLimitsLinkWarns(t *testing.T) {
 	code, stderr := runHere(t, f.spec("swift"), "true")
 	if code != 0 || !strings.Contains(stderr, "checkout limits not applied") || !strings.Contains(stderr, "a symlink to a missing file") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func (f fixture) replaceFile(name, content string) {
+	f.t.Helper()
+	if err := writeByRename(filepath.Join(f.home, name), []byte(content)); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestAWaiterFollowsBothFilesChangedWhileItWaits(t *testing.T) {
+	t.Parallel()
+	const (
+		swiftTwo = "[slots.swift]\ncapacity = 2\n"
+		webOne   = "[slots.web]\ncapacity = 1\n"
+	)
+	for name, tc := range map[string]struct {
+		machine, limits       string
+		newMachine, newLimits string
+		others                []string
+		firstWait             string
+	}{
+		"a class added to both": {
+			machine: swiftTwo, limits: swiftThree,
+			newMachine: swiftTwo + webOne, newLimits: swiftThree + webOne + "one_per_checkout = true\n",
+			others:    []string{"b", "c"},
+			firstWait: "this checkout already holds a place",
+		},
+		"capacity lowered and the limit added": {
+			machine:    "[slots.swift]\ncapacity = 3\n",
+			newMachine: swiftOne, newLimits: swiftLimit,
+			others:    []string{"b", "c"},
+			firstWait: "3 of 3 held",
+		},
+		"the class removed": {
+			machine: swiftOne, limits: swiftLimit,
+			newMachine: webOne,
+			others:     []string{"b"},
+			firstWait:  "this checkout already holds a place",
+		},
+		"machine.toml broken": {
+			machine: swiftOne, limits: swiftLimit,
+			newMachine: "[slots\n", newLimits: swiftLimit,
+			others:    []string{"b"},
+			firstWait: "this checkout already holds a place",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, tc.machine)
+			if tc.limits != "" {
+				f.setLimits(tc.limits)
+			}
+			var releaseOthers []func()
+			for _, other := range tc.others {
+				h, release := f.checkout(other).holder("swift", other)
+				releaseOthers = append(releaseOthers, func() { release(); h.waitCode(0) })
+			}
+			a := f.checkout("a")
+			ha, releaseA := a.holder("swift", "a")
+			second, ran := a.blocked("second", tc.firstWait)
+			f.replaceFile(machineFile, tc.newMachine)
+			f.replaceFile(checkoutLimitsFile, tc.newLimits)
+			for _, release := range releaseOthers {
+				release()
+			}
+			time.Sleep(time.Second)
+			mustNotHaveRun(t, ran)
+			releaseA()
+			ha.waitCode(0)
+			second.waitCode(0)
+		})
 	}
 }

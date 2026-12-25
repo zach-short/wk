@@ -221,7 +221,7 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 	if r.opts.Class == "" {
 		return r.spaceOnly(0, sigs)
 	}
-	base, found, err := loadMachineFile(r.opts.Home)
+	m, found, err := LoadMachine(r.opts.Home)
 	switch {
 	case err != nil:
 		r.unslotted(defaultSlotsDir(r.opts.Home), err.Error())
@@ -230,7 +230,6 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 		r.say("running unslotted: no machine file at %s", machinePath(r.opts.Home))
 		return r.spaceOnly(0, sigs)
 	}
-	m := base.withCheckoutLimits(r.opts.Home)
 	r.noteLimits(m.Dir, m.LimitsErr)
 	maxWait := time.Duration(m.MaxWaitSeconds) * time.Second
 	if _, ok := m.Classes[r.opts.Class]; !ok {
@@ -238,8 +237,18 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 		return r.spaceOnly(maxWait, sigs)
 	}
 	q := newQueue(m, r.opts.Class, r.memFree())
-	q.reload = func() Machine { return base.withCheckoutLimits(r.opts.Home) }
+	q.reload = r.reloadMachine(m)
 	return r.queueUp(q, m.Dir, maxWait, sigs)
+}
+
+func (r *runner) reloadMachine(lastGood Machine) func() Machine {
+	return func() Machine {
+		m, _, err := LoadMachine(r.opts.Home)
+		if _, hasClass := m.Classes[r.opts.Class]; err == nil && hasClass {
+			lastGood = m
+		}
+		return lastGood
+	}
 }
 
 // noteLimits reports each new fault of the limits file once, however many passes read it.

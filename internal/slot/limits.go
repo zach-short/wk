@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 
@@ -59,13 +58,6 @@ func danglingLink(path string) error {
 		return errors.New("a symlink to a missing file")
 	}
 	return nil
-}
-
-// withCheckoutLimits leaves m as it is, so a waiting run can apply a changed file to it again.
-func (m Machine) withCheckoutLimits(home string) Machine {
-	m.Classes = maps.Clone(m.Classes)
-	m.LimitsErr = applyCheckoutLimits(home, &m)
-	return m
 }
 
 func (m Machine) checkLimits(limits map[string]checkoutLimit) error {
