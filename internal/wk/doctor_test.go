@@ -166,8 +166,18 @@ func TestDoctorWritesNothing(t *testing.T) {
 
 func TestDoctorWithNoHome(t *testing.T) {
 	t.Parallel()
-	d, err := ReadDoctor(filepath.Join(t.TempDir(), "absent"))
+	d, err := ReadDoctorCoverage(filepath.Join(t.TempDir(), "absent"), true)
 	if err != nil || d.NeedsAction() || d.Text() != "no repository is configured or recorded\n" {
+		t.Fatalf("doctor = %+v, %v", d, err)
+	}
+}
+
+func TestPlainDoctorSaysWhenNoRepositoryIsConfigured(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	writeFile(t, filepath.Join(home, "old", "hook.log"), "")
+	d, err := ReadDoctor(home)
+	if err != nil || d.NeedsAction() || d.Text() != "no repository is configured\n" {
 		t.Fatalf("doctor = %+v, %v", d, err)
 	}
 }

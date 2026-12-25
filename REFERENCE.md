@@ -85,20 +85,24 @@ An agent without a terminal runs `wk setup --yes` instead. It writes `~/.wk/<rep
 wk doctor
 ```
 
-`wk doctor` runs from any directory and lists each repository that has a `<repo>.toml` in `~/.wk`, or a state folder `~/.wk/<repo>/` that wk has written to. Each row gives the name, the path of the main checkout, whether the repository has a config, whether the folder exists, the number of linked worktrees, whether the four hooks are installed, whether the repository is scheduled, the last refresh of the template, the last hook call, and whether a slots file exists. Below the table there is one line for each repository that needs action.
+`wk doctor` runs from any directory and prints one row for each `<repo>.toml` in `~/.wk`: the name, the path of the main checkout, whether that folder exists, whether the four hooks are installed, whether the repository is scheduled, the last refresh of the template, the last hook call, and whether a slots file exists. Only a scheduled repository has a known path, because the schedule is what records it. Below the table there is one line for each repository that needs action, with the command that fixes it. A repository with no hook call or no slots file needs none.
 
-wk records the main checkout each time a command or a hook opens a repository, so a repository does not need a config or a schedule to be listed. Two repositories with the same folder name share one state folder and get one row each. A state folder from an older wk has no record, so its path is unknown until you run a command there, such as `wk --repo <main checkout> gc`.
+Use `wk doctor --coverage` to see more than the configured repositories. It adds two columns, whether the repository has a config and the number of linked worktrees. It also lists:
 
-A repository needs action when:
+- state directories with a Git administration lock file, template record, hook log or schedule but no project configuration. These entries need review and produce exit code 1. A lock file can outlive a task. Its presence does not prove a checkout is active or safe to remove;
+- other state that wk has written in `~/.wk/<repo>/`, including the record of each main checkout that a command or a hook opened. Two repositories with the same folder name share one state folder and get one row each.
 
-- its config does not load;
+Repositories that left no such record remain invisible. Both modes exclude the shared machine and disk configurations.
+
+With `--coverage`, a row also needs action when:
+
 - its checkout is unknown, or the folder is gone, or git cannot list its worktrees;
 - it is not scheduled and has linked worktrees (the fix is `wk --repo <path> gc schedule install`);
 - it is scheduled and configured, and it has no hooks or no template.
 
-A repository that is not scheduled and has no linked worktrees needs none. A repository with no hook call or no slots file needs none.
+A repository that only these records show, with a known checkout that has no linked worktrees, needs none. A repository that plain `wk doctor` reports as needing action also needs it with `--coverage`.
 
-The command only reads. It names a fix and never runs it. The exit code is 0 when no repository needs action and 1 when any does, so a scheduled check can use it. `wk doctor --json` prints the same fields, plus `configured` and `linked_worktrees`, with `null` for a value wk cannot tell.
+The command only reads. It names a fix and never runs it. The exit code is 0 when no listed repository needs action and 1 when any does, so a scheduled check can use it. `wk doctor --json` prints the same fields, with `null` for a value wk cannot tell; `--coverage --json` adds `configured` and `linked_worktrees`.
 
 ## Make a workspace
 
