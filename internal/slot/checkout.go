@@ -1,13 +1,27 @@
 package slot
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
-// checkoutOf gives the git worktree root that holds dir, or dir itself outside git, with symlinks
-// resolved.
+// checkoutOf names a checkout by its root folder's device and inode, because one folder has many
+// paths: letter case on APFS, /System/Volumes/Data, and whatever $PWD says.
 func checkoutOf(dir string) string {
+	root := checkoutRoot(dir)
+	if fi, err := os.Stat(root); err == nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			return fmt.Sprintf("%d:%d", st.Dev, st.Ino)
+		}
+	}
+	return root
+}
+
+// checkoutRoot gives the git worktree root that holds dir, or dir itself outside git, with
+// symlinks resolved.
+func checkoutRoot(dir string) string {
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
 	}

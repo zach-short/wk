@@ -114,15 +114,8 @@ func readClass(m Machine, name string, now time.Time) (ClassStatus, error) {
 }
 
 func (q queue) fill(cs *ClassStatus, now time.Time) error {
-	for i := range cs.Places {
-		held, err := heldElsewhere(q.placePath(i))
-		if err != nil {
-			return err
-		}
-		if held {
-			o := readRecord(q.placePath(i)).occupant(now)
-			cs.Places[i].Holder = &o
-		}
+	if err := q.fillPlaces(cs, now); err != nil {
+		return err
 	}
 	tickets, err := q.tickets()
 	for _, t := range tickets {
@@ -135,6 +128,30 @@ func (q queue) fill(cs *ClassStatus, now time.Time) error {
 		}
 	}
 	return err
+}
+
+// fillPlaces adds a place above the capacity only while a run holds it.
+func (q queue) fillPlaces(cs *ClassStatus, now time.Time) error {
+	indices, err := q.placeIndices()
+	if err != nil {
+		return err
+	}
+	for _, i := range indices {
+		held, err := heldElsewhere(q.placePath(i))
+		if err != nil {
+			return err
+		}
+		if !held {
+			continue
+		}
+		o := readRecord(q.placePath(i)).occupant(now)
+		if i < q.capacity {
+			cs.Places[i].Holder = &o
+		} else {
+			cs.Places = append(cs.Places, PlaceStatus{Index: i, Holder: &o})
+		}
+	}
+	return nil
 }
 
 func heldElsewhere(path string) (bool, error) {

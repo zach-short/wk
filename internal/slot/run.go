@@ -63,9 +63,11 @@ type runner struct {
 	memWarned bool
 	diskWarn  bool
 	saidHeld  bool
-	sayStart  bool
-	space     *space
-	cache     *gateCache
+
+	limitsSaid string
+	sayStart   bool
+	space      *space
+	cache      *gateCache
 }
 
 func Run(opts RunOptions, argv []string) int {
@@ -219,7 +221,7 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 	if r.opts.Class == "" {
 		return r.spaceOnly(0, sigs)
 	}
-	m, found, err := LoadMachine(r.opts.Home)
+	base, found, err := loadMachineFile(r.opts.Home)
 	switch {
 	case err != nil:
 		r.unslotted(defaultSlotsDir(r.opts.Home), err.Error())
@@ -228,17 +230,29 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 		r.say("running unslotted: no machine file at %s", machinePath(r.opts.Home))
 		return r.spaceOnly(0, sigs)
 	}
-	if m.LimitsErr != nil {
-		reason := "checkout limits not applied: " + m.LimitsErr.Error()
-		r.say("%s", reason)
-		r.logError(m.Dir, reason)
-	}
+	m := base.withCheckoutLimits(r.opts.Home)
+	r.noteLimits(m.Dir, m.LimitsErr)
 	maxWait := time.Duration(m.MaxWaitSeconds) * time.Second
 	if _, ok := m.Classes[r.opts.Class]; !ok {
 		r.unslotted(m.Dir, fmt.Sprintf("no class %q in %s", r.opts.Class, machinePath(r.opts.Home)))
 		return r.spaceOnly(maxWait, sigs)
 	}
-	return r.queueUp(m, maxWait, sigs)
+	q := newQueue(m, r.opts.Class, r.memFree())
+	q.reload = func() Machine { return base.withCheckoutLimits(r.opts.Home) }
+	return r.queueUp(q, m.Dir, maxWait, sigs)
+}
+
+// noteLimits reports each new fault of the limits file once, however many passes read it.
+func (r *runner) noteLimits(dir string, err error) {
+	said := ""
+	if err != nil {
+		said = "checkout limits not applied: " + err.Error()
+	}
+	if said != "" && said != r.limitsSaid {
+		r.say("%s", said)
+		r.logError(dir, said)
+	}
+	r.limitsSaid = said
 }
 
 func (r *runner) nested() bool {
@@ -246,15 +260,14 @@ func (r *runner) nested() bool {
 	return v != ""
 }
 
-func (r *runner) queueUp(m Machine, maxWait time.Duration, sigs <-chan os.Signal) (int, bool) {
-	q := newQueue(m, r.opts.Class, r.memFree())
+func (r *runner) queueUp(q queue, dir string, maxWait time.Duration, sigs <-chan os.Signal) (int, bool) {
 	q.space = r.space
-	r.slotsDir = m.Dir
+	r.slotsDir = dir
 	p, end, err := r.wait(q, maxWait, sigs)
 	switch {
 	case err != nil:
 		r.slotsDir = ""
-		r.unslotted(m.Dir, err.Error())
+		r.unslotted(dir, err.Error())
 		return r.spaceOnly(maxWait, sigs)
 	case end != nil:
 		r.logRun(*end, 0)
@@ -288,6 +301,7 @@ func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*p
 		if err != nil {
 			return nil, nil, err
 		}
+		r.noteLimits(r.slotsDir, st.limitsErr)
 		r.notePass(q, st, pass, p != nil)
 		if p != nil {
 			return p, nil, nil

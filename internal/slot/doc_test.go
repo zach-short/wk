@@ -45,6 +45,10 @@ func runAsWK(encoded string, argv []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 99
 	}
+	// wk takes its directory from os.Getwd, which trusts $PWD.
+	if wd, err := os.Getwd(); err == nil {
+		s.Dir = wd
+	}
 	opts := s.options(os.Stdin, os.Stdout, os.Stderr)
 	opts.Env = os.Environ()
 	return Run(opts, argv)
@@ -161,7 +165,7 @@ func start(t *testing.T, s spec, argv ...string) *proc {
 	dir := t.TempDir()
 	p := &proc{t: t, stdout: filepath.Join(dir, "stdout"), stderr: filepath.Join(dir, "stderr"), done: make(chan struct{})}
 	p.cmd = exec.Command(os.Args[0], argv...)
-	p.cmd.Env = append(os.Environ(), runAsEnv+"="+string(encoded))
+	p.cmd.Env = append(os.Environ(), runAsEnv+"="+string(encoded), "PWD="+s.Dir)
 	p.cmd.Dir = s.Dir
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	p.cmd.Stdout, p.cmd.Stderr = createFile(t, p.stdout), createFile(t, p.stderr)

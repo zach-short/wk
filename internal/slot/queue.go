@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,6 +37,7 @@ type queue struct {
 	space     *space
 
 	onePerCheckout bool
+	reload         func() Machine
 }
 
 // reserveYoung is how long a holder counts against the floor with its class's reserve_mb. A web
@@ -67,6 +69,7 @@ type waitState struct {
 	disk      disk.State
 	diskNeed  int
 	diskErr   error
+	limitsErr error
 }
 
 type queuedTicket struct {
@@ -74,7 +77,10 @@ type queuedTicket struct {
 	seq  int64
 }
 
-const ticketSuffix = ".ticket"
+const (
+	ticketSuffix = ".ticket"
+	placeName    = "place-%d.lock"
+)
 
 func newQueue(m Machine, class string, memFree func() (int, error)) queue {
 	return queue{
@@ -92,7 +98,7 @@ func newQueue(m Machine, class string, memFree func() (int, error)) queue {
 
 func (q queue) queueDir() string            { return filepath.Join(q.dir, "queue") }
 func (q queue) tmpDir() string              { return filepath.Join(q.dir, "tmp") }
-func (q queue) placePath(i int) string      { return filepath.Join(q.dir, fmt.Sprintf("place-%d.lock", i)) }
+func (q queue) placePath(i int) string      { return filepath.Join(q.dir, fmt.Sprintf(placeName, i)) }
 func (q queue) admitPath() string           { return filepath.Join(q.dir, "admit.lock") }
 func (q queue) seqPath() string             { return filepath.Join(q.dir, "seq") }
 func ticketName(seq int64) string           { return fmt.Sprintf("%016d%s", seq, ticketSuffix) }
@@ -194,10 +200,11 @@ func (t *ticket) cancel() {
 	t.lock = nil
 }
 
-func (q queue) tryAdmit(t *ticket, rec record) (*place, waitState, error) {
+func (q *queue) tryAdmit(t *ticket, rec record) (*place, waitState, error) {
 	var p *place
 	var st waitState
 	err := q.withAdmit(func() (err error) {
+		q.applyReload(&st)
 		p, err = q.pass(t, rec, &st)
 		return err
 	})
@@ -205,6 +212,15 @@ func (q queue) tryAdmit(t *ticket, rec record) (*place, waitState, error) {
 		return nil, st, err
 	}
 	return p, st, nil
+}
+
+func (q *queue) applyReload(st *waitState) {
+	if q.reload == nil {
+		return
+	}
+	m := q.reload()
+	q.capacity, q.onePerCheckout = m.Classes[q.class].Capacity, m.Classes[q.class].OnePerCheckout
+	st.limitsErr = m.LimitsErr
 }
 
 func (q queue) pass(t *ticket, rec record, st *waitState) (*place, error) {
@@ -220,7 +236,7 @@ func (q queue) pass(t *ticket, rec record, st *waitState) (*place, error) {
 	st.standing = q.standing(rec.Checkout, holders, earlier)
 	// The disk comes last, so a run that lacks a place or memory never holds space it cannot use.
 	// admit.lock is held here and the ledger's lock is taken inside it, never the other way round.
-	if !q.admits(len(free), st) || !q.space.take(rec, st) {
+	if !q.admits(min(len(free), q.capacity-len(holders)), st) || !q.space.take(rec, st) {
 		releaseAll(free)
 		return nil, nil
 	}
@@ -349,21 +365,61 @@ func ticketLive(path string) (bool, error) {
 	return false, err
 }
 
+// probePlaces reads every place file, since a run admitted under a larger capacity holds a place
+// above the current one. Only places under the capacity are returned as free.
 func (q queue) probePlaces() (free []*place, holders []record, err error) {
-	for i := range q.capacity {
+	indices, err := q.placeIndices()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, i := range indices {
 		path := q.placePath(i)
 		lock, ok, err := flock.TryTake(path, true)
-		if err != nil {
+		switch {
+		case err != nil:
 			releaseAll(free)
 			return nil, nil, err
-		}
-		if ok {
+		case !ok:
+			holders = append(holders, readHolder(path))
+		case i < q.capacity:
 			free = append(free, &place{lock: lock, path: path})
-			continue
+		default:
+			if err := lock.Release(); err != nil {
+				releaseAll(free)
+				return nil, nil, err
+			}
 		}
-		holders = append(holders, readRecord(path))
 	}
 	return free, holders, nil
+}
+
+// placeIndices gives every place under the capacity and every other one that has a file.
+func (q queue) placeIndices() ([]int, error) {
+	entries, err := os.ReadDir(q.dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	var indices []int
+	for i := range q.capacity {
+		indices = append(indices, i)
+	}
+	for _, e := range entries {
+		var i int
+		if _, err := fmt.Sscanf(e.Name(), placeName, &i); err == nil && i >= q.capacity && e.Name() == fmt.Sprintf(placeName, i) {
+			indices = append(indices, i)
+		}
+	}
+	slices.Sort(indices)
+	return indices, nil
+}
+
+// readHolder finds the checkout of a holder from an older wk, which records only its directory.
+func readHolder(path string) record {
+	rec := readRecord(path)
+	if rec.Checkout == "" && rec.Workspace != "" {
+		rec.Checkout = checkoutOf(rec.Workspace)
+	}
+	return rec
 }
 
 func releaseAll(places []*place) {

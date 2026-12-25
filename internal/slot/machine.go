@@ -45,6 +45,14 @@ func defaultMachine(home string) Machine {
 }
 
 func LoadMachine(home string) (m Machine, found bool, err error) {
+	m, found, err = loadMachineFile(home)
+	if found && err == nil {
+		m = m.withCheckoutLimits(home)
+	}
+	return m, found, err
+}
+
+func loadMachineFile(home string) (m Machine, found bool, err error) {
 	if !filepath.IsAbs(home) {
 		return Machine{}, false, fmt.Errorf("WK_HOME %q is not an absolute path", home)
 	}
@@ -62,7 +70,6 @@ func LoadMachine(home string) (m Machine, found bool, err error) {
 	if err != nil {
 		return Machine{}, true, fmt.Errorf("%s: %w", path, err)
 	}
-	m.LimitsErr = applyCheckoutLimits(home, &m)
 	return m, true, nil
 }
 

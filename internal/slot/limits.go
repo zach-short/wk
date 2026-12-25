@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"os"
 	"path/filepath"
 
 	"github.com/BurntSushi/toml"
@@ -44,12 +46,26 @@ func readCheckoutLimits(path string) (map[string]checkoutLimit, error) {
 	}
 	md, err := toml.DecodeFile(path, &raw)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, danglingLink(path)
 	}
 	if err != nil {
 		return nil, err
 	}
 	return raw.Slots, unknownKeys(&md)
+}
+
+func danglingLink(path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return errors.New("a symlink to a missing file")
+	}
+	return nil
+}
+
+// withCheckoutLimits leaves m as it is, so a waiting run can apply a changed file to it again.
+func (m Machine) withCheckoutLimits(home string) Machine {
+	m.Classes = maps.Clone(m.Classes)
+	m.LimitsErr = applyCheckoutLimits(home, &m)
+	return m
 }
 
 func (m Machine) checkLimits(limits map[string]checkoutLimit) error {

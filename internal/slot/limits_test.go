@@ -269,8 +269,8 @@ func TestCheckoutOfIsTheWorktreeRoot(t *testing.T) {
 	for dir, want := range map[string]string{
 		repo: repo, filepath.Join(repo, "sub"): repo, link: repo, linked: linked, plain: plain,
 	} {
-		if got := checkoutOf(dir); got != want {
-			t.Errorf("checkoutOf(%s) = %s, want %s", dir, got, want)
+		if got := checkoutRoot(dir); got != want {
+			t.Errorf("checkoutRoot(%s) = %s, want %s", dir, got, want)
 		}
 	}
 }
