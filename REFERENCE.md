@@ -507,7 +507,7 @@ wk status --json                     # the same facts as one JSON object, for a 
 - `leases`: `enabled`, and each claim with its `root`, `row`, `claimed_at` and `leases`.
 - `landing`: `enabled`, `ff_main`, `push` and the names of the `gates`, from the effective config.
 - `ref`: the landing ref's `name` and `tip`, the `base` branch and its `base_commit`, the `note` `wk status` prints, `base_behind` (why the base is behind the landing ref, empty when it is not) and `remote`. `remote` has the remote's `name`, the `commit` of its tracking branch, `behind` (true when a push did not go through) and the `note`.
-- `changesets`: in queue order, each with `id`, `state`, `workspace`, `message`, `commit`, `reason`, `gate`, `paths` and `on_base`. `on_base` is true only when the state is `landed`, `commit` is a full commit id and the base branch holds it.
+- `changesets`: in queue order, each with `id`, `state`, `workspace`, `message`, `commit`, `reason`, `gate`, `paths` and `on_base`. `on_base` is true only when the state is `landed`, `commit` is a full commit id, the base branch holds it and the submitted tree differs from its base's tree, so an empty submit is false.
 - `pending`: the number of changesets still to land.
 - `gate_run`: the last gate run or the one in flight (`state`, `batch`, `tree`, `at`, `worker_running`, `gates`, `error`), or `null`.
 

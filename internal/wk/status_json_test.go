@@ -68,7 +68,7 @@ func TestStatusJSONListsChangesets(t *testing.T) {
 	t.Run("landed", func(t *testing.T) {
 		f, e := statusJSONFixture(t, gateRunTOML)
 		head := gitOut(t, f.Repo, "rev-parse", "HEAD")
-		if err := e.queue().Append(changeset.Record{ID: "l1", State: changeset.Landed, Commit: head}); err != nil {
+		if err := e.queue().Append(changeset.Record{ID: "l1", State: changeset.Landed, Commit: head, Base: head, Tree: emptyTree(t, f.Repo)}); err != nil {
 			t.Fatal(err)
 		}
 		doc := decodeStatus(t, e)
@@ -107,7 +107,9 @@ func TestStatusJSONOnBaseNeedsLandedFullCommitID(t *testing.T) {
 		{ID: "expression", State: changeset.Landed, Commit: head + "^{commit}"},
 		{ID: "tag_object", State: changeset.Landed, Commit: gitOut(t, f.Repo, "rev-parse", "v1")},
 	}
+	tree := emptyTree(t, f.Repo)
 	for _, r := range cases {
+		r.Base, r.Tree = head, tree
 		if err := e.queue().Append(r); err != nil {
 			t.Fatal(err)
 		}
@@ -146,5 +148,28 @@ func TestStatusJSONReportsPushAndBaseBehind(t *testing.T) {
 	}
 	if doc.GateRun == nil || doc.GateRun.State != "red" || doc.GateRun.Error != "boom" || len(doc.GateRun.Gates) != 1 {
 		t.Fatalf("gate_run = %+v; want the red run", doc.GateRun)
+	}
+}
+
+func emptyTree(t *testing.T, repo string) string {
+	t.Helper()
+	return gitOut(t, repo, "hash-object", "-t", "tree", "-w", "/dev/null")
+}
+
+func TestStatusJSONOnBaseIsFalseForAnEmptySubmit(t *testing.T) {
+	t.Parallel()
+	for name, config := range map[string]string{"gates_on": "\n[[gates.run]]\nname = \"unit\"\nrun = [\"true\"]\n", "gates_off": ""} {
+		t.Run(name, func(t *testing.T) {
+			f, e, a, _ := landingFixture(t, io.Discard, config)
+			id := submit(t, e, a, "nothing new", "")
+			loop(t, e)
+			head := gitOut(t, f.Repo, "rev-parse", "refs/heads/"+e.Cfg.Workspace.Base)
+
+			docs := decodeStatus(t, e).Changesets
+
+			if len(docs) != 1 || docs[0].ID != id || docs[0].State != changeset.Landed || docs[0].Commit != head || docs[0].OnBase {
+				t.Fatalf("changesets = %+v; want %s landed at %s with on_base false", docs, id, head)
+			}
+		})
 	}
 }

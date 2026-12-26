@@ -13,7 +13,7 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-var fullCommitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+var fullObjectID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 type statusDoc struct {
 	Leases     leasesDoc      `json:"leases"`
@@ -188,9 +188,17 @@ func (e *Env) changesetDocs(records []changeset.Record) []changesetDoc {
 }
 
 func (e *Env) landedOnBase(r changeset.Record) bool {
-	if r.State != changeset.Landed || !fullCommitID.MatchString(r.Commit) {
+	if r.State != changeset.Landed || !fullObjectID.MatchString(r.Commit) || !e.carriesChange(r) {
 		return false
 	}
 	commit, err := gitx.Commit(e.Repo.Primary, r.Commit)
 	return err == nil && commit == r.Commit && gitx.IsAncestor(e.Repo.Primary, commit, "refs/heads/"+e.Cfg.Workspace.Base)
+}
+
+func (e *Env) carriesChange(r changeset.Record) bool {
+	if !fullObjectID.MatchString(r.Base) || !fullObjectID.MatchString(r.Tree) {
+		return false
+	}
+	baseTree, err := gitx.Run(e.Repo.Primary, "rev-parse", "--verify", "--quiet", r.Base+"^{tree}")
+	return err == nil && r.Tree != baseTree
 }
