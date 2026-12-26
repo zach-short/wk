@@ -51,7 +51,7 @@ const usage = `usage:
   wk [--repo <absolute dir>] claim <row>|--none
   wk [--repo <absolute dir>] lease add <path>...
   wk [--repo <absolute dir>] release
-  wk [--repo <absolute dir>] status
+  wk [--repo <absolute dir>] status [--json]
   wk [--repo <absolute dir>] config show
   wk [--repo <absolute dir>] submit -m <message> [--row <n>] [--review <ref>]
   wk [--repo <absolute dir>] sync
@@ -286,6 +286,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runSlots(home, rest[1:], stdout, stderr)
 	case rest[0] == "stats":
 		return runStats(home, rest[1:], stdout, stderr)
+	case len(rest) == 2 && rest[0] == "status" && rest[1] == "--json":
+		return runLanding(home, repoDir, stderr, func(env *wk.Env) error { return env.StatusJSON(stdout) })
 	case rest[0] == "claim" || rest[0] == "lease" || rest[0] == "release" || rest[0] == "status":
 		return runLeases(home, repoDir, rest, stdout, stderr)
 	case rest[0] == "submit":
