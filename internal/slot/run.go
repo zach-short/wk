@@ -34,6 +34,7 @@ type RunOptions struct {
 	DiskMB                int                        // what the command may write; 0 means its class's reserve in disk.toml
 	DiskFree              func() (mb int, err error) // nil means ask the volume
 	Scratch               bool                       // give the command the scratch volume, or do not start it
+	Receipt               string                     // file that gets one JSON object when the run ends; relative to Dir
 }
 
 const (
@@ -68,6 +69,14 @@ type runner struct {
 	sayStart   bool
 	space      *space
 	cache      *gateCache
+
+	sigs         chan os.Signal
+	diedOf       syscall.Signal
+	heldAPlace   bool
+	startedChild bool
+	cachedHit    bool
+	ran          time.Duration
+	waitedAtEnd  time.Duration
 }
 
 func Run(opts RunOptions, argv []string) int {
@@ -76,6 +85,16 @@ func Run(opts RunOptions, argv []string) int {
 		r.say("%v", err)
 		return exitUsage
 	}
+	// Deferred past the receipt, so that a second signal cannot end wk run before it is written.
+	defer func() { signal.Stop(r.sigs) }()
+	r.removeReceipt()
+	o := outcome{code: r.run(), signal: r.diedOf}
+	r.writeReceipt(o)
+	return o.exit()
+}
+
+// run returns the exit status. A run that a signal ended also leaves the signal in diedOf.
+func (r *runner) run() int {
 	path, code := r.resolve()
 	if code != 0 {
 		return code
@@ -84,7 +103,7 @@ func Run(opts RunOptions, argv []string) int {
 		return r.cachedPass(r.cache.hit)
 	}
 	sigs := catchSignals()
-	defer signal.Stop(sigs)
+	r.sigs = sigs
 	if code, ended := r.admit(sigs); ended {
 		return code
 	}
@@ -280,10 +299,15 @@ func (r *runner) queueUp(q queue, dir string, maxWait time.Duration, sigs <-chan
 		return r.spaceOnly(maxWait, sigs)
 	case end != nil:
 		r.logRun(*end, 0)
-		return end.exit(), true
+		return r.endBy(*end), true
 	}
-	r.held = p
+	r.held, r.heldAPlace = p, true
 	return 0, false
+}
+
+func (r *runner) endBy(o outcome) int {
+	r.diedOf = o.signal
+	return o.code
 }
 
 func (r *runner) memFree() func() (int, error) {
@@ -392,6 +416,7 @@ func (r *runner) pause(q queue, st waitState, start time.Time, maxWait time.Dura
 		left := maxWait - time.Since(start)
 		if left <= 0 {
 			r.say("gave up after %s waiting for a %s place (slots.max_wait_seconds)", maxWait, q.class)
+			r.waitedAtEnd = time.Since(start)
 			return &outcome{code: exitTempFail}
 		}
 		d = min(d, left)
@@ -405,6 +430,7 @@ func (r *runner) pause(q queue, st waitState, start time.Time, maxWait time.Dura
 		case s := <-sigs:
 			if s != syscall.SIGPIPE {
 				o := signalOutcome(s.(syscall.Signal))
+				r.waitedAtEnd = time.Since(start)
 				return &o
 			}
 		}
@@ -441,6 +467,7 @@ func (r *runner) runChild(path string, sigs <-chan os.Signal) (*os.ProcessState,
 	if err := cmd.Start(); err != nil {
 		return nil, 0, err
 	}
+	r.startedChild = true
 	r.started(cmd.Process)
 	done := make(chan struct{})
 	go forward(cmd.Process, sigs, done, r.opts.Stdin)
@@ -507,12 +534,13 @@ func (r *runner) finish(ps *os.ProcessState, ran time.Duration, err error) int {
 		return exitNotExecutable
 	}
 	o := outcomeOf(ps)
+	r.ran = ran
 	r.trim()
 	r.boundGoCache()
 	r.release()
 	r.logRun(o, ran)
 	r.storePass(o, ran)
-	return o.exit()
+	return r.endBy(o)
 }
 
 func (r *runner) storePass(o outcome, ran time.Duration) {

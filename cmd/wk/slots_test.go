@@ -22,6 +22,7 @@ func TestSlotVerbsRefuseBadArguments(t *testing.T) {
 		"run --slot no value":  {[]string{"run", "--slot", "--", "true"}, `--slot needs a value, not "--"`, "wk run [--slot <class>]"},
 		"run --slot last":      {[]string{"run", "--slot"}, `unexpected argument to wk run: "--slot"`, "wk run [--slot <class>]"},
 		"run --slot twice":     {[]string{"run", "--slot", "a", "--slot", "b", "--", "true"}, "--slot is given twice", "wk run [--slot <class>]"},
+		"run --receipt twice":  {[]string{"run", "--receipt", "a", "--receipt", "b", "--", "true"}, "--receipt is given twice", "[--receipt <file>]"},
 		"run --trim no value":  {[]string{"run", "--trim", "--keep", "--", "true"}, `--trim needs a value, not "--keep"`, "wk run [--slot <class>]"},
 		"run behind --repo":    {[]string{"--repo", "rel", "run", "sh"}, `unexpected argument to wk run: "sh"`, "wk run [--slot <class>]"},
 		"slots unknown flag":   {[]string{"slots", "--yaml"}, `unexpected arguments to wk slots: "--yaml"`, "wk slots [--json]"},
@@ -60,6 +61,27 @@ func TestRunPassesTheExitStatusThroughAPlace(t *testing.T) {
 	runs, err := os.ReadFile(filepath.Join(home, "slots", "runs.log"))
 	if err != nil || !strings.Contains(string(runs), "exit=7") || strings.Count(string(runs), "\n") != 1 {
 		t.Fatalf("runs.log %q (%v), want one line with exit=7", runs, err)
+	}
+}
+
+func TestRunWritesAReceiptOnlyWhenItsArgumentsParse(t *testing.T) {
+	isolated(t)
+	t.Setenv("WK_SLOT_HELD", "")
+	t.Setenv("WK_RUN_NO_CACHE", "")
+	t.Setenv("WK_RUN_SAY_START", "")
+	receipt := filepath.Join(t.TempDir(), "receipt.json")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"run", "--receipt", receipt, "--bogus", "--", "true"}, &stdout, &stderr); code != exitUsage {
+		t.Fatalf("exit %d, want %d", code, exitUsage)
+	}
+	if _, err := os.Stat(receipt); !os.IsNotExist(err) {
+		t.Fatalf("a usage error wrote a receipt (%v)", err)
+	}
+	if code := run([]string{"run", "--receipt", receipt, "--", "sh", "-c", "exit 7"}, &stdout, &stderr); code != 7 {
+		t.Fatalf("exit %d, want 7\n%s", code, stderr.String())
+	}
+	if data, err := os.ReadFile(receipt); err != nil || !strings.Contains(string(data), `"exit":7`) {
+		t.Fatalf("receipt %q (%v), want exit 7", data, err)
 	}
 }
 

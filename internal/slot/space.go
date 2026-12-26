@@ -119,7 +119,7 @@ func (r *runner) spaceOnly(maxWait time.Duration, sigs <-chan os.Signal) (int, b
 			return 0, false
 		}
 		if end := r.pause(q, st, start, maxWait, sigs); end != nil {
-			return end.exit(), true
+			return r.endBy(*end), true
 		}
 	}
 }

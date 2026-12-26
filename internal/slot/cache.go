@@ -136,7 +136,7 @@ func seedIndex(real, private string) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(private, data)
+	return writeAtomic(private, data, privateMode)
 }
 
 func gitWithIndex(top, index string, args ...string) (string, error) {
@@ -180,7 +180,7 @@ func (c *gateCache) store(dir string, argv []string, ran time.Duration) error {
 	if err := os.MkdirAll(c.dir, 0o755); err != nil {
 		return err
 	}
-	if err := writeAtomic(c.path(), data); err != nil {
+	if err := writeAtomic(c.path(), data, privateMode); err != nil {
 		return err
 	}
 	c.prune(now)
@@ -200,12 +200,17 @@ func (c *gateCache) prune(now time.Time) {
 	}
 }
 
-func writeAtomic(path string, data []byte) error {
+const privateMode fs.FileMode = 0o600
+
+func writeAtomic(path string, data []byte, mode fs.FileMode) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
 	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Chmod(mode)
+	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}
@@ -219,6 +224,7 @@ func writeAtomic(path string, data []byte) error {
 }
 
 func (r *runner) cachedPass(e *cacheEntry) int {
+	r.cachedHit = true
 	r.say("cached pass from %s (ran %.1fs); set %s=1 to run it", e.Time.Format(logTimeLayout), e.RunSeconds, NoCacheEnv)
 	dir := defaultSlotsDir(r.opts.Home)
 	if m, found, err := LoadMachine(r.opts.Home); err == nil && found {
