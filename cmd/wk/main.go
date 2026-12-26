@@ -752,6 +752,19 @@ func realInstalledExe() (string, error) {
 
 var launchd = realLaunchd
 
+const launchctlPrintWait = 2 * time.Second
+
+func explainPrintFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("no answer within %s: %w", launchctlPrintWait, ctx.Err())
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return fmt.Errorf("%w: %s", err, bytes.TrimSpace(exit.Stderr))
+	}
+	return err
+}
+
 func realLaunchd() (wk.Launchd, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -768,10 +781,10 @@ func realLaunchd() (wk.Launchd, error) {
 			return nil
 		},
 		Print: func(target string) (string, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), launchctlPrintWait)
 			defer cancel()
 			out, err := exec.CommandContext(ctx, "launchctl", "print", target).Output()
-			return string(out), err
+			return string(out), explainPrintFailure(ctx, err)
 		},
 	}, nil
 }

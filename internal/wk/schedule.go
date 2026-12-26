@@ -32,6 +32,9 @@ const goneFile = "gone"
 
 const forgetAfter = 7 * 24 * time.Hour
 
+// `launchctl print` exits with this code when the domain holds no such job.
+const launchctlNotLoadedExit = 113
+
 func (e *Env) legacyLabel() string { return AgentLabel + "." + e.Repo.Name }
 
 func (e *Env) GCLogPath() string { return filepath.Join(e.State, "gc.log") }
@@ -112,32 +115,44 @@ var (
 	jobWKHome      = regexp.MustCompile(`(?m)^[ \t]*WK_HOME => (.+)$`)
 )
 
-func (l Launchd) loadedHome(label string) (string, bool) {
+func (l Launchd) loadedHome(label string) (string, bool, error) {
 	if l.Print == nil {
-		return "", false
+		return "", false, nil
 	}
 	text, err := l.Print(l.Domain + "/" + label)
+	if notLoaded(err) {
+		return "", false, nil
+	}
 	if err != nil {
-		return "", false
+		return "", false, err
 	}
 	block := jobEnvironment.FindStringSubmatch(text)
 	if block == nil {
-		return "", false
+		return "", false, nil
 	}
 	m := jobWKHome.FindStringSubmatch(block[1])
 	if m == nil {
-		return "", false
+		return "", false, nil
 	}
-	return m[1], true
+	return m[1], true, nil
+}
+
+func notLoaded(err error) bool {
+	var exit interface{ ExitCode() int }
+	return errors.As(err, &exit) && exit.ExitCode() == launchctlNotLoadedExit
 }
 
 func refuseOtherHome(home string, l Launchd, labels ...string) error {
 	for _, label := range labels {
-		other, found := l.loadedHome(label)
+		other, found, err := l.loadedHome(label)
+		if err != nil {
+			return fmt.Errorf("launchctl print %s/%s failed, so wk cannot tell which WK_HOME that job belongs to and did not change the launchd job, its plist or the schedule; run the command again when launchctl print answers: %w",
+				l.Domain, label, err)
+		}
 		if !found || sameFolder(filepath.Clean(other), filepath.Clean(home)) {
 			continue
 		}
-		return fmt.Errorf("the loaded launchd job %s belongs to WK_HOME %s, and this wk uses %s, so nothing was changed; run the command with WK_HOME=%s, or, if that folder's schedule is not wanted, unload the job with launchctl bootout %s/%s and run the command again",
+		return fmt.Errorf("the loaded launchd job %s belongs to WK_HOME %s, and this wk uses %s, so wk did not change the launchd job, its plist or the schedule; run the command with WK_HOME=%s, or, if that folder's schedule is not wanted, unload the job with launchctl bootout %s/%s and run the command again",
 			label, other, home, shellWord(other), l.Domain, label)
 	}
 	return nil
