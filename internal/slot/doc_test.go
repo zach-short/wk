@@ -36,7 +36,9 @@ func TestMain(m *testing.M) {
 		os.Exit(runAsWK(encoded, os.Args[1:]))
 	}
 	testrepo.Isolate()
-	_ = os.Unsetenv(heldEnv)
+	for _, name := range []string{heldEnv, NoCacheEnv, SayStartEnv} {
+		_ = os.Unsetenv(name)
+	}
 	os.Exit(m.Run())
 }
 

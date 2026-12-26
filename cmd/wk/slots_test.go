@@ -67,6 +67,8 @@ func TestRunPassesTheExitStatusThroughAPlace(t *testing.T) {
 func TestRunWritesAReceiptOnlyWhenItsArgumentsParse(t *testing.T) {
 	isolated(t)
 	t.Setenv("WK_SLOT_HELD", "")
+	t.Setenv("WK_RUN_NO_CACHE", "")
+	t.Setenv("WK_RUN_SAY_START", "")
 	receipt := filepath.Join(t.TempDir(), "receipt.json")
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"run", "--receipt", receipt, "--bogus", "--", "true"}, &stdout, &stderr); code != exitUsage {
