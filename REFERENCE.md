@@ -615,7 +615,7 @@ wk gc schedule install
 wk gc schedule uninstall
 ```
 
-All repositories share one launchd job, so `install` and `uninstall` change nothing and report an error when the loaded job belongs to a `WK_HOME` other than the one in use.
+All repositories share one launchd job, so `install` and `uninstall` leave the job as it is and report an error when the loaded job belongs to a `WK_HOME` other than the one in use.
 
 `install` adds the repository to `com.github.zach-short.wk.gc`, the one launchd agent, by writing its path to `~/.wk/<repo>/scheduled`. The agent runs `wk gc scheduled`, which runs `gc --apply` in each repository added this way, one after another. Its interval is the shortest `gc.apply_interval_minutes` (60 by default) among them. Each repository's log is `~/.wk/<repo>/gc.log`, and a failure of the run itself is in `~/.wk/gc.log`. One repository's failure does not stop the others. `uninstall` takes the repository out, and deletes the agent with the last one.
 
@@ -623,7 +623,7 @@ A scheduled repository whose folder is gone is not cleaned, and the agent prints
 
 The dry run `wk gc` reads the agent with `launchctl print` and, when it is loaded and its last exit code is not 0, prints a line such as `gc agent com.github.zach-short.wk.gc: last exit code 78: EX_CONFIG, so scheduled gc is not running; fix: wk gc schedule install`. A missing agent prints nothing.
 
-`wk gc schedule install` and `uninstall` refuse a launchd job that belongs to another `WK_HOME`. They exit 1 and say that nothing was changed, but the refusal comes after wk has made a `checkouts/<id>` folder in this repository's state folder. The other home's job, plist and schedule are not touched. If `launchctl print` fails, for example at its time limit, wk treats the job as not loaded, so `install` replaces the other home's job and plist. Until that is fixed, check the job with `launchctl print` by hand before you run `install`.
+`wk gc schedule install` and `uninstall` first ask `launchctl print` about the loaded job. They exit 1, and do not change a launchd job, a plist or the schedule, when that job belongs to another `WK_HOME`, or when `launchctl print` fails for a reason other than "the job is not loaded" (exit code 113), such as no answer within 2 seconds. The command can still have written this repository's state folder before it refuses, and `wk init` keeps the steps that ran before `schedule`. An error from either command also says which schedule records and plists it wrote or removed, and which jobs it unloaded, before it stopped.
 
 ## See the hive
 

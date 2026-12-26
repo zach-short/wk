@@ -32,6 +32,9 @@ const goneFile = "gone"
 
 const forgetAfter = 7 * 24 * time.Hour
 
+// `launchctl print` exits with this code when the domain holds no such job.
+const launchctlNotLoadedExit = 113
+
 func (e *Env) legacyLabel() string { return AgentLabel + "." + e.Repo.Name }
 
 func (e *Env) GCLogPath() string { return filepath.Join(e.State, "gc.log") }
@@ -40,23 +43,27 @@ func (l Launchd) plistPath(label string) string {
 	return filepath.Join(l.AgentsDir, label+".plist")
 }
 
-func (e *Env) ScheduleInstall(exe string, l Launchd, out io.Writer) error {
+func (e *Env) ScheduleInstall(exe string, l Launchd, out io.Writer) (err error) {
+	changed := &scheduleChanges{}
+	defer func() { err = changed.explain(err) }()
 	if err := checkInstalled(exe); err != nil {
 		return err
 	}
-	if err := refuseOtherHome(e.home, l, e.legacyLabel(), AgentLabel); err != nil {
+	jobs, err := refuseOtherHome(e.home, l, e.legacyLabel(), AgentLabel)
+	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(e.State, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(e.State, scheduledFile), []byte(e.Repo.Primary+"\n"), 0o644); err != nil {
+	record := filepath.Join(e.State, scheduledFile)
+	if err := changed.write(record, []byte(e.Repo.Primary+"\n")); err != nil {
 		return err
 	}
-	if err := removeIfThere(filepath.Join(e.State, goneFile)); err != nil {
+	if err := changed.remove(filepath.Join(e.State, goneFile)); err != nil {
 		return err
 	}
-	if err := e.removeAgent(l, e.legacyLabel()); err != nil {
+	if err := changed.removeAgent(l, e.legacyLabel(), jobs[e.legacyLabel()]); err != nil {
 		return err
 	}
 	repos, err := scheduledRepos(e.home)
@@ -65,62 +72,46 @@ func (e *Env) ScheduleInstall(exe string, l Launchd, out io.Writer) error {
 	}
 	minutes := scheduleInterval(e.home, repos)
 	path := l.plistPath(AgentLabel)
-	body := agentPlist(exe, e.home, minutes)
-	if err := e.loadAgent(l, path, body); err != nil {
+	if err := changed.loadAgent(l, jobs[AgentLabel], agentPlist(exe, e.home, minutes)); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "%s: wk gc scheduled every %d minutes for %d repositories, log %s\n", path, minutes, len(repos), e.GCLogPath())
 	return nil
 }
 
-func (e *Env) loadAgent(l Launchd, path string, body []byte) error {
-	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, body) && l.healthy() {
+func (c *scheduleChanges) loadAgent(l Launchd, job launchdJob, body []byte) error {
+	path := l.plistPath(AgentLabel)
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, body) && job.healthy() {
 		return nil
 	}
 	if err := os.MkdirAll(l.AgentsDir, 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, body, 0o644); err != nil {
+	if err := c.write(path, body); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	// bootout fails when the agent is not loaded, which is the usual case on a first install.
-	_ = l.Control("bootout", l.Domain+"/"+AgentLabel)
+	c.bootout(l, AgentLabel, job)
 	if err := l.Control("bootstrap", l.Domain, path); err != nil {
-		return fmt.Errorf("launchctl bootstrap %s: %w; the plist is written but not loaded", path, err)
+		return fmt.Errorf("launchctl bootstrap %s failed, so wk did not load the new job; run wk gc schedule install again: %w", path, err)
 	}
 	return nil
 }
 
-func (l Launchd) healthy() bool {
-	if l.Print == nil {
+type launchdJob struct {
+	loaded  bool
+	printed string
+}
+
+func (j launchdJob) healthy() bool {
+	if !j.loaded {
 		return false
 	}
-	text, err := l.Print(l.Domain + "/" + AgentLabel)
-	if err != nil {
-		return false
-	}
-	m := lastExit.FindStringSubmatch(text)
+	m := lastExit.FindStringSubmatch(j.printed)
 	return m == nil || m[1] == "0"
 }
 
-var (
-	jobEnvironment = regexp.MustCompile(`(?ms)^[ \t]*environment = \{$(.*?)^[ \t]*\}$`)
-	jobWKHome      = regexp.MustCompile(`(?m)^[ \t]*WK_HOME => (.+)$`)
-)
-
-func (l Launchd) loadedHome(label string) (string, bool) {
-	if l.Print == nil {
-		return "", false
-	}
-	text, err := l.Print(l.Domain + "/" + label)
-	if err != nil {
-		return "", false
-	}
-	block := jobEnvironment.FindStringSubmatch(text)
+func (j launchdJob) wkHome() (string, bool) {
+	block := jobEnvironment.FindStringSubmatch(j.printed)
 	if block == nil {
 		return "", false
 	}
@@ -131,28 +122,58 @@ func (l Launchd) loadedHome(label string) (string, bool) {
 	return m[1], true
 }
 
-func refuseOtherHome(home string, l Launchd, labels ...string) error {
-	for _, label := range labels {
-		other, found := l.loadedHome(label)
-		if !found || sameFolder(filepath.Clean(other), filepath.Clean(home)) {
-			continue
-		}
-		return fmt.Errorf("the loaded launchd job %s belongs to WK_HOME %s, and this wk uses %s, so nothing was changed; run the command with WK_HOME=%s, or, if that folder's schedule is not wanted, unload the job with launchctl bootout %s/%s and run the command again",
-			label, other, home, shellWord(other), l.Domain, label)
+var (
+	jobEnvironment = regexp.MustCompile(`(?ms)^[ \t]*environment = \{$(.*?)^[ \t]*\}$`)
+	jobWKHome      = regexp.MustCompile(`(?m)^[ \t]*WK_HOME => (.+)$`)
+)
+
+func (l Launchd) job(label string) (launchdJob, error) {
+	if l.Print == nil {
+		return launchdJob{}, nil
 	}
-	return nil
+	text, err := l.Print(l.Domain + "/" + label)
+	if notLoaded(err) {
+		return launchdJob{}, nil
+	}
+	if err != nil {
+		return launchdJob{}, err
+	}
+	return launchdJob{loaded: true, printed: text}, nil
 }
 
-func (e *Env) removeAgent(l Launchd, label string) error {
+func notLoaded(err error) bool {
+	var exit interface{ ExitCode() int }
+	return errors.As(err, &exit) && exit.ExitCode() == launchctlNotLoadedExit
+}
+
+func sameHome(a, b string) bool { return sameFolder(filepath.Clean(a), filepath.Clean(b)) }
+
+func refuseOtherHome(home string, l Launchd, labels ...string) (map[string]launchdJob, error) {
+	jobs := map[string]launchdJob{}
+	for _, label := range labels {
+		job, err := l.job(label)
+		if err != nil {
+			return nil, fmt.Errorf("launchctl print %s/%s failed, so wk cannot tell which WK_HOME that job belongs to; run the command again when launchctl print answers: %w",
+				l.Domain, label, err)
+		}
+		jobs[label] = job
+		other, found := job.wkHome()
+		if !found || sameHome(other, home) {
+			continue
+		}
+		return nil, fmt.Errorf("the loaded launchd job %s belongs to WK_HOME %s, and this wk uses %s; run the command with WK_HOME=%s, or, if that folder's schedule is not wanted, unload the job with launchctl bootout %s/%s and run the command again",
+			label, other, home, shellWord(other), l.Domain, label)
+	}
+	return jobs, nil
+}
+
+func (c *scheduleChanges) removeAgent(l Launchd, label string, job launchdJob) error {
 	path := l.plistPath(label)
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
 	}
-	_ = l.Control("bootout", l.Domain+"/"+label)
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	c.bootout(l, label, job)
+	return c.remove(path)
 }
 
 func (e *Env) ScheduleUninstall(l Launchd, out io.Writer) error {
@@ -160,30 +181,34 @@ func (e *Env) ScheduleUninstall(l Launchd, out io.Writer) error {
 }
 
 func ScheduleUninstallGone(home, dir string, l Launchd, out io.Writer) error {
+	unchanged := &scheduleChanges{}
 	repos, err := scheduledRepos(home)
 	if err != nil {
-		return err
+		return unchanged.explain(err)
 	}
 	for _, r := range repos {
 		if filepath.Clean(r.primary) == filepath.Clean(dir) {
 			return unschedule(home, r.name, l, out)
 		}
 	}
-	return fmt.Errorf("%s does not exist, and no scheduled repository has it as its main checkout", dir)
+	return unchanged.explain(fmt.Errorf("%s does not exist, and no scheduled repository has it as its main checkout", dir))
 }
 
-func unschedule(home, name string, l Launchd, out io.Writer) error {
+func unschedule(home, name string, l Launchd, out io.Writer) (err error) {
+	changed := &scheduleChanges{}
+	defer func() { err = changed.explain(err) }()
 	e := &Env{Repo: gitx.Repo{Name: name}, home: home}
-	if err := refuseOtherHome(home, l, e.legacyLabel(), AgentLabel); err != nil {
+	jobs, err := refuseOtherHome(home, l, e.legacyLabel(), AgentLabel)
+	if err != nil {
 		return err
 	}
 	state := filepath.Join(home, name)
 	for _, f := range []string{scheduledFile, goneFile} {
-		if err := removeIfThere(filepath.Join(state, f)); err != nil {
+		if err := changed.remove(filepath.Join(state, f)); err != nil {
 			return err
 		}
 	}
-	if err := e.removeAgent(l, e.legacyLabel()); err != nil {
+	if err := changed.removeAgent(l, e.legacyLabel(), jobs[e.legacyLabel()]); err != nil {
 		return err
 	}
 	repos, err := scheduledRepos(home)
@@ -194,7 +219,7 @@ func unschedule(home, name string, l Launchd, out io.Writer) error {
 		_, _ = fmt.Fprintf(out, "%s: no longer scheduled; the agent stays for %d repositories\n", name, len(repos))
 		return nil
 	}
-	if err := e.removeAgent(l, AgentLabel); err != nil {
+	if err := changed.removeAgent(l, AgentLabel, jobs[AgentLabel]); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "%s: removed\n", l.plistPath(AgentLabel))
