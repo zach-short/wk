@@ -3,6 +3,7 @@ package wk
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,13 +25,19 @@ const testReadLimit = 5 * time.Second
 // hung has ended. It changes PATH, so its caller must not be parallel.
 func hangGit(t *testing.T, pattern string) (assertEnded func()) {
 	t.Helper()
+	return hangGitAfter(t, pattern, 0)
+}
+
+// hangGitAfter is hangGit, but the first passes calls that match are answered.
+func hangGitAfter(t *testing.T, pattern string, passes int) (assertEnded func()) {
+	t.Helper()
 	real, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	pids := filepath.Join(bin, "pids")
-	script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n%s) echo $$ >>%q; exec /bin/sleep 300 ;;\nesac\nexec %q \"$@\"\n", pattern, pids, real)
+	pids, calls := filepath.Join(bin, "pids"), filepath.Join(bin, "calls")
+	script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n%s) echo >>%q\n\tif [ $(/usr/bin/wc -l <%q) -gt %d ]; then echo $$ >>%q; exec /bin/sleep 300; fi ;;\nesac\nexec %q \"$@\"\n", pattern, calls, calls, passes, pids, real)
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -126,4 +133,57 @@ func TestGCRemovesNothingWhenTheListOfWorktreesHangs(t *testing.T) {
 
 	assertEnded()
 	assertStays(t, dir)
+}
+
+func TestGCReportsAHungReadOfTheSecondCheckOfAHeldFile(t *testing.T) {
+	f := testrepo.New(t)
+	writeIn(t, f.Repo, "finding.md", "a finding\n")
+	commitIn(t, f.Repo, "finding")
+	e := idle(t, f)
+	e.gitReadLimit = testReadLimit
+	dir := addWorktree(t, f, "audit")
+	testrepo.Git(t, dir, "reset", "--quiet", "HEAD~1")
+	writeIn(t, dir, "finding.md", "a finding\n")
+	// The judgment and the re-judgment read the blob before the second check does.
+	assertEnded := hangGitAfter(t, `*"cat-file blob"*`, 2)
+
+	out := applyWithHungRead(t, e)
+
+	assertEnded()
+	assertStays(t, filepath.Join(dir, "finding.md"))
+	if !strings.Contains(out, "cat-file blob") || strings.Contains(out, "changed after it was judged") {
+		t.Fatalf("apply did not name the hung read:\n%s", out)
+	}
+}
+
+func TestOpenForGCFailsWhenTheReadThatRecordsTheCheckoutHangs(t *testing.T) {
+	f := testrepo.New(t)
+	testrepo.Git(t, f.Repo, "init", "--quiet", "--separate-git-dir", filepath.Join(f.Root, "separate.git"))
+	assertEnded := hangGit(t, `*"rev-parse --show-toplevel"*`)
+
+	_, err := openWith(gitx.NewReader(testReadLimit), f.Home, f.Repo, io.Discard)
+
+	assertEnded()
+	if err == nil || !strings.Contains(err.Error(), "--show-toplevel passed its time limit") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRestoreEndsAHungRead(t *testing.T) {
+	for name, passes := range map[string]int{"the removal lock": 0, "the restore target": 1} {
+		t.Run(name, func(t *testing.T) {
+			e := open(t, testrepo.New(t), io.Discard)
+			e.gitReadLimit = testReadLimit
+			folder, _ := setAsideOne(t, e)
+			assertEnded := hangGitAfter(t, `*"--git-common-dir"*`, passes)
+
+			err := e.RestoreSetAside(io.Discard, filepath.Base(folder.entry))
+
+			assertEnded()
+			if err == nil || !strings.Contains(err.Error(), "passed its time limit") {
+				t.Fatalf("err = %v", err)
+			}
+			read(t, filepath.Join(folder.moved(), "plan.md"))
+		})
+	}
 }

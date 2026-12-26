@@ -103,7 +103,7 @@ func resolveGuarded(git *gitx.Reader, home, dir string, wait, note func(string))
 	}
 	recordMainCheckout(git, home, name, dir, common)
 	if err := git.Expired(); err != nil {
-		note(fmt.Sprintf("this checkout was not recorded: %v", err))
+		return gitx.Repo{}, fmt.Errorf("this checkout was not recorded: %w", err)
 	}
 	return gitx.Repo{Primary: list[0].Path, CommonDir: common, Name: name}, nil
 }

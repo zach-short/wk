@@ -42,14 +42,14 @@ func (r *Reader) outputWithInput(dir string, stdin io.Reader, args ...string) ([
 	}
 	ctx, cancel := r.context()
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.WaitDelay = pipeCloseWait
+	cmd := r.command(ctx, append([]string{"-C", dir}, args...))
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin = stdin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	// git exited 0 and all it wrote is in the buffers; only a child of its own still holds a pipe.
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, r.expire(args)
 		}
@@ -320,7 +320,7 @@ func (r *Reader) HeldBlob(dir, rev, rel string) (string, error) {
 		return "", err
 	}
 	if sum != blob || !r.storedAs(dir, blob, abs) {
-		return "", nil
+		return "", r.Expired()
 	}
 	return blob, nil
 }
