@@ -499,7 +499,10 @@ wk sync                              # move the workspace to the landing tip, wo
 wk land                              # the landing tip against main, and what blocks a fast-forward
 wk land --apply --expect <hash>      # fast-forward main to the landing ref and push it
 wk status                            # every claim, then every changeset with its state
+wk status --json                     # the same facts as one JSON object, for a program
 ```
+
+`wk status --json` prints one object: `leases` (enabled, and each claim with its root, row, `claimed_at` and leases), `landing` (`enabled`, `ff_main`, `push` and the names of the `gates`, from the effective config), `ref` (the landing ref's tip, the base branch's commit and the note `wk status` prints), and `changesets` in queue order, each with `id`, `state`, `commit`, `reason` and `on_base`, which is true when the base branch holds the commit. The plain `wk status` text does not change.
 
 `wk submit` writes the workspace's working tree as a git tree through a private index, so tracked edits, deletions and untracked files that are not ignored are in and the workspace's own index is untouched; each included path is listed on stderr first. The changeset's base is the merge base of the workspace's HEAD and the landing tip. The changeset is appended to `~/.wk/<repo>/queue.jsonl` as `submitted`, its id is the only line on stdout, and the landing worker is started. `wk submit` refuses the main checkout, which is reserved for landing.
 
