@@ -99,10 +99,13 @@ func (e *Env) isScheduled(l Launchd) (bool, error) {
 }
 
 func (l Launchd) loadedFor(home string) bool {
-	if l.Print != nil {
-		if _, err := l.Print(l.Domain + "/" + AgentLabel); err != nil {
-			return false
-		}
+	if l.Print == nil {
+		return true
 	}
-	return refuseOtherHome(home, l, AgentLabel) == nil
+	job, err := l.job(AgentLabel)
+	if err != nil || !job.loaded {
+		return false
+	}
+	other, found := job.wkHome()
+	return !found || sameHome(other, home)
 }

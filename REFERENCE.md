@@ -623,7 +623,7 @@ A scheduled repository whose folder is gone is not cleaned, and the agent prints
 
 The dry run `wk gc` reads the agent with `launchctl print` and, when it is loaded and its last exit code is not 0, prints a line such as `gc agent com.github.zach-short.wk.gc: last exit code 78: EX_CONFIG, so scheduled gc is not running; fix: wk gc schedule install`. A missing agent prints nothing.
 
-`wk gc schedule install` and `uninstall` first ask `launchctl print` about the loaded job. They exit 1, and do not change a launchd job, a plist or the schedule, when that job belongs to another `WK_HOME`, or when `launchctl print` fails for a reason other than "the job is not loaded" (exit code 113), such as no answer within 2 seconds. The command can still have written this repository's state folder before it refuses, and `wk init` keeps the steps that ran before `schedule`.
+`wk gc schedule install` and `uninstall` first ask `launchctl print` about the loaded job. They exit 1, and do not change a launchd job, a plist or the schedule, when that job belongs to another `WK_HOME`, or when `launchctl print` fails for a reason other than "the job is not loaded" (exit code 113), such as no answer within 2 seconds. The command can still have written this repository's state folder before it refuses, and `wk init` keeps the steps that ran before `schedule`. An error from either command also says which schedule records and plists it wrote or removed, and which jobs it unloaded, before it stopped.
 
 ## See the hive
 
