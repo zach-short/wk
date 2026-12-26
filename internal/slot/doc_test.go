@@ -28,6 +28,7 @@ type spec struct {
 	DiskFile    string   `json:"disk_file"`
 	DiskMB      int      `json:"disk_mb"`
 	Scratch     bool     `json:"scratch"`
+	Receipt     string   `json:"receipt"`
 }
 
 func TestMain(m *testing.M) {
@@ -57,7 +58,7 @@ func runAsWK(encoded string, argv []string) int {
 func (s spec) options(stdin, stdout, stderr *os.File) RunOptions {
 	opts := RunOptions{Class: s.Class, Trim: s.Trim, Keep: s.Keep, TrimAllowed: s.TrimAllowed,
 		Dir: s.Dir, Home: s.Home, Stdin: stdin, Stdout: stdout, Stderr: stderr}
-	opts.DiskMB, opts.Scratch = s.DiskMB, s.Scratch
+	opts.DiskMB, opts.Scratch, opts.Receipt = s.DiskMB, s.Scratch, s.Receipt
 	if s.MemFile != "" {
 		opts.MemFree = readsMB(s.MemFile)
 	}

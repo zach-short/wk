@@ -168,6 +168,21 @@ wk slots
 
 `wk run` passes the command's input, output, signals and exit status through unchanged, and prints nothing when a place is free at once. When it has to wait, it prints one line as the wait starts, naming each holder, and one as the command starts. A command killed by `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGKILL` makes `wk run` die of the same signal, so a shell script stops as it would have; any other signal gives 128 plus its number. A command that is not found gives 127, one that cannot be run gives 126, and a bad `wk run` argument list exits 2 with the usage text. Each `--trim` path, relative to the git top level, is removed after the command ends with any status, while the place is still held. `--keep` skips the trim, and it never runs in the main checkout, the template or a pool slot. A `wk run` inside another one (`WK_SLOT_HELD` is set) takes no place, so a build that starts a type check cannot deadlock against itself. Every slotted run appends one line to `runs.log` in the slots directory.
 
+`wk run --receipt <file>` writes one JSON object to `<file>` when the run ends, so a script can read what happened without parsing `runs.log` or stderr:
+
+| Key | Value |
+|---|---|
+| `class` | The `--slot` name asked for, or `""` without `--slot` |
+| `held` | `true` when this run held a place; `false` when unslotted, nested, cached or never given a place |
+| `started` | `true` when the command was started |
+| `cached` | `true` when the gate cache answered, so the command did not run |
+| `wait_seconds` | Time spent waiting for a place or for disk space |
+| `run_seconds` | Time the command ran, or 0 |
+| `exit` | The exit status of `wk run`; 128 plus the number for a death by signal |
+| `signal` | `"SIGTERM"` and the like when `runs.log` would name a signal, else `null` |
+
+A relative `<file>` is relative to the working directory. A regular file already there is removed when the run begins, so a receipt that exists belongs to this run. A bad argument list writes nothing, and neither does a `wk run` that is killed with `SIGKILL`. If the receipt cannot be written, `wk run` prints one line on stderr and keeps its exit status.
+
 `wk slots` lists each class with its capacity, the holder of each place, the waiters in queue order and the last five runs, then the count and the newest line of `missed.log` and `errors.log` from the last 24 hours. `wk slots --json` prints the same as one JSON document. It reads the places without taking one.
 
 ### How the places performed
