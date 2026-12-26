@@ -409,6 +409,10 @@ func (e *Env) slots() ([]slotEntry, error) {
 }
 
 func privateGitDir(wt string) (string, error) {
+	return privateGitDirVia(nil, wt)
+}
+
+func privateGitDirVia(git *gitx.Reader, wt string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(wt, ".git"))
 	if err == nil {
 		if gd, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir: "); ok {
@@ -418,7 +422,7 @@ func privateGitDir(wt string) (string, error) {
 			return resolveFrom(wt, gd)
 		}
 	}
-	return gitx.GitDir(wt)
+	return git.GitDir(wt)
 }
 
 // resolveFrom does not use filepath.Join, which would apply a ".." in rel before the symlinks

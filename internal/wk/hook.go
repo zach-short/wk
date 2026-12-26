@@ -47,7 +47,7 @@ func WorktreeCreate(home string, in io.Reader, stderr io.Writer, configure func(
 	}
 	log, closeLog := openHookLog(home, name)
 	defer closeLog()
-	repo, err := resolveGuarded(home, input.Cwd, lineTo(stderr, "wk hook: "), lineTo(log, ""))
+	repo, err := resolveGuarded(nil, home, input.Cwd, lineTo(stderr, "wk hook: "), lineTo(log, ""))
 	if err != nil {
 		return "", err
 	}

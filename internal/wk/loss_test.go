@@ -78,7 +78,7 @@ func TestACacheSymlinkGitIgnoresIsNotSetAside(t *testing.T) {
 
 func TestCacheFoldersAreSetAsideWhenGitCannotSayWhichItIgnores(t *testing.T) {
 	folders := []string{"node_modules", "web/.turbo"}
-	if got := notIgnoredThemselves(t.TempDir(), slices.Clone(folders)); !slices.Equal(got, folders) {
+	if got := notIgnoredThemselves(nil, t.TempDir(), slices.Clone(folders)); !slices.Equal(got, folders) {
 		t.Fatalf("set aside %v; want %v", got, folders)
 	}
 }

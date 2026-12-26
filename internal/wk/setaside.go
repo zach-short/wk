@@ -161,7 +161,7 @@ func (e *Env) listSetAside(out io.Writer) error {
 }
 
 func (e *Env) expireSetAside(out io.Writer) error {
-	lock, err := takeRemovalLock(e.Repo.Primary)
+	lock, err := takeRemovalLockVia(e.limitingGitReads().git, e.Repo.Primary)
 	if err != nil {
 		return errors.Join(fmt.Errorf("nothing expired: %w", err), e.listSetAside(out))
 	}

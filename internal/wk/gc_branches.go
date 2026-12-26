@@ -18,6 +18,7 @@ type BranchJudgment struct {
 	Branch  string
 	Verdict Verdict
 	Reason  string
+	unread  error
 }
 
 type branchSurvey struct {
@@ -28,7 +29,7 @@ type branchSurvey struct {
 }
 
 func (e *Env) takeBranchSurvey() (branchSurvey, error) {
-	list, err := gitx.Worktrees(e.Repo.Primary)
+	list, err := e.git.Worktrees(e.Repo.Primary)
 	if err != nil {
 		return branchSurvey{}, err
 	}
@@ -47,11 +48,12 @@ func (e *Env) takeBranchSurvey() (branchSurvey, error) {
 }
 
 func (e *Env) judgeBranches() ([]BranchJudgment, error) {
+	e = e.limitingGitReads()
 	s, err := e.takeBranchSurvey()
 	if err != nil {
 		return nil, err
 	}
-	out, err := gitx.Run(e.Repo.Primary, "for-each-ref", "--format=%(refname)", "refs/heads/")
+	out, err := e.git.Run(e.Repo.Primary, "for-each-ref", "--format=%(refname)", "refs/heads/")
 	if err != nil {
 		return nil, err
 	}
@@ -92,13 +94,22 @@ func fills(template, placeholder, b string, valid *regexp.Regexp) bool {
 // gc.quiet_minutes: a pool claim writes its branch a moment before the slot's HEAD points at it,
 // and in that moment the new branch is an orphan at the base.
 func (e *Env) judgeBranch(s branchSurvey, b string) BranchJudgment {
+	item := e.limitingGitReads()
+	j := item.judgeBranchFromReads(s, b)
+	if err := item.git.Expired(); err != nil {
+		return BranchJudgment{Branch: b, Verdict: Kept, Reason: unknownState(err), unread: err}
+	}
+	return j
+}
+
+func (e *Env) judgeBranchFromReads(s branchSurvey, b string) BranchJudgment {
 	j := BranchJudgment{Branch: b, Verdict: Kept}
 	ref := "refs/heads/" + b
-	if !gitx.IsAncestor(e.Repo.Primary, ref, "refs/heads/"+s.base) {
+	if !e.git.IsAncestor(e.Repo.Primary, ref, "refs/heads/"+s.base) {
 		j.Reason = "no worktree has it; " + e.unheld(ref, s.base)
 		return j
 	}
-	moved, err := refMoved(e.Repo.Primary, ref)
+	moved, err := refMoved(e.git, e.Repo.Primary, ref)
 	switch {
 	case err != nil:
 		j.Reason = "its last update cannot be read: " + err.Error()
@@ -112,15 +123,15 @@ func (e *Env) judgeBranch(s branchSurvey, b string) BranchJudgment {
 }
 
 func (e *Env) unheld(ref, base string) string {
-	out, err := gitx.Run(e.Repo.Primary, "rev-list", "--count", "refs/heads/"+base+".."+ref)
+	out, err := e.git.Run(e.Repo.Primary, "rev-list", "--count", "refs/heads/"+base+".."+ref)
 	if n, convErr := strconv.Atoi(out); err == nil && convErr == nil {
 		return "it has " + count(n, "commit", "commits") + " " + base + " does not hold"
 	}
 	return "it has commits " + base + " does not hold"
 }
 
-func refMoved(dir, ref string) (time.Time, error) {
-	out, err := gitx.Run(dir, "reflog", "-1", "--date=unix", "--format=%gd", ref)
+func refMoved(git *gitx.Reader, dir, ref string) (time.Time, error) {
+	out, err := git.Run(dir, "reflog", "-1", "--date=unix", "--format=%gd", ref)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -161,6 +172,9 @@ func (e *Env) applyBranches(out io.Writer) error {
 	for _, j := range judgments {
 		if j.Verdict != Removable {
 			printBranch(out, j.Verdict, j.Branch, j.Reason)
+			if j.unread != nil {
+				failures = append(failures, fmt.Errorf("branch %s: %w", j.Branch, j.unread))
+			}
 			continue
 		}
 		ok, err := e.deleteBranch(out, j.Branch)
@@ -176,7 +190,7 @@ func (e *Env) applyBranches(out io.Writer) error {
 }
 
 func (e *Env) deleteBranch(out io.Writer, b string) (bool, error) {
-	s, err := e.takeBranchSurvey()
+	s, err := e.limitingGitReads().takeBranchSurvey()
 	if err != nil {
 		printBranch(out, "kept", b, "the re-check failed: "+err.Error())
 		return false, err
@@ -187,6 +201,9 @@ func (e *Env) deleteBranch(out io.Writer, b string) (bool, error) {
 	}
 	if j := e.judgeBranch(s, b); j.Verdict != Removable {
 		printBranch(out, j.Verdict, b, j.Reason)
+		if j.unread != nil {
+			return false, fmt.Errorf("branch %s: %w", b, j.unread)
+		}
 		return false, nil
 	}
 	// No -D: git refuses a branch it calls unmerged, a second guard behind the re-check above.

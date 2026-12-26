@@ -68,12 +68,12 @@ func isSubmoduleGitDir(gitDir string) bool {
 	return false
 }
 
-func recordMainCheckout(home, name, dir, common string) {
+func recordMainCheckout(git *gitx.Reader, home, name, dir, common string) {
 	if primary := filepath.Dir(common); filepath.Base(common) == ".git" && isMainCheckout(primary) {
 		recordCheckout(home, name, primary)
 		return
 	}
-	if top, err := gitx.Run(dir, "rev-parse", "--show-toplevel"); err == nil {
+	if top, err := git.Run(dir, "rev-parse", "--show-toplevel"); err == nil {
 		recordCheckout(home, name, top)
 	}
 }

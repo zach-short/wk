@@ -9,6 +9,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+
+	"github.com/zach-short/wk/internal/gitx"
 )
 
 const copiedRecordName = "wk-copied"
@@ -18,8 +20,12 @@ type copiedFiles map[string]string
 func copiedKey(rel string) string { return path.Clean(filepath.ToSlash(rel)) }
 
 func readCopied(wt string) copiedFiles {
+	return readCopiedVia(nil, wt)
+}
+
+func readCopiedVia(git *gitx.Reader, wt string) copiedFiles {
 	copied := copiedFiles{}
-	gd, err := privateGitDir(wt)
+	gd, err := privateGitDirVia(git, wt)
 	if err != nil {
 		return copied
 	}

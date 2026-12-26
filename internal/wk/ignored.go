@@ -41,7 +41,7 @@ type ignoredContent struct {
 
 func (e *Env) ignoredContent(wt string) (ignoredContent, error) {
 	var content ignoredContent
-	copied := readCopied(wt)
+	copied := readCopiedVia(e.git, wt)
 	folders, err := e.sortIgnored(wt, func(p, rel string, kind fs.FileMode) error {
 		if len(content.holds) > namedIgnoredLimit {
 			return nil
@@ -63,7 +63,7 @@ func (e *Env) foldersToSetAside(wt string) ([]string, error) {
 
 func (e *Env) sortIgnored(wt string, unknownFile func(path, rel string, kind fs.FileMode) error) ([]string, error) {
 	var ambiguous, caches []string
-	err := walkIgnored(wt, func(p, rel string, d fs.DirEntry) error {
+	err := walkIgnored(e.git, wt, func(p, rel string, d fs.DirEntry) error {
 		switch {
 		case isAmbiguousFolder(d):
 			ambiguous = append(ambiguous, rel)
@@ -79,22 +79,22 @@ func (e *Env) sortIgnored(wt string, unknownFile func(path, rel string, kind fs.
 	if err != nil {
 		return nil, err
 	}
-	return append(ambiguous, notIgnoredThemselves(wt, caches)...), nil
+	return append(ambiguous, notIgnoredThemselves(e.git, wt, caches)...), nil
 }
 
-func notIgnoredThemselves(wt string, folders []string) []string {
+func notIgnoredThemselves(git *gitx.Reader, wt string, folders []string) []string {
 	if len(folders) == 0 {
 		return nil
 	}
-	ignored, err := gitx.IgnoredItself(wt, folders)
+	ignored, err := git.IgnoredItself(wt, folders)
 	if err != nil {
 		return folders
 	}
 	return slices.DeleteFunc(folders, func(rel string) bool { return ignored[rel] })
 }
 
-func walkIgnored(wt string, visit func(path, rel string, d fs.DirEntry) error) error {
-	ignored, err := gitx.Ignored(wt)
+func walkIgnored(git *gitx.Reader, wt string, visit func(path, rel string, d fs.DirEntry) error) error {
+	ignored, err := git.Ignored(wt)
 	if err != nil {
 		return err
 	}
