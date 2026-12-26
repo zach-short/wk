@@ -22,7 +22,7 @@ func submoduleCheckoutRecordFromHook(t *testing.T, home, name, dir string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recordMainCheckout(home, name, dir, common)
+	recordMainCheckout(nil, home, name, dir, common)
 }
 
 func submoduleCheckoutAssertNothingRecorded(t *testing.T, home, name string) {

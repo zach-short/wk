@@ -2,6 +2,7 @@ package gitx
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +16,11 @@ import (
 // Run runs git in dir and returns its stdout with the trailing newline removed. A failure
 // carries git's stderr, so the reason reaches whoever reads the error.
 func Run(dir string, args ...string) (string, error) {
-	out, err := output(dir, args...)
+	return unlimited.Run(dir, args...)
+}
+
+func (r *Reader) Run(dir string, args ...string) (string, error) {
+	out, err := r.output(dir, args...)
 	if err != nil {
 		return "", err
 	}
@@ -27,18 +32,27 @@ func Run(dir string, args ...string) (string, error) {
 // GIT_OPTIONAL_LOCKS=0 stops `git diff HEAD` and `git status` from rewriting the index they
 // read. Without it every read wk makes bumps the index mtime, and `wk gc` reads that mtime as
 // a session's activity (BD-10), so an hourly gc would keep every worktree "busy" for ever.
-func output(dir string, args ...string) ([]byte, error) {
-	return outputWithInput(dir, nil, args...)
+func (r *Reader) output(dir string, args ...string) ([]byte, error) {
+	return r.outputWithInput(dir, nil, args...)
 }
 
-func outputWithInput(dir string, stdin io.Reader, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+func (r *Reader) outputWithInput(dir string, stdin io.Reader, args ...string) ([]byte, error) {
+	if err := r.Expired(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := r.context()
+	defer cancel()
+	cmd := r.command(ctx, append([]string{"-C", dir}, args...))
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin = stdin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	// git exited 0 and all it wrote is in the buffers; only a child of its own still holds a pipe.
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, r.expire(args)
+		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = err.Error()
@@ -107,7 +121,11 @@ type Worktree struct {
 }
 
 func Worktrees(dir string) ([]Worktree, error) {
-	out, err := Run(dir, "worktree", "list", "--porcelain", "-z")
+	return unlimited.Worktrees(dir)
+}
+
+func (r *Reader) Worktrees(dir string) ([]Worktree, error) {
+	out, err := r.Run(dir, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -146,7 +164,11 @@ func BranchExists(dir, branch string) bool {
 }
 
 func Commit(dir, rev string) (string, error) {
-	return Run(dir, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
+	return unlimited.Commit(dir, rev)
+}
+
+func (r *Reader) Commit(dir, rev string) (string, error) {
+	return r.Run(dir, "rev-parse", "--verify", "--quiet", rev+"^{commit}")
 }
 
 func Blob(dir, rev, path string) (string, error) {
@@ -166,11 +188,15 @@ func Blob(dir, rev, path string) (string, error) {
 // skill calls clean. Ignored files such as node_modules and .env are not work; Ignored lists
 // them for the separate test of what a removal would lose.
 func DirtyPaths(dir string) ([]string, error) {
-	tracked, err := Run(dir, "diff", "--name-only", "--no-renames", "-z", "HEAD")
+	return unlimited.DirtyPaths(dir)
+}
+
+func (r *Reader) DirtyPaths(dir string) ([]string, error) {
+	tracked, err := r.Run(dir, "diff", "--name-only", "--no-renames", "-z", "HEAD")
 	if err != nil {
 		return nil, err
 	}
-	untracked, err := Run(dir, "ls-files", "--others", "--exclude-standard", "-z")
+	untracked, err := r.Run(dir, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -186,25 +212,25 @@ func DirtyPaths(dir string) ([]string, error) {
 	return paths, nil
 }
 
-func Untracked(dir string) ([]string, error) {
-	return nulList(dir, "ls-files", "--others", "--exclude-standard", "-z")
+func (r *Reader) Untracked(dir string) ([]string, error) {
+	return r.nulList(dir, "ls-files", "--others", "--exclude-standard", "-z")
 }
 
 // Ignored lists the ignored paths in dir. A directory with nothing but ignored files is one
 // entry with a trailing slash, so git does not list what is inside node_modules.
-func Ignored(dir string) ([]string, error) {
-	return nulList(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+func (r *Reader) Ignored(dir string) ([]string, error) {
+	return r.nulList(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
 }
 
 // IgnoredItself returns the rels an ignore rule covers, which Ignored does not promise for a
 // directory it lists. A path takes no trailing slash: with one, git matches `build/*` or a `*`
 // in the directory's own .gitignore against the directory.
-func IgnoredItself(dir string, rels []string) (map[string]bool, error) {
+func (r *Reader) IgnoredItself(dir string, rels []string) (map[string]bool, error) {
 	var paths strings.Builder
 	for _, rel := range rels {
 		paths.WriteString("./" + rel + "\x00")
 	}
-	out, err := outputWithInput(dir, strings.NewReader(paths.String()), "check-ignore", "--stdin", "-z")
+	out, err := r.outputWithInput(dir, strings.NewReader(paths.String()), "check-ignore", "--stdin", "-z")
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return nil, nil
@@ -220,11 +246,15 @@ func IgnoredItself(dir string, rels []string) (map[string]bool, error) {
 }
 
 func Staged(dir string) ([]string, error) {
-	return nulList(dir, "diff", "--cached", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", "HEAD")
+	return unlimited.Staged(dir)
+}
+
+func (r *Reader) Staged(dir string) ([]string, error) {
+	return r.nulList(dir, "diff", "--cached", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", "HEAD")
 }
 
 func Added(dir, from, to string) ([]string, error) {
-	return nulList(dir, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", from, to)
+	return unlimited.nulList(dir, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", from, to)
 }
 
 // OnlyUntracked says whether every change git status sees in dir is an untracked file: the
@@ -232,8 +262,8 @@ func Added(dir, from, to string) ([]string, error) {
 // change that is only staged, which `git diff HEAD` against the working tree misses: an edit
 // staged and then undone on disk, or a file added and then deleted. GIT_OPTIONAL_LOCKS=0 (Run)
 // keeps the status read from rewriting the index.
-func OnlyUntracked(dir string) (bool, error) {
-	out, err := Run(dir, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+func (r *Reader) OnlyUntracked(dir string) (bool, error) {
+	out, err := r.Run(dir, "status", "--porcelain=v1", "-z", "--untracked-files=all")
 	if err != nil {
 		return false, err
 	}
@@ -245,8 +275,8 @@ func OnlyUntracked(dir string) (bool, error) {
 	return true, nil
 }
 
-func nulList(dir string, args ...string) ([]string, error) {
-	out, err := Run(dir, args...)
+func (r *Reader) nulList(dir string, args ...string) ([]string, error) {
+	out, err := r.Run(dir, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +299,7 @@ func nulList(dir string, args ...string) ([]string, error) {
 // tree can name a blob the store lacks (a partial clone whose blob is only at a remote) or holds
 // damaged (a zero-length or garbage loose object after a crash, or one with other bytes under
 // that name), and then the file on disk is the only good copy.
-func HeldBlob(dir, rev, rel string) (string, error) {
+func (r *Reader) HeldBlob(dir, rev, rel string) (string, error) {
 	abs := filepath.Join(dir, filepath.FromSlash(rel))
 	info, err := os.Lstat(abs)
 	if err != nil {
@@ -278,19 +308,19 @@ func HeldBlob(dir, rev, rel string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", nil
 	}
-	blob, executable, err := fileBlob(dir, rev, rel)
+	blob, executable, err := r.fileBlob(dir, rev, rel)
 	if err != nil || blob == "" {
 		return "", err
 	}
 	if executable != (info.Mode().Perm()&0o100 != 0) {
 		return "", nil
 	}
-	sum, err := Run(dir, "hash-object", "--no-filters", abs)
+	sum, err := r.Run(dir, "hash-object", "--no-filters", abs)
 	if err != nil {
 		return "", err
 	}
-	if sum != blob || !storedAs(dir, blob, abs) {
-		return "", nil
+	if sum != blob || !r.storedAs(dir, blob, abs) {
+		return "", r.Expired()
 	}
 	return blob, nil
 }
@@ -300,8 +330,8 @@ func HeldBlob(dir, rev, rel string) (string, error) {
 // hash when it reads an object, so only the bytes it gives back prove the store has the copy.
 // --no-lazy-fetch keeps a partial clone from fetching the blob from its remote, so gc never
 // reaches the network, and any failure answers false, which keeps the file.
-func storedAs(dir, blob, abs string) bool {
-	stored, err := output(dir, "--no-lazy-fetch", "cat-file", "blob", blob)
+func (r *Reader) storedAs(dir, blob, abs string) bool {
+	stored, err := r.output(dir, "--no-lazy-fetch", "cat-file", "blob", blob)
 	if err != nil {
 		return false
 	}
@@ -309,8 +339,8 @@ func storedAs(dir, blob, abs string) bool {
 	return err == nil && bytes.Equal(stored, disk)
 }
 
-func fileBlob(dir, rev, rel string) (string, bool, error) {
-	out, err := Run(dir, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", rel)
+func (r *Reader) fileBlob(dir, rev, rel string) (string, bool, error) {
+	out, err := r.Run(dir, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--", rel)
 	if err != nil {
 		return "", false, err
 	}
@@ -327,19 +357,23 @@ func fileBlob(dir, rev, rel string) (string, bool, error) {
 }
 
 func IsAncestor(dir, commit, into string) bool {
-	_, err := Run(dir, "merge-base", "--is-ancestor", commit, into)
+	return unlimited.IsAncestor(dir, commit, into)
+}
+
+func (r *Reader) IsAncestor(dir, commit, into string) bool {
+	_, err := r.Run(dir, "merge-base", "--is-ancestor", commit, into)
 	return err == nil
 }
 
-func IsAbsorbed(dir, commit, into string) (absorbed, ancestor bool) {
-	if IsAncestor(dir, commit, into) {
+func (r *Reader) IsAbsorbed(dir, commit, into string) (absorbed, ancestor bool) {
+	if r.IsAncestor(dir, commit, into) {
 		return true, true
 	}
-	merged, err := Run(dir, "merge-tree", "--write-tree", into, commit)
+	merged, err := r.Run(dir, "merge-tree", "--write-tree", into, commit)
 	if err != nil {
 		return false, false
 	}
-	tree, err := Run(dir, "rev-parse", into+"^{tree}")
+	tree, err := r.Run(dir, "rev-parse", into+"^{tree}")
 	if err != nil {
 		return false, false
 	}
@@ -348,5 +382,9 @@ func IsAbsorbed(dir, commit, into string) (absorbed, ancestor bool) {
 }
 
 func GitDir(dir string) (string, error) {
-	return Run(dir, "rev-parse", "--absolute-git-dir")
+	return unlimited.GitDir(dir)
+}
+
+func (r *Reader) GitDir(dir string) (string, error) {
+	return r.Run(dir, "rev-parse", "--absolute-git-dir")
 }

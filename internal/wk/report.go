@@ -28,6 +28,7 @@ type ReportItem struct {
 }
 
 func (e *Env) GCJSON(out io.Writer) error {
+	e = e.limitingGitReads()
 	judgments, err := e.judgeAll()
 	if err != nil {
 		return err

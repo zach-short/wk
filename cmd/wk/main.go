@@ -810,7 +810,7 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	if _, err := os.Stat(repoDir); what == "schedule uninstall" && errors.Is(err, fs.ErrNotExist) {
 		return uninstallGone(home, repoDir, stdout, stderr)
 	}
-	env, err := wk.Open(home, repoDir, stderr)
+	env, err := wk.OpenForGC(home, repoDir, stderr)
 	if err != nil {
 		return fail(stderr, err, exitError)
 	}

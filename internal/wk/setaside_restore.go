@@ -44,7 +44,8 @@ func (e *Env) setAsideRow(name string, f setAsideFolder, unreadable error) strin
 // RestoreSetAside restores an unfinished entry too: the removal lock shows that no removal is
 // still running, and the move cannot overwrite what a worktree that survived holds.
 func (e *Env) RestoreSetAside(out io.Writer, name string) error {
-	lock, err := takeRemovalLock(e.Repo.Primary)
+	e = e.limitingGitReads()
+	lock, err := takeRemovalLockVia(e.git, e.Repo.Primary)
 	if err != nil {
 		return err
 	}
@@ -99,7 +100,7 @@ func (e *Env) refuseRestoreTarget(original string) error {
 	if inGit {
 		return fmt.Errorf("its original path %s is in a git directory", printable(original))
 	}
-	common, err := commonDir(e.Repo.Primary)
+	common, err := commonDirVia(e.git, e.Repo.Primary)
 	if err != nil {
 		return err
 	}

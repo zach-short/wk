@@ -22,7 +22,11 @@ const (
 var removalLockWait = time.Minute
 
 func takeRemovalLock(primary string) (*flock.Lock, error) {
-	common, err := commonDir(primary)
+	return takeRemovalLockVia(nil, primary)
+}
+
+func takeRemovalLockVia(git *gitx.Reader, primary string) (*flock.Lock, error) {
+	common, err := commonDirVia(git, primary)
 	if err != nil {
 		return nil, err
 	}

@@ -366,7 +366,7 @@ func gcOne(home string, r scheduledRepo) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, log.Close()) }()
-	e, err := Open(home, r.primary, log)
+	e, err := OpenForGC(home, r.primary, log)
 	if err == nil {
 		err = e.GCApply(log)
 	}

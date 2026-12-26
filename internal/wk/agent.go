@@ -45,7 +45,7 @@ func SubagentStop(home string, in io.Reader) string {
 	log, closeLog := openHookLogFor(home, top)
 	defer closeLog()
 	if common, err := commonDir(top); err == nil {
-		recordMainCheckout(home, filepath.Base(filepath.Dir(common)), top, common)
+		recordMainCheckout(nil, home, filepath.Base(filepath.Dir(common)), top, common)
 	}
 	stamp := time.Now().Format(time.RFC3339)
 	if err := os.WriteFile(filepath.Join(gd, StoppedMarkerName), []byte(stamp+"\n"), 0o644); err != nil {
@@ -83,7 +83,7 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 	log, closeLog := openHookLog(home, name)
 	defer closeLog()
 	note := lineTo(log, "")
-	repo, err := resolveGuarded(home, path, note, note)
+	repo, err := resolveGuarded(nil, home, path, note, note)
 	if err != nil {
 		return "", err
 	}

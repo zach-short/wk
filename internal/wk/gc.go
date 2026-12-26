@@ -52,6 +52,7 @@ type Judgment struct {
 	held          []heldFile
 	base          string
 	foldersToMove []string
+	unread        error
 }
 
 type heldFile struct {
@@ -71,7 +72,7 @@ type survey struct {
 }
 
 func (e *Env) takeSurvey() (survey, error) {
-	base, err := gitx.Commit(e.Repo.Primary, "refs/heads/"+e.Cfg.Workspace.Base)
+	base, err := e.git.Commit(e.Repo.Primary, "refs/heads/"+e.Cfg.Workspace.Base)
 	if err != nil {
 		return survey{}, fmt.Errorf("base %q: %w", e.Cfg.Workspace.Base, err)
 	}
@@ -92,6 +93,7 @@ func (e *Env) takeSurvey() (survey, error) {
 }
 
 func (e *Env) GC(out io.Writer) error {
+	e = e.limitingGitReads()
 	judgments, err := e.judgeAll()
 	if err != nil {
 		return err
@@ -115,7 +117,7 @@ func (e *Env) judgeAll() ([]Judgment, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, err := gitx.Worktrees(e.Repo.Primary)
+	list, err := e.git.Worktrees(e.Repo.Primary)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +132,15 @@ func (e *Env) judgeAll() ([]Judgment, error) {
 }
 
 func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
+	item := e.limitingGitReads()
+	j := item.judgeFromReads(s, w)
+	if err := item.git.Expired(); err != nil {
+		return Judgment{Worktree: w, Verdict: Kept, Reasons: []string{unknownState(err)}, unread: err}
+	}
+	return j
+}
+
+func (e *Env) judgeFromReads(s survey, w gitx.Worktree) Judgment {
 	j := Judgment{Worktree: w}
 	if w.Prunable {
 		j.Verdict = Prunable
@@ -156,14 +167,14 @@ func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
 	if live := procs.In(s.procs, dir); len(live) > 0 {
 		keep("a process is working in it: %s", procList(live))
 	}
-	dirty, dirtyErr := changedOrStaged(w.Path)
+	dirty, dirtyErr := changedOrStaged(e.git, w.Path)
 	j.Dirty = len(dirty)
 	if dirtyErr == nil {
-		j.held, j.base = heldByBase(w.Path, s.base, dirty), s.base
+		j.held, j.base = heldByBase(e.git, w.Path, s.base, dirty), s.base
 	}
 	work := len(dirty) - len(j.held)
-	quiet, stopped, why := s.quietFor(w.Path)
-	if last, err := lastActivity(w.Path, dirty); err != nil {
+	quiet, stopped, why := s.quietFor(e.git, w.Path)
+	if last, err := lastActivity(e.git, w.Path, dirty); err != nil {
 		keep("its last activity cannot be read: %v", err)
 	} else if age := s.now.Sub(last); age < quiet {
 		j.Activity = last
@@ -171,7 +182,7 @@ func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
 	} else {
 		j.Activity = last
 	}
-	absorbed, ancestor := gitx.IsAbsorbed(e.Repo.Primary, w.Head, s.base)
+	absorbed, ancestor := e.git.IsAbsorbed(e.Repo.Primary, w.Head, s.base)
 	keptOnBranch := stopped && w.Branch != ""
 	if !absorbed && !keptOnBranch {
 		if w.Branch != "" {
@@ -214,12 +225,12 @@ func (e *Env) judge(s survey, w gitx.Worktree) Judgment {
 
 // changedOrStaged adds the staged paths, because git worktree remove refuses them and DirtyPaths
 // does not show one such as a staged pointer of a submodule set to ignore = all.
-func changedOrStaged(wt string) ([]string, error) {
-	dirty, err := gitx.DirtyPaths(wt)
+func changedOrStaged(git *gitx.Reader, wt string) ([]string, error) {
+	dirty, err := git.DirtyPaths(wt)
 	if err != nil {
 		return nil, err
 	}
-	staged, err := gitx.Staged(wt)
+	staged, err := git.Staged(wt)
 	if err != nil {
 		return nil, err
 	}
@@ -236,14 +247,14 @@ func changedOrStaged(wt string) ([]string, error) {
 // never held: deleting it can make the files it hides untracked, and git then refuses the
 // removal after gc deleted files. The name is matched in any case, because on a
 // case-insensitive volume (APFS by default) git reads sub/.GITIGNORE as sub/.gitignore.
-func heldByBase(wt, base string, dirty []string) []heldFile {
+func heldByBase(git *gitx.Reader, wt, base string, dirty []string) []heldFile {
 	if len(dirty) == 0 {
 		return nil
 	}
-	if only, err := gitx.OnlyUntracked(wt); err != nil || !only {
+	if only, err := git.OnlyUntracked(wt); err != nil || !only {
 		return nil
 	}
-	untracked, err := gitx.Untracked(wt)
+	untracked, err := git.Untracked(wt)
 	if err != nil {
 		return nil
 	}
@@ -256,7 +267,7 @@ func heldByBase(wt, base string, dirty []string) []heldFile {
 		if !isUntracked[rel] || strings.EqualFold(path.Base(rel), ".gitignore") {
 			return nil
 		}
-		blob, err := gitx.HeldBlob(wt, base, rel)
+		blob, err := git.HeldBlob(wt, base, rel)
 		if err != nil || blob == "" {
 			return nil
 		}
@@ -276,7 +287,7 @@ func (e *Env) skipReason(s survey, w gitx.Worktree) string {
 	if physical(w.Path) == s.template {
 		return "the wk template"
 	}
-	gd, err := gitx.GitDir(w.Path)
+	gd, err := e.git.GitDir(w.Path)
 	if err != nil {
 		return ""
 	}
@@ -298,11 +309,11 @@ func (e *Env) skipReason(s survey, w gitx.Worktree) string {
 // quietFor is the quiet window a worktree needs, whether it is a stopped subagent's, and the
 // reason a kept line gives. A running subagent leaves no process in its worktree between tool
 // calls, so one without a stop marker gets the long window.
-func (s survey) quietFor(path string) (time.Duration, bool, string) {
+func (s survey) quietFor(git *gitx.Reader, path string) (time.Duration, bool, string) {
 	if !isAgentWorktree(path) {
 		return s.quiet, false, "a session may still be in it"
 	}
-	if gd, err := privateGitDir(path); err == nil && exists(filepath.Join(gd, StoppedMarkerName)) {
+	if gd, err := privateGitDirVia(git, path); err == nil && exists(filepath.Join(gd, StoppedMarkerName)) {
 		return s.stoppedQuiet, true, fmt.Sprintf("a stopped subagent's worktree waits %d minutes", int(s.stoppedQuiet.Minutes()))
 	}
 	return max(s.quiet, s.unmarkedQuiet), false, fmt.Sprintf("a subagent worktree with no stop marker waits %d hours", int(s.unmarkedQuiet.Hours()))
@@ -332,21 +343,21 @@ var reflogTime = regexp.MustCompile(`@\{([0-9]+)\}`)
 // lastActivity is BD-10: the newest of the HEAD reflog entry, the worktree's private HEAD and
 // index, its top directory, and every changed path. An empty reflog never means "old": a
 // worktree made a minute ago by some tools has none, and lib.sh read one such as 56 years idle.
-func lastActivity(wt string, dirty []string) (time.Time, error) {
+func lastActivity(git *gitx.Reader, wt string, dirty []string) (time.Time, error) {
 	var newest time.Time
 	seen := func(t time.Time) {
 		if t.After(newest) {
 			newest = t
 		}
 	}
-	if out, err := gitx.Run(wt, "reflog", "-1", "--date=unix", "--format=%gd", "HEAD"); err == nil {
+	if out, err := git.Run(wt, "reflog", "-1", "--date=unix", "--format=%gd", "HEAD"); err == nil {
 		if m := reflogTime.FindStringSubmatch(out); m != nil {
 			if sec, err := strconv.ParseInt(m[1], 10, 64); err == nil {
 				seen(time.Unix(sec, 0))
 			}
 		}
 	}
-	gd, err := gitx.GitDir(wt)
+	gd, err := git.GitDir(wt)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -377,6 +388,7 @@ func lastActivity(wt string, dirty []string) (time.Time, error) {
 // `wk new` between `worktree add` and its clones; holding it for the whole pass would make
 // every new workspace wait for gc.
 func (e *Env) GCApply(out io.Writer) error {
+	e = e.limitingGitReads()
 	_, _ = fmt.Fprintf(out, "wk gc --apply at %s\n", e.clock().Format(time.RFC3339))
 
 	judgments, err := e.judgeAll()
@@ -405,6 +417,9 @@ func (e *Env) GCApply(out io.Writer) error {
 			e.printJudgment(out, "pruned", j)
 		default:
 			e.printJudgment(out, j.Verdict, j)
+			if j.unread != nil {
+				failures = append(failures, e.unreadFailure(j))
+			}
 		}
 	}
 	_, _ = fmt.Fprintf(out, "%d of %d removed\n", removed, len(judgments))
@@ -428,7 +443,7 @@ func (e *Env) prune() error {
 }
 
 func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
-	lock, err := takeRemovalLock(e.Repo.Primary)
+	lock, err := takeRemovalLockVia(e.limitingGitReads().git, e.Repo.Primary)
 	if err != nil {
 		e.printLine(out, "kept", w, err.Error())
 		return false, err
@@ -441,6 +456,9 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 	}
 	if j.Verdict != Removable {
 		e.printJudgment(out, j.Verdict, j)
+		if j.unread != nil {
+			return false, e.unreadFailure(j)
+		}
 		return false, nil
 	}
 	moved, err := e.setAsideAll(j.Worktree.Path, j.foldersToMove)
@@ -448,7 +466,7 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 		e.printLine(out, "kept", w, err.Error())
 		return false, err
 	}
-	if ok, err := e.deleteHeld(out, j); !ok {
+	if ok, err := e.limitingGitReads().deleteHeld(out, j); !ok {
 		return false, errors.Join(err, putBack(moved))
 	}
 	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", j.Worktree.Path); err != nil {
@@ -472,7 +490,13 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 		e.printJudgment(out, "removed", j)
 		return true, nil
 	}
-	if !gitx.IsAncestor(e.Repo.Primary, "refs/heads/"+j.Worktree.Branch, "refs/heads/"+e.Cfg.Workspace.Base) {
+	after := e.limitingGitReads()
+	ancestor := after.git.IsAncestor(e.Repo.Primary, "refs/heads/"+j.Worktree.Branch, "refs/heads/"+e.Cfg.Workspace.Base)
+	if err := after.git.Expired(); err != nil {
+		e.printLine(out, "removed", w, "branch "+j.Worktree.Branch+" kept: "+unknownState(err))
+		return true, err
+	}
+	if !ancestor {
 		e.printLine(out, "removed", w, "branch "+j.Worktree.Branch+" moved off "+e.Cfg.Workspace.Base+" during the pass, so it is kept")
 		return true, nil
 	}
@@ -492,7 +516,7 @@ func printSetAside(out io.Writer, moved []setAsideFolder) {
 
 func (e *Env) deleteHeld(out io.Writer, j Judgment) (bool, error) {
 	for _, h := range j.held {
-		blob, err := gitx.HeldBlob(j.Worktree.Path, j.base, h.path)
+		blob, err := e.git.HeldBlob(j.Worktree.Path, j.base, h.path)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			e.printLine(out, "kept", j.Worktree, "the second check of "+h.path+" failed: "+err.Error()+"; nothing deleted")
 			return false, err
@@ -512,10 +536,11 @@ func (e *Env) deleteHeld(out io.Writer, j Judgment) (bool, error) {
 }
 
 func (e *Env) RemoveDead(out io.Writer, path string) error {
+	e = e.limitingGitReads()
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(e.Repo.Primary, path)
 	}
-	list, err := gitx.Worktrees(e.Repo.Primary)
+	list, err := e.git.Worktrees(e.Repo.Primary)
 	if err != nil {
 		return err
 	}
@@ -552,11 +577,12 @@ func (e *Env) RemoveDead(out io.Writer, path string) error {
 }
 
 func (e *Env) rejudge(w gitx.Worktree) (Judgment, error) {
+	e = e.limitingGitReads()
 	s, err := e.takeSurvey()
 	if err != nil {
 		return Judgment{}, err
 	}
-	list, err := gitx.Worktrees(e.Repo.Primary)
+	list, err := e.git.Worktrees(e.Repo.Primary)
 	if err != nil {
 		return Judgment{}, err
 	}
@@ -566,6 +592,10 @@ func (e *Env) rejudge(w gitx.Worktree) (Judgment, error) {
 		}
 	}
 	return Judgment{}, fmt.Errorf("%s is no longer a worktree", w.Path)
+}
+
+func (e *Env) unreadFailure(j Judgment) error {
+	return fmt.Errorf("%s: %w", e.display(j.Worktree.Path), j.unread)
 }
 
 func (e *Env) printJudgment(out io.Writer, verdict Verdict, j Judgment) {

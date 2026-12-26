@@ -26,18 +26,25 @@ type Env struct {
 	Refill    func()
 	WKExe     string
 	home      string
+	git       *gitx.Reader
 	log       *syncWriter
 	clock     func() time.Time
 	sleep     func(time.Duration)
 	gateAfter func(time.Duration, func()) gate.Timer
+
+	gitReadLimit time.Duration
 }
 
 func Open(home, dir string, log io.Writer) (*Env, error) {
+	return openWith(nil, home, dir, log)
+}
+
+func openWith(git *gitx.Reader, home, dir string, log io.Writer) (*Env, error) {
 	if !filepath.IsAbs(home) {
 		return nil, fmt.Errorf("%q is relative; wk takes absolute paths only", home)
 	}
 	say := lineTo(log, "wk: ")
-	repo, err := resolveGuarded(home, dir, say, say)
+	repo, err := resolveGuarded(git, home, dir, say, say)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +57,7 @@ func openRepo(home string, repo gitx.Repo, log io.Writer) (*Env, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Env{Repo: repo, Cfg: cfg, State: filepath.Join(home, repo.Name), home: home, log: &syncWriter{w: log}, clock: time.Now, sleep: time.Sleep}
+	e := &Env{Repo: repo, Cfg: cfg, State: filepath.Join(home, repo.Name), home: home, log: &syncWriter{w: log}, clock: time.Now, sleep: time.Sleep, gitReadLimit: gcGitReadLimit}
 	if !found {
 		e.say("no %s; using the defaults", path)
 	}
@@ -62,7 +69,7 @@ func openRepo(home string, repo gitx.Repo, log io.Writer) (*Env, error) {
 
 func Resolve(home, dir string, log io.Writer) (gitx.Repo, error) {
 	say := lineTo(log, "wk: ")
-	return resolveGuarded(home, dir, say, say)
+	return resolveGuarded(nil, home, dir, say, say)
 }
 
 // resolveGuarded is gitx.Resolve with its `git worktree list` under the admin lock of the
@@ -73,11 +80,11 @@ func Resolve(home, dir string, log io.Writer) (gitx.Repo, error) {
 // lock is held for the list alone. A state directory that does not exist yet holds no lock file,
 // so no wk process is in the middle of an add there, and the list then runs without the lock. The
 // wait is bounded, so a command never hangs on a stuck holder.
-func resolveGuarded(home, dir string, wait, note func(string)) (gitx.Repo, error) {
+func resolveGuarded(git *gitx.Reader, home, dir string, wait, note func(string)) (gitx.Repo, error) {
 	if !filepath.IsAbs(dir) {
 		return gitx.Resolve(dir)
 	}
-	common, err := commonDir(dir)
+	common, err := commonDirVia(git, dir)
 	if err != nil {
 		return gitx.Repo{}, err
 	}
@@ -86,7 +93,7 @@ func resolveGuarded(home, dir string, wait, note func(string)) (gitx.Repo, error
 	if info, err := os.Stat(filepath.Join(home, name)); err == nil && info.IsDir() {
 		lock = takeAdminLockBounded(filepath.Join(home, name), false, wait, note)
 	}
-	list, err := gitx.Worktrees(dir)
+	list, err := git.Worktrees(dir)
 	release(lock)
 	if err != nil {
 		return gitx.Repo{}, err
@@ -94,7 +101,10 @@ func resolveGuarded(home, dir string, wait, note func(string)) (gitx.Repo, error
 	if len(list) == 0 {
 		return gitx.Repo{}, errors.New("git worktree list printed no main checkout")
 	}
-	recordMainCheckout(home, name, dir, common)
+	recordMainCheckout(git, home, name, dir, common)
+	if err := git.Expired(); err != nil {
+		return gitx.Repo{}, fmt.Errorf("this checkout was not recorded: %w", err)
+	}
 	return gitx.Repo{Primary: list[0].Path, CommonDir: common, Name: name}, nil
 }
 
@@ -107,7 +117,11 @@ func repoName(dir string) (string, error) {
 }
 
 func commonDir(dir string) (string, error) {
-	return gitx.Run(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return commonDirVia(nil, dir)
+}
+
+func commonDirVia(git *gitx.Reader, dir string) (string, error) {
+	return git.Run(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
 var adminWaitBound = 5 * time.Second

@@ -82,7 +82,7 @@ func TestHeldBlobHoldsOnlyAByteEqualRegularFile(t *testing.T) {
 		{"rev before the file", "HEAD", "docs/audit/finding.md", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			blob, err := HeldBlob(wt, tc.rev, tc.rel)
+			blob, err := new(Reader).HeldBlob(wt, tc.rev, tc.rel)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,7 +102,7 @@ func TestHeldBlobHoldsOnlyAByteEqualRegularFile(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(wt, "docs/audit/finding.md")); err != nil {
 		t.Fatal(err)
 	}
-	if blob, err := HeldBlob(wt, base, "docs/audit/finding.md"); err != nil || blob != "" {
+	if blob, err := new(Reader).HeldBlob(wt, base, "docs/audit/finding.md"); err != nil || blob != "" {
 		t.Fatalf("a symbolic link to an equal file: HeldBlob = %q, %v; want it not held", blob, err)
 	}
 }
@@ -111,7 +111,7 @@ func TestHeldBlobNeedsTheBlobInTheStore(t *testing.T) {
 	f, wt, base := heldFixture(t)
 	put(t, wt, "docs/audit/finding.md", "a finding\n", 0o644)
 	blob := testrepo.Git(t, f.Repo, "rev-parse", base+":docs/audit/finding.md")
-	if held, err := HeldBlob(wt, base, "docs/audit/finding.md"); err != nil || held != blob {
+	if held, err := new(Reader).HeldBlob(wt, base, "docs/audit/finding.md"); err != nil || held != blob {
 		t.Fatalf("with the blob in the store: HeldBlob = %q, %v; want %q", held, err, blob)
 	}
 	common := testrepo.Git(t, f.Repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -122,7 +122,7 @@ func TestHeldBlobNeedsTheBlobInTheStore(t *testing.T) {
 	if out, err := Run(wt, "cat-file", "-e", blob); err == nil {
 		t.Fatalf("the blob is still in the store after the delete: %q", out)
 	}
-	if held, err := HeldBlob(wt, base, "docs/audit/finding.md"); err != nil || held != "" {
+	if held, err := new(Reader).HeldBlob(wt, base, "docs/audit/finding.md"); err != nil || held != "" {
 		t.Fatalf("with the blob gone from the store: HeldBlob = %q, %v; want it not held", held, err)
 	}
 }
@@ -137,7 +137,7 @@ func TestHeldBlobHoldsAPackedBlob(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(common, "objects", blob[:2], blob[2:])); !os.IsNotExist(err) {
 		t.Fatalf("the probe needs the blob only in a pack: %v", err)
 	}
-	if held, err := HeldBlob(wt, base, "docs/audit/finding.md"); err != nil || held != blob {
+	if held, err := new(Reader).HeldBlob(wt, base, "docs/audit/finding.md"); err != nil || held != blob {
 		t.Fatalf("HeldBlob = %q, %v; want the packed blob %q", held, err, blob)
 	}
 }
@@ -151,7 +151,7 @@ func TestHeldBlobReadsAGlobCharacterLiterally(t *testing.T) {
 	wt := filepath.Join(f.Root, "agent")
 	f.Git(t, "worktree", "add", "--quiet", "--detach", wt, old)
 	put(t, wt, "docs/a?.md", "one\n", 0o644)
-	if blob, err := HeldBlob(wt, base, "docs/a?.md"); err != nil || blob != "" {
+	if blob, err := new(Reader).HeldBlob(wt, base, "docs/a?.md"); err != nil || blob != "" {
 		t.Fatalf("HeldBlob = %q, %v; a glob in the name must not match docs/a1.md", blob, err)
 	}
 }
@@ -161,7 +161,7 @@ func TestUntrackedIsTheUntrackedHalfOfDirtyPaths(t *testing.T) {
 	put(t, f.Repo, "README.md", "edited\n", 0o644)
 	put(t, f.Repo, "notes/draft.md", "a draft\n", 0o644)
 	put(t, f.Repo, "node_modules/x.js", "ignored\n", 0o644)
-	got, err := Untracked(f.Repo)
+	got, err := new(Reader).Untracked(f.Repo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestUntrackedIsTheUntrackedHalfOfDirtyPaths(t *testing.T) {
 func TestOnlyUntrackedSeesAChangeThatIsOnlyStaged(t *testing.T) {
 	f := testrepo.New(t)
 	put(t, f.Repo, "notes/draft.md", "a draft\n", 0o644)
-	if only, err := OnlyUntracked(f.Repo); err != nil || !only {
+	if only, err := new(Reader).OnlyUntracked(f.Repo); err != nil || !only {
 		t.Fatalf("only untracked files: OnlyUntracked = %v, %v; want true", only, err)
 	}
 	put(t, f.Repo, "README.md", "staged\n", 0o644)
@@ -182,7 +182,7 @@ func TestOnlyUntrackedSeesAChangeThatIsOnlyStaged(t *testing.T) {
 	if out := testrepo.Git(t, f.Repo, "diff", "--name-only", "HEAD"); out != "" {
 		t.Fatalf("the probe needs git diff HEAD to see nothing, got %q", out)
 	}
-	if only, err := OnlyUntracked(f.Repo); err != nil || only {
+	if only, err := new(Reader).OnlyUntracked(f.Repo); err != nil || only {
 		t.Fatalf("a staged edit undone on disk: OnlyUntracked = %v, %v; want false", only, err)
 	}
 }
