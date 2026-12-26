@@ -502,7 +502,16 @@ wk status                            # every claim, then every changeset with it
 wk status --json                     # the same facts as one JSON object, for a program
 ```
 
-`wk status --json` prints one object: `leases` (enabled, and each claim with its root, row, `claimed_at` and leases), `landing` (`enabled`, `ff_main`, `push` and the names of the `gates`, from the effective config), `ref` (the landing ref's tip, the base branch's commit and the note `wk status` prints), and `changesets` in queue order, each with `id`, `state`, `commit`, `reason` and `on_base`, which is true when the base branch holds the commit. The plain `wk status` text does not change.
+`wk status --json` prints one object:
+
+- `leases`: `enabled`, and each claim with its `root`, `row`, `claimed_at` and `leases`.
+- `landing`: `enabled`, `ff_main`, `push` and the names of the `gates`, from the effective config.
+- `ref`: the landing ref's `name` and `tip`, the `base` branch and its `base_commit`, the `note` `wk status` prints, `base_behind` (why the base is behind the landing ref, empty when it is not) and `remote`. `remote` has the remote's `name`, the `commit` of its tracking branch, `behind` (true when a push did not go through) and the `note`.
+- `changesets`: in queue order, each with `id`, `state`, `workspace`, `message`, `commit`, `reason`, `gate`, `paths` and `on_base`. `on_base` is true only when the state is `landed`, `commit` is a full commit id and the base branch holds it.
+- `pending`: the number of changesets still to land.
+- `gate_run`: the last gate run or the one in flight (`state`, `batch`, `tree`, `at`, `worker_running`, `gates`, `error`), or `null`.
+
+The plain `wk status` text does not change.
 
 `wk submit` writes the workspace's working tree as a git tree through a private index, so tracked edits, deletions and untracked files that are not ignored are in and the workspace's own index is untouched; each included path is listed on stderr first. The changeset's base is the merge base of the workspace's HEAD and the landing tip. The changeset is appended to `~/.wk/<repo>/queue.jsonl` as `submitted`, its id is the only line on stdout, and the landing worker is started. `wk submit` refuses the main checkout, which is reserved for landing.
 

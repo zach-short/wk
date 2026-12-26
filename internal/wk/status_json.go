@@ -4,18 +4,41 @@ import (
 	"encoding/json"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zach-short/wk/internal/changeset"
 	"github.com/zach-short/wk/internal/gitx"
 )
 
+var fullCommitID = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
 type statusDoc struct {
 	Leases     leasesDoc      `json:"leases"`
 	Landing    landingDoc     `json:"landing"`
 	Ref        refDoc         `json:"ref"`
 	Changesets []changesetDoc `json:"changesets"`
+	Pending    int            `json:"pending"`
+	GateRun    *gateRunDoc    `json:"gate_run"`
+}
+
+type remoteDoc struct {
+	Name   string `json:"name"`
+	Commit string `json:"commit"`
+	Behind bool   `json:"behind"`
+	Note   string `json:"note"`
+}
+
+type gateRunDoc struct {
+	State         string    `json:"state"`
+	Batch         []string  `json:"batch"`
+	Tree          string    `json:"tree"`
+	At            time.Time `json:"at"`
+	WorkerRunning bool      `json:"worker_running"`
+	Gates         []string  `json:"gates"`
+	Error         string    `json:"error"`
 }
 
 type leasesDoc struct {
@@ -38,19 +61,25 @@ type landingDoc struct {
 }
 
 type refDoc struct {
-	Name       string `json:"name"`
-	Tip        string `json:"tip"`
-	Base       string `json:"base"`
-	BaseCommit string `json:"base_commit"`
-	Note       string `json:"note"`
+	Name       string    `json:"name"`
+	Tip        string    `json:"tip"`
+	Base       string    `json:"base"`
+	BaseCommit string    `json:"base_commit"`
+	Note       string    `json:"note"`
+	BaseBehind string    `json:"base_behind"`
+	Remote     remoteDoc `json:"remote"`
 }
 
 type changesetDoc struct {
-	ID     string `json:"id"`
-	State  string `json:"state"`
-	Commit string `json:"commit"`
-	Reason string `json:"reason"`
-	OnBase bool   `json:"on_base"`
+	ID        string   `json:"id"`
+	State     string   `json:"state"`
+	Workspace string   `json:"workspace"`
+	Message   string   `json:"message"`
+	Commit    string   `json:"commit"`
+	Reason    string   `json:"reason"`
+	Gate      string   `json:"gate"`
+	Paths     []string `json:"paths"`
+	OnBase    bool     `json:"on_base"`
 }
 
 func (e *Env) StatusJSON(out io.Writer) error {
@@ -74,12 +103,54 @@ func (e *Env) statusDoc() (statusDoc, error) {
 	if err != nil {
 		return statusDoc{}, err
 	}
+	gates, err := e.readGateLog()
+	if err != nil {
+		return statusDoc{}, err
+	}
 	return statusDoc{
 		Leases:     leasesDoc{Enabled: e.Cfg.Leases.Enabled, Claims: claims},
 		Landing:    e.landingDoc(),
-		Ref:        refDoc{Name: e.Cfg.Landing.Ref, Tip: st.tip, Base: e.Cfg.Workspace.Base, BaseCommit: st.main, Note: st.note},
+		Ref:        e.refDoc(st, gates),
 		Changesets: e.changesetDocs(records),
+		Pending:    countPending(records),
+		GateRun:    gateRunStatus(gates),
 	}, nil
+}
+
+func (e *Env) refDoc(st landingState, gates gateLog) refDoc {
+	doc := refDoc{Name: e.Cfg.Landing.Ref, Tip: st.tip, Base: e.Cfg.Workspace.Base, BaseCommit: st.main, Note: st.note, Remote: e.remoteDoc(st)}
+	if st.ahead {
+		doc.BaseBehind = e.whyMainBehind(gates)
+	}
+	return doc
+}
+
+func (e *Env) remoteDoc(st landingState) remoteDoc {
+	name := e.Cfg.Landing.Remote
+	at, _ := gitx.Commit(e.Repo.Primary, "refs/remotes/"+name+"/"+e.Cfg.Workspace.Base)
+	return remoteDoc{Name: name, Commit: at, Behind: st.remote != "", Note: strings.TrimSpace(st.remote)}
+}
+
+func gateRunStatus(l gateLog) *gateRunDoc {
+	if l.State == "" {
+		return nil
+	}
+	return &gateRunDoc{
+		State:         l.State,
+		Batch:         orEmpty(l.Batch),
+		Tree:          l.Tree,
+		At:            l.At,
+		WorkerRunning: l.State == "gating" && processAlive(l.PID),
+		Gates:         orEmpty(l.Gates),
+		Error:         l.Error,
+	}
+}
+
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 func (e *Env) claimDocs() ([]claimDoc, error) {
@@ -90,11 +161,7 @@ func (e *Env) claimDocs() ([]claimDoc, error) {
 	claims := []claimDoc{}
 	for _, root := range slices.Collect(maps.Keys(f.Workspaces)) {
 		ws := f.Workspaces[root]
-		leases := ws.Leases
-		if leases == nil {
-			leases = []string{}
-		}
-		claims = append(claims, claimDoc{Root: root, Row: ws.Row, ClaimedAt: ws.ClaimedAt, Leases: leases})
+		claims = append(claims, claimDoc{Root: root, Row: ws.Row, ClaimedAt: ws.ClaimedAt, Leases: orEmpty(ws.Leases)})
 	}
 	slices.SortFunc(claims, func(a, b claimDoc) int { return a.ClaimedAt.Compare(b.ClaimedAt) })
 	return claims, nil
@@ -110,10 +177,20 @@ func (e *Env) landingDoc() landingDoc {
 
 func (e *Env) changesetDocs(records []changeset.Record) []changesetDoc {
 	docs := []changesetDoc{}
-	base := "refs/heads/" + e.Cfg.Workspace.Base
 	for _, r := range records {
-		onBase := r.Commit != "" && gitx.IsAncestor(e.Repo.Primary, r.Commit, base)
-		docs = append(docs, changesetDoc{ID: r.ID, State: r.State, Commit: r.Commit, Reason: r.Reason, OnBase: onBase})
+		docs = append(docs, changesetDoc{
+			ID: r.ID, State: r.State, Workspace: r.Workspace, Message: r.Message,
+			Commit: r.Commit, Reason: r.Reason, Gate: r.Gate, Paths: orEmpty(r.Paths),
+			OnBase: e.landedOnBase(r),
+		})
 	}
 	return docs
+}
+
+func (e *Env) landedOnBase(r changeset.Record) bool {
+	if r.State != changeset.Landed || !fullCommitID.MatchString(r.Commit) {
+		return false
+	}
+	commit, err := gitx.Commit(e.Repo.Primary, r.Commit)
+	return err == nil && commit == r.Commit && gitx.IsAncestor(e.Repo.Primary, commit, "refs/heads/"+e.Cfg.Workspace.Base)
 }
