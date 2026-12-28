@@ -20,20 +20,20 @@ func kernelLoad(from, n float64, dt time.Duration) float64 {
 func TestEstimateLoad(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
-	raw := loadReading{At: now, Load: kernelLoad(10, 40, 10*time.Second)}
+	raw := loadReading{At: now, Load: kernelLoad(10, 40, 20*time.Second)}
 	for _, tc := range []struct {
 		name    string
 		earlier []loadReading
 		want    float64
 	}{
 		{name: "missing", want: raw.Load},
-		{name: "usable", earlier: []loadReading{readingAgo(now, 10*time.Second, 10)}, want: 40},
-		{name: "too young", earlier: []loadReading{readingAgo(now, 4*time.Second, 10)}, want: raw.Load},
+		{name: "usable", earlier: []loadReading{readingAgo(now, 20*time.Second, 10)}, want: 40},
+		{name: "too young", earlier: []loadReading{readingAgo(now, 14*time.Second, 10)}, want: raw.Load},
 		{name: "stale", earlier: []loadReading{readingAgo(now, 61*time.Second, 10)}, want: raw.Load},
 		{name: "future", earlier: []loadReading{readingAgo(now, -10*time.Second, 10)}, want: raw.Load},
 		{name: "older one while the newest ages",
-			earlier: []loadReading{readingAgo(now, 10*time.Second, 10), readingAgo(now, time.Second, 90)}, want: 40},
-		{name: "never under 0", earlier: []loadReading{readingAgo(now, 10*time.Second, 90)}, want: 0},
+			earlier: []loadReading{readingAgo(now, 20*time.Second, 10), readingAgo(now, time.Second, 90)}, want: 40},
+		{name: "never under 0", earlier: []loadReading{readingAgo(now, 20*time.Second, 90)}, want: 0},
 	} {
 		if got := estimateLoad(tc.earlier, raw); math.Abs(got-tc.want) > 1e-9 {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
@@ -52,9 +52,9 @@ func TestKeptReadings(t *testing.T) {
 		changed bool
 	}{
 		{name: "first", ages: []time.Duration{0}, changed: true},
-		{name: "newest still young", earlier: []loadReading{readingAgo(now, 3*time.Second, 1)}, ages: []time.Duration{3 * time.Second}},
-		{name: "rotates", earlier: []loadReading{readingAgo(now, 12*time.Second, 1), readingAgo(now, 6*time.Second, 2)},
-			ages: []time.Duration{6 * time.Second, 0}, changed: true},
+		{name: "newest still young", earlier: []loadReading{readingAgo(now, 9*time.Second, 1)}, ages: []time.Duration{9 * time.Second}},
+		{name: "rotates", earlier: []loadReading{readingAgo(now, 36*time.Second, 1), readingAgo(now, 18*time.Second, 2)},
+			ages: []time.Duration{18 * time.Second, 0}, changed: true},
 		{name: "drops stale and future", earlier: []loadReading{readingAgo(now, 2*time.Minute, 1), readingAgo(now, -time.Minute, 2)},
 			ages: []time.Duration{0}, changed: true},
 	} {
@@ -87,7 +87,7 @@ func TestLoadNowRecordsForTheNextPassOnly(t *testing.T) {
 	}
 	g.record = true
 	read(10)
-	now, load = now.Add(10*time.Second), kernelLoad(10, 40, 10*time.Second)
+	now, load = now.Add(20*time.Second), kernelLoad(10, 40, 20*time.Second)
 	read(40)
 	writeFile(t, filepath.Join(dir, loadFile), "not json")
 	read(load)

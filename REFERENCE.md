@@ -325,7 +325,7 @@ cores = 2          # optional per class, above 0: cores one run is expected to u
 
 A waiter takes a place only when `max(load now, cores held by every class) + its own cores` is at or under `max_load`. Cores held is the sum of `cores` over every place held in any class. A class with no place held always starts its first waiter, so work outside wk cannot stop every run. A later waiter also needs room for the waiters ahead of it. The rule is read after the place and order checks and before memory and disk.
 
-`load now` comes from the 1-minute load average, which lags by about a minute. wk keeps two readings in `load.last` in the slots directory and works out the current value from one that is 5 to 60 s old: `(L2 - L1*e^(-dt/60)) / (1 - e^(-dt/60))`, never under 0. With no such reading it uses the plain average. It is an estimate: the kernel updates the average only every 5 s.
+`load now` comes from the 1-minute load average, which lags by about a minute. wk keeps two readings in `load.last` in the slots directory and works out the current value from one that is 15 to 60 s old: `(L2 - L1*e^(-dt/60)) / (1 - e^(-dt/60))`, never under 0. With no such reading it uses the plain average. It is an estimate: the kernel counts the threads only every 5 s, so wk averages over at least 15 s.
 
 The limit is not exact. Runs of two classes are admitted under different locks, so two can pass at the same instant and go over `max_load` together. A class with nothing running starts one run at any load.
 

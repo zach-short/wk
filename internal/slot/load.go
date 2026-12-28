@@ -13,9 +13,11 @@ const (
 	loadFile = "load.last"
 	// The kernel updates the 1-minute load average every 5 s as an exponential average with a
 	// 60 s constant.
-	loadTick   = 5 * time.Second
 	loadWindow = time.Minute
-	// Two readings, so that one is 5 s old or more while the newer one ages.
+	// Each update counts the threads of one instant. On 2026-12-28 estimates over one update went
+	// from 10 to 51 in a minute at a steady load, and a waiter would start in each false dip.
+	loadSpan = 15 * time.Second
+	// Two readings, so that one is loadSpan old or more while the newer one ages.
 	loadKept = 2
 )
 
@@ -29,7 +31,7 @@ type loadReading struct {
 func estimateLoad(earlier []loadReading, raw loadReading) float64 {
 	for _, last := range slices.Backward(earlier) {
 		dt := raw.At.Sub(last.At)
-		if dt >= loadTick && dt <= loadWindow {
+		if dt >= loadSpan && dt <= loadWindow {
 			decay := math.Exp(-dt.Seconds() / loadWindow.Seconds())
 			return max(0, (raw.Load-last.Load*decay)/(1-decay))
 		}
@@ -43,7 +45,7 @@ func keptReadings(earlier []loadReading, raw loadReading) (kept []loadReading, c
 			kept = append(kept, r)
 		}
 	}
-	if len(kept) > 0 && raw.At.Sub(kept[len(kept)-1].At) < loadTick {
+	if len(kept) > 0 && raw.At.Sub(kept[len(kept)-1].At) < loadSpan {
 		return kept, len(kept) != len(earlier)
 	}
 	kept = append(kept, raw)
