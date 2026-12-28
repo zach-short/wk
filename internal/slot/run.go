@@ -596,6 +596,8 @@ func (r *runner) release() {
 		r.warn("disk claim not given back: " + err.Error())
 	}
 	if r.held != nil {
+		// Another class counts a record whose writer lives, and wk run lives on for a while.
+		_ = os.Truncate(r.held.path, 0)
 		_ = r.held.release()
 		r.held = nil
 	}

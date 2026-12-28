@@ -133,7 +133,7 @@ func TestCPUOtherClassReadingNeverHoldsAnAdmissionBack(t *testing.T) {
 				done <- nil
 				return
 			default:
-				if _, err := testQueue(t, f, "heavy").readHolders(); err != nil {
+				if _, err := testQueue(t, f, "heavy").recordedHolders(); err != nil {
 					done <- err
 					return
 				}

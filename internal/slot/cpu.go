@@ -1,6 +1,7 @@
 package slot
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"golang.org/x/sys/unix"
+
+	"github.com/zach-short/wk/internal/disk"
 )
 
 // cpuFile has the same constraint on its name as checkoutLimitsFile.
@@ -105,8 +108,6 @@ type cpuReading struct {
 	otherClasses float64
 }
 
-// read must run while the caller holds no admit.lock: it takes the other classes' locks one at a
-// time, and two classes that each held their own would wait for each other for ever.
 func (g *cpuGate) read(class string) cpuReading {
 	var r cpuReading
 	if g == nil {
@@ -129,7 +130,7 @@ func (g *cpuGate) coresHeldOutside(class string, rule *cpuRule) (float64, error)
 		if name == class {
 			continue
 		}
-		holders, err := newQueue(g.machine, name, nil).readHolders()
+		holders, err := newQueue(g.machine, name, nil).recordedHolders()
 		if err != nil {
 			return 0, err
 		}
@@ -138,29 +139,35 @@ func (g *cpuGate) coresHeldOutside(class string, rule *cpuRule) (float64, error)
 	return cores, nil
 }
 
-// readHolders reads the places under the class's admit lock, so its probe never makes a place
-// look held to a run that is being admitted.
-func (q queue) readHolders() (holders []record, err error) {
-	if _, err := os.Stat(q.dir); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+// recordedHolders takes and probes no lock, so a stopped or hung run of this class holds nobody
+// else up. It goes by the place files, which can be a write behind the locks.
+func (q queue) recordedHolders() ([]record, error) {
+	indices, err := q.placeIndices()
+	if err != nil {
+		return nil, err
 	}
-	err = q.withAdmit(func() error {
-		indices, err := q.placeIndices()
+	var holders []record
+	for _, i := range indices {
+		data, err := os.ReadFile(q.placePath(i))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
-			return err
+			return nil, err
 		}
-		for _, i := range indices {
-			held, err := heldElsewhere(q.placePath(i))
-			if err != nil {
-				return err
-			}
-			if held {
-				holders = append(holders, readHolder(q.placePath(i)))
-			}
+		var rec record
+		// A file read half-written counts as nothing for this one pass.
+		if json.Unmarshal(data, &rec) == nil && rec.writerAlive() {
+			holders = append(holders, rec)
 		}
-		return nil
-	})
-	return holders, err
+	}
+	return holders, nil
+}
+
+// writerAlive is false for a pid that was given again to a process younger than the record.
+func (rec record) writerAlive() bool {
+	owner, ok := disk.OwnerOf(rec.PID)
+	return ok && !owner.Start.After(rec.Start)
 }
 
 // cpuState is what a waiter prints when the CPU rule holds it back.
