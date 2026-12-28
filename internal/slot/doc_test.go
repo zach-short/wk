@@ -25,6 +25,7 @@ type spec struct {
 	Dir         string   `json:"dir"`
 	Home        string   `json:"home"`
 	MemFile     string   `json:"mem_file"`
+	LoadFile    string   `json:"load_file"`
 	DiskFile    string   `json:"disk_file"`
 	DiskMB      int      `json:"disk_mb"`
 	Scratch     bool     `json:"scratch"`
@@ -63,6 +64,9 @@ func (s spec) options(stdin, stdout, stderr *os.File) RunOptions {
 	opts.DiskMB, opts.Scratch, opts.Receipt = s.DiskMB, s.Scratch, s.Receipt
 	if s.MemFile != "" {
 		opts.MemFree = readsMB(s.MemFile)
+	}
+	if s.LoadFile != "" {
+		opts.Load = readsLoad(s.LoadFile)
 	}
 	if s.DiskFile != "" {
 		opts.DiskFree = readsMB(s.DiskFile)

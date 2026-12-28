@@ -23,6 +23,7 @@ type Status struct {
 	Order       string        `json:"order"`
 	Now         time.Time     `json:"now"`
 	LimitsError string        `json:"limits_error,omitempty"`
+	CPUError    string        `json:"cpu_error,omitempty"`
 	Classes     []ClassStatus `json:"classes"`
 	Missed      LogSummary    `json:"missed"`
 	Errors      LogSummary    `json:"errors"`
@@ -35,7 +36,8 @@ type ClassStatus struct {
 	Waiters  []Occupant    `json:"waiters"`
 	LastRuns []RunRecord   `json:"last_runs"`
 
-	OnePerCheckout bool `json:"one_per_checkout"`
+	OnePerCheckout bool      `json:"one_per_checkout"`
+	NewRun         Admission `json:"new_run"`
 }
 
 type PlaceStatus struct {
@@ -49,6 +51,7 @@ type Occupant struct {
 	Command   string    `json:"command"`
 	Since     time.Time `json:"since"`
 	Seconds   float64   `json:"seconds"`
+	checkout  string
 }
 
 type RunRecord struct {
@@ -72,6 +75,10 @@ type LogSummary struct {
 const lastRunsShown = 5
 
 func ReadStatus(home string) (Status, error) {
+	return readStatus(home, probes{memFree: vmStatFreeMB, cpu: cpuGate{load: loadAverage, now: time.Now}})
+}
+
+func readStatus(home string, p probes) (Status, error) {
 	m, found, err := LoadMachine(home)
 	if err != nil {
 		return Status{}, err
@@ -80,12 +87,17 @@ func ReadStatus(home string) (Status, error) {
 	if m.LimitsErr != nil {
 		s.LimitsError = m.LimitsErr.Error()
 	}
+	if _, err := loadCPURule(home, m); err != nil {
+		s.CPUError = err.Error()
+	}
+	p.cpu.home, p.cpu.machine = home, m
+	disk := diskRefuses(home, p.diskFree)
 	runs, err := readRuns(filepath.Join(m.Dir, runsLog))
 	if err != nil {
 		return Status{}, err
 	}
 	for _, name := range m.classNames() {
-		cs, err := readClass(m, name, s.Now)
+		cs, err := readClass(m, name, s.Now, p, disk)
 		if err != nil {
 			return Status{}, err
 		}
@@ -99,18 +111,40 @@ func ReadStatus(home string) (Status, error) {
 	return s, err
 }
 
-func readClass(m Machine, name string, now time.Time) (ClassStatus, error) {
-	q := newQueue(m, name, nil)
+func readClass(m Machine, name string, now time.Time, p probes, disk func(string) bool) (ClassStatus, error) {
+	q := newQueue(m, name, p.memFree)
 	cs := ClassStatus{Name: name, Capacity: q.capacity, Places: make([]PlaceStatus, q.capacity), Waiters: []Occupant{},
 		OnePerCheckout: q.onePerCheckout}
 	for i := range cs.Places {
 		cs.Places[i].Index = i
 	}
+	cpu := p.cpu.read(name)
 	if _, err := os.Stat(q.dir); errors.Is(err, fs.ErrNotExist) {
+		cs.NewRun = q.admission(cpu, q.capacity, waitState{}, disk)
 		return cs, nil
 	}
-	err := q.withAdmit(func() error { return q.fill(&cs, now) })
+	err := q.withAdmit(func() error {
+		if err := q.fill(&cs, now); err != nil {
+			return err
+		}
+		holders, waiters := q.records(cs)
+		cs.NewRun = q.admission(cpu, q.capacity-len(holders), waitState{holders: holders, standing: q.standing("", holders, waiters)}, disk)
+		return nil
+	})
 	return cs, err
+}
+
+// records reads again what fill found held, with the checkout each one belongs to.
+func (q queue) records(cs ClassStatus) (holders, waiters []record) {
+	for _, p := range cs.Places {
+		if p.Holder != nil {
+			holders = append(holders, readHolder(q.placePath(p.Index)))
+		}
+	}
+	for _, w := range cs.Waiters {
+		waiters = append(waiters, record{PID: w.PID, Checkout: w.checkout, Start: w.Since})
+	}
+	return holders, waiters
 }
 
 func (q queue) fill(cs *ClassStatus, now time.Time) error {
@@ -172,7 +206,7 @@ func heldElsewhere(path string) (bool, error) {
 
 func (rec record) occupant(now time.Time) Occupant {
 	seconds := now.Sub(rec.Start).Round(100 * time.Millisecond).Seconds()
-	return Occupant{PID: rec.PID, Workspace: rec.Workspace, Command: rec.Command, Since: rec.Start, Seconds: seconds}
+	return Occupant{PID: rec.PID, Workspace: rec.Workspace, Command: rec.Command, Since: rec.Start, Seconds: seconds, checkout: rec.Checkout}
 }
 
 func readLines(path string) ([]string, error) {
@@ -279,6 +313,9 @@ func (s Status) Text() string {
 	}
 	if s.LimitsError != "" {
 		fmt.Fprintf(&b, "checkout limits not applied: %s\n", s.LimitsError)
+	}
+	if s.CPUError != "" {
+		fmt.Fprintf(&b, "cpu rule not applied: %s\n", s.CPUError)
 	}
 	for _, cs := range s.Classes {
 		cs.text(&b)

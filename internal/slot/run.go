@@ -35,6 +35,8 @@ type RunOptions struct {
 	DiskFree              func() (mb int, err error) // nil means ask the volume
 	Scratch               bool                       // give the command the scratch volume, or do not start it
 	Receipt               string                     // file that gets one JSON object when the run ends; relative to Dir
+	Load                  func() (float64, error)    // the 1-minute load average; nil means ask the kernel
+	Now                   func() time.Time           // dates load readings; nil means time.Now
 }
 
 const (
@@ -62,6 +64,9 @@ type runner struct {
 	held      *place
 	waited    time.Duration
 	memWarned bool
+	cpuWarned bool
+	cpuSaid   string
+	niceness  int
 	diskWarn  bool
 	saidHeld  bool
 
@@ -110,6 +115,9 @@ func (r *runner) run() int {
 	if code, ended := r.needScratch(); ended {
 		r.release()
 		return code
+	}
+	if err := lowerPriority(r.niceness); err != nil {
+		r.warn("niceness not applied: " + err.Error())
 	}
 	if r.sayStart {
 		r.say("starting %s", formatCommand(r.argv))
@@ -249,7 +257,7 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 		r.say("running unslotted: no machine file at %s", machinePath(r.opts.Home))
 		return r.spaceOnly(0, sigs)
 	}
-	r.noteLimits(m.Dir, m.LimitsErr)
+	r.noteFault(m.Dir, "checkout limits", m.LimitsErr, &r.limitsSaid)
 	maxWait := time.Duration(m.MaxWaitSeconds) * time.Second
 	if _, ok := m.Classes[r.opts.Class]; !ok {
 		r.unslotted(m.Dir, fmt.Sprintf("no class %q in %s", r.opts.Class, machinePath(r.opts.Home)))
@@ -257,6 +265,7 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 	}
 	q := newQueue(m, r.opts.Class, r.memFree())
 	q.reload = r.reloadMachine(m)
+	q.cpu = &cpuGate{home: r.opts.Home, machine: m, load: r.load(), now: r.now(), record: true}
 	return r.queueUp(q, m.Dir, maxWait, sigs)
 }
 
@@ -270,17 +279,17 @@ func (r *runner) reloadMachine(lastGood Machine) func() Machine {
 	}
 }
 
-// noteLimits reports each new fault of the limits file once, however many passes read it.
-func (r *runner) noteLimits(dir string, err error) {
+// noteFault reports each new fault of an optional file once, however many passes read it.
+func (r *runner) noteFault(dir, what string, err error, last *string) {
 	said := ""
 	if err != nil {
-		said = "checkout limits not applied: " + err.Error()
+		said = what + " not applied: " + err.Error()
 	}
-	if said != "" && said != r.limitsSaid {
+	if said != "" && said != *last {
 		r.say("%s", said)
 		r.logError(dir, said)
 	}
-	r.limitsSaid = said
+	*last = said
 }
 
 func (r *runner) nested() bool {
@@ -317,6 +326,20 @@ func (r *runner) memFree() func() (int, error) {
 	return vmStatFreeMB
 }
 
+func (r *runner) load() func() (float64, error) {
+	if r.opts.Load != nil {
+		return r.opts.Load
+	}
+	return loadAverage
+}
+
+func (r *runner) now() func() time.Time {
+	if r.opts.Now != nil {
+		return r.opts.Now
+	}
+	return time.Now
+}
+
 func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*place, *outcome, error) {
 	if err := q.prepare(); err != nil {
 		return nil, nil, err
@@ -334,9 +357,11 @@ func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*p
 		if err != nil {
 			return nil, nil, err
 		}
-		r.noteLimits(r.slotsDir, st.limitsErr)
+		r.noteFault(r.slotsDir, "checkout limits", st.limitsErr, &r.limitsSaid)
+		r.noteFault(r.slotsDir, "cpu rule", st.cpuRuleErr, &r.cpuSaid)
 		r.notePass(q, st, pass, p != nil)
 		if p != nil {
+			r.niceness = st.niceness
 			return p, nil, nil
 		}
 		if end := r.pause(q, st, start, maxWait, sigs); end != nil {
@@ -356,6 +381,10 @@ func (r *runner) notePass(q queue, st waitState, pass int, admitted bool) {
 	if st.memErr != nil && !r.memWarned {
 		r.warn("slots.min_free_mb not applied: " + st.memErr.Error())
 		r.memWarned = true
+	}
+	if st.cpuErr != nil && !r.cpuWarned {
+		r.warn("cpu rule not applied: " + st.cpuErr.Error())
+		r.cpuWarned = true
 	}
 	if st.diskErr != nil && !r.diskWarn {
 		r.warn("disk space not reserved: " + st.diskErr.Error())
@@ -390,6 +419,16 @@ func (r *runner) sayWaiting(q queue, st waitState) {
 	}
 	if st.memLow {
 		r.say("waiting for a %s place: %d MB free, under slots.min_free_mb %d", q.class, st.memMB, q.minFreeMB)
+		return
+	}
+	if st.maxLoad > 0 {
+		r.say("waiting for a %s place: load %.1f now, %g cores held by wk runs, %g more for this run would pass max_load %g (%s)",
+			q.class, st.loadNow, st.coresHeld, st.coresOwn, st.maxLoad, cpuFile)
+		return
+	}
+	if st.ahead > 0 && st.free > 0 {
+		r.say("waiting for a %s place: places are free; %s ahead of this run, waiting for disk, memory or CPU",
+			q.class, plural(st.ahead, "earlier run"))
 		return
 	}
 	by := ""
