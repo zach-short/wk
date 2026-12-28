@@ -29,6 +29,7 @@ type spec struct {
 	DiskMB      int      `json:"disk_mb"`
 	Scratch     bool     `json:"scratch"`
 	Receipt     string   `json:"receipt"`
+	ProbeScript string   `json:"probe_script"` // stands in for the test write on the scratch volume
 }
 
 func TestMain(m *testing.M) {
@@ -61,6 +62,9 @@ func (s spec) options(stdin, stdout, stderr *os.File) RunOptions {
 	opts := RunOptions{Class: s.Class, Trim: s.Trim, Keep: s.Keep, TrimAllowed: s.TrimAllowed,
 		Dir: s.Dir, Home: s.Home, Stdin: stdin, Stdout: stdout, Stderr: stderr}
 	opts.DiskMB, opts.Scratch, opts.Receipt = s.DiskMB, s.Scratch, s.Receipt
+	if script := s.ProbeScript; script != "" {
+		opts.ScratchProbe = func(string) (*exec.Cmd, error) { return exec.Command("/bin/sh", "-c", script), nil }
+	}
 	if s.MemFile != "" {
 		opts.MemFree = readsMB(s.MemFile)
 	}

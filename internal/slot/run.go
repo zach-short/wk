@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/zach-short/wk/internal/disk"
 )
 
 // RunOptions is one `wk run`. The three descriptors are *os.File so os/exec hands them to the
@@ -35,6 +37,7 @@ type RunOptions struct {
 	DiskFree              func() (mb int, err error) // nil means ask the volume
 	Scratch               bool                       // give the command the scratch volume, or do not start it
 	Receipt               string                     // file that gets one JSON object when the run ends; relative to Dir
+	ScratchProbe          disk.ProbeCommand          // nil means this program does the test write on the scratch volume
 }
 
 const (
@@ -63,6 +66,7 @@ type runner struct {
 	waited    time.Duration
 	memWarned bool
 	diskWarn  bool
+	paused    bool
 	saidHeld  bool
 
 	limitsSaid string
@@ -108,7 +112,8 @@ func (r *runner) run() int {
 	if code, ended := r.admit(sigs); ended {
 		return code
 	}
-	if code, ended := r.needScratch(); ended {
+	// A drive can go away during a wait, so only a run that waited tests the write again.
+	if code, ended := r.needScratch(r.paused); ended {
 		r.release()
 		return code
 	}
@@ -229,7 +234,7 @@ func catchSignals() chan os.Signal {
 }
 
 func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
-	if code, ended := r.needScratch(); ended {
+	if code, ended := r.needScratch(true); ended {
 		return code, true
 	}
 	if r.nested() {
@@ -412,6 +417,7 @@ func (rec record) describe(now time.Time) string {
 }
 
 func (r *runner) pause(q queue, st waitState, start time.Time, maxWait time.Duration, sigs <-chan os.Signal) *outcome {
+	r.paused = true
 	d := st.interval(q.capacity)
 	if maxWait > 0 {
 		left := maxWait - time.Since(start)

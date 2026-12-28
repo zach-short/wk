@@ -2,6 +2,7 @@ package disk
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,7 +20,7 @@ var ErrScratchUnusable = errors.New("the scratch drive is there but this app can
 
 const (
 	scratchProbeLimit = 5 * time.Second
-	scratchProbeReap  = time.Second
+	scratchProbeReap  = 500 * time.Millisecond
 	scratchProbeVerb  = "__probe-scratch"
 	probeDenied       = 3
 	probeFailed       = 1
@@ -66,8 +67,25 @@ func writeAndReadBack(dir string) (err error) {
 	return err
 }
 
+// ProbeCommand builds the process that does the test write in dir.
+type ProbeCommand func(dir string) (*exec.Cmd, error)
+
+// Probe proves that this process can write in Path. A nil command runs this program. When ctx ends,
+// Probe kills the test write and returns the error of ctx.
+func (s Scratch) Probe(ctx context.Context, command ProbeCommand) error {
+	p := scratchProber
+	if command != nil {
+		p.command = command
+	}
+	err := p.probe(ctx, s.Path)
+	if err != nil && ctx.Err() == nil {
+		return fmt.Errorf("%s: %w", s.Path, err)
+	}
+	return err
+}
+
 type prober struct {
-	command     func(dir string) (*exec.Cmd, error)
+	command     ProbeCommand
 	limit, reap time.Duration
 }
 
@@ -81,7 +99,7 @@ func selfProbe(dir string) (*exec.Cmd, error) {
 	return exec.Command(self, scratchProbeVerb, dir), nil
 }
 
-func (p prober) probe(dir string) error {
+func (p prober) probe(ctx context.Context, dir string) error {
 	cmd, err := p.command(dir)
 	if err != nil {
 		return fmt.Errorf("cannot test the scratch drive: %w", err)
@@ -97,6 +115,7 @@ func (p prober) probe(dir string) error {
 	select {
 	case err := <-done:
 		return probeResult(err, said.String())
+	case <-ctx.Done():
 	case <-time.After(p.limit):
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -104,6 +123,9 @@ func (p prober) probe(dir string) error {
 	select {
 	case <-done:
 	case <-time.After(p.reap):
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	return fmt.Errorf("%w (a test write did not end within %s); %s", ErrScratchUnusable, p.limit, privacyAdvice)
 }
