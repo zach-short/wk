@@ -42,6 +42,7 @@ func (s Stats) span() string {
 func (cs ClassStats) text(b *strings.Builder) {
 	fmt.Fprintf(b, "\n%s: %s, %s\n", cs.Name, plural(cs.Runs, "run"), plural(cs.Failed, "nonzero exit"))
 	fmt.Fprintf(b, "  wait %s; run %s\n", cs.Wait.Text(), cs.Run.Text())
+	fmt.Fprintf(b, "  %s\n", cs.CPU.text(cs.Runs))
 	o := cs.Overlap
 	fmt.Fprintf(b, "  overlap: %s of waiting inside %s of wall clock, peak %d queued", dur(o.AgentSeconds), dur(o.WallSeconds), o.PeakQueued)
 	if !o.PeakAt.IsZero() {

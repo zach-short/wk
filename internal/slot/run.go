@@ -76,6 +76,7 @@ type runner struct {
 	startedChild bool
 	cachedHit    bool
 	ran          time.Duration
+	usage        *usage
 	waitedAtEnd  time.Duration
 }
 
@@ -534,7 +535,7 @@ func (r *runner) finish(ps *os.ProcessState, ran time.Duration, err error) int {
 		return exitNotExecutable
 	}
 	o := outcomeOf(ps)
-	r.ran = ran
+	r.ran, r.usage = ran, usageOf(ps)
 	r.trim()
 	r.boundGoCache()
 	r.release()
@@ -566,8 +567,8 @@ func (r *runner) logRun(o outcome, ran time.Duration) {
 	if r.slotsDir == "" {
 		return
 	}
-	line := fmt.Sprintf("class=%s\tpid=%d\texit=%s\twait=%.1fs\trun=%.1fs%s\tdir=%s\tcmd=%s",
-		r.opts.Class, os.Getpid(), o, r.waited.Seconds(), ran.Seconds(), r.spaceFields(), noTabs(r.dir), noTabs(formatCommand(r.argv)))
+	line := fmt.Sprintf("class=%s\tpid=%d\texit=%s\twait=%.1fs\trun=%.1fs%s%s\tdir=%s\tcmd=%s",
+		r.opts.Class, os.Getpid(), o, r.waited.Seconds(), ran.Seconds(), r.usage.logFields(), r.spaceFields(), noTabs(r.dir), noTabs(formatCommand(r.argv)))
 	if err := appendLog(r.slotsDir, runsLog, line); err != nil {
 		r.say("cannot write %s: %v", filepath.Join(r.slotsDir, runsLog), err)
 	}

@@ -166,7 +166,9 @@ wk run --slot check -- bunx tsc --noEmit
 wk slots
 ```
 
-`wk run` passes the command's input, output, signals and exit status through unchanged, and prints nothing when a place is free at once. When it has to wait, it prints one line as the wait starts, naming each holder, and one as the command starts. A command killed by `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGKILL` makes `wk run` die of the same signal, so a shell script stops as it would have; any other signal gives 128 plus its number. A command that is not found gives 127, one that cannot be run gives 126, and a bad `wk run` argument list exits 2 with the usage text. Each `--trim` path, relative to the git top level, is removed after the command ends with any status, while the place is still held. `--keep` skips the trim, and it never runs in the main checkout, the template or a pool slot. A `wk run` inside another one (`WK_SLOT_HELD` is set) takes no place, so a build that starts a type check cannot deadlock against itself. Every slotted run appends one line to `runs.log` in the slots directory.
+`wk run` passes the command's input, output, signals and exit status through unchanged, and prints nothing when a place is free at once. When it has to wait, it prints one line as the wait starts, naming each holder, and one as the command starts. A command killed by `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGKILL` makes `wk run` die of the same signal, so a shell script stops as it would have; any other signal gives 128 plus its number. A command that is not found gives 127, one that cannot be run gives 126, and a bad `wk run` argument list exits 2 with the usage text. Each `--trim` path, relative to the git top level, is removed after the command ends with any status, while the place is still held. `--keep` skips the trim, and it never runs in the main checkout, the template or a pool slot. A `wk run` inside another one (`WK_SLOT_HELD` is set) takes no place, so a build that starts a type check cannot deadlock against itself. Every slotted run appends one line to `runs.log` in the slots directory. When the run started its command, the line also has `cpu=<seconds>s`, the user and system CPU time, and `rss=<MiB>`, the peak memory of the largest single process. `rss` is not the sum of the processes that ran at one time.
+
+Both figures come from what the kernel reports when the command ends. They cover the command and every descendant that it waited for. They do not cover a daemon or a build server that was already running or that outlives the command, work done in a container or a virtual machine, or a process that its parent did not wait for. A low figure on a long run therefore does not prove that the run was idle.
 
 `wk run --receipt <file>` writes one JSON object to `<file>` when the run ends, so a script can read what happened without parsing `runs.log` or stderr:
 
@@ -180,6 +182,8 @@ wk slots
 | `run_seconds` | Time the command ran, or 0 |
 | `exit` | The exit status of `wk run`; 128 plus the number for a death by signal |
 | `signal` | `"SIGTERM"` and the like when `runs.log` would name a signal, else `null` |
+| `cpu_seconds` | CPU time of the command, or `null` when no command was started |
+| `max_rss_mb` | Peak memory of its largest process in MiB, or `null` when no command was started |
 
 A relative `<file>` is relative to the working directory. A regular file already there is removed when the run begins, so a receipt that exists belongs to this run. A bad argument list writes nothing, and neither does a `wk run` that is killed with `SIGKILL`. If the receipt cannot be written, `wk run` prints one line on stderr and keeps its exit status.
 
@@ -195,6 +199,7 @@ wk stats --json
 `wk stats` reads wk's own logs and reports how the places and the warm creates performed between two local dates, both days included. Without `--since` or `--until` that side of the range is open. It reads `runs.log`, `missed.log` and `errors.log` in the slots directory, and `hook.log` of every repository under `WK_HOME`. A run's start is its end minus its run time, and it was queued its wait before that. The report has these parts:
 
 - For each class: the runs, the nonzero exits (a signal such as `SIGTERM` counts as one), and the total, median and 90th percentile of the waits and the run times.
+- For each class: the total CPU hours, and the mean cores, which is the CPU time divided by the run time. Both cover only the runs whose line has `cpu=`. A line without it, such as one from an older wk, is unknown and does not count as zero. In `--json` this is `cpu`, with `runs` (how many carry it), `total_hours` and `mean_cores`; the last two are `null` when no run carries it.
 - For each command in each class, grouped by the subdirectory of the worktree (`backend`, `packages/core`, or `.` for the top level) and the command with its whitespace collapsed: the same figures, ranked by total wait.
 - The overlap of the waits: the agent time spent waiting, the wall-clock time in which at least one run waited, and the most runs queued at once.
 - The waits over 10 minutes, their count and total, and the commands that held the class's places while one of them went on, ranked by the time held inside those waits. Overlapping waits are merged first, so a run is counted once for the time it held a place.
@@ -440,7 +445,7 @@ Sizes come from APFS. `private` is what a delete gives back at once. `allocated`
 
 ### An external drive
 
-`wk run --scratch` checks that the volume with that UUID is mounted at `scratch.path`, before the wait and again right before the command starts, and gives the command its path as `WK_SCRATCH`. When the drive is missing, or an ordinary folder has its name, the command does not start and `wk run` exits 75. It never uses the internal disk instead. Any other fault of the ledger prints one line and runs the command without a claim. wk does not watch the drive while the command runs. If it is unplugged then, the command gets the write errors.
+`wk run --scratch` checks that the volume with that UUID is mounted at `scratch.path`, before the wait and again right before the command starts, and gives the command its path as `WK_SCRATCH`. Each time, it also creates, reads back and removes a small file in `scratch.path`, from a second `wk` process with a limit of 5 seconds. The volume check alone is not enough: macOS can report the volume and then hold or refuse every open until the app has permission for removable volumes. When the drive is missing, when an ordinary folder has its name, or when the test file fails or takes too long, the command does not start and `wk run` exits 75. For a permission error or a timeout, allow the app that started `wk` under System Settings > Privacy & Security > Files and Folders (Removable Volumes). macOS may be showing a prompt for it. `wk disk` runs the same test and reports `MISSING` or `UNUSABLE`; `wk disk check` answers only for disk space and does not test the drive. It never uses the internal disk instead. Any other fault of the ledger prints one line and runs the command without a claim. wk does not watch the drive while the command runs. If it is unplugged then, the command gets the write errors.
 
 ### Go back
 
