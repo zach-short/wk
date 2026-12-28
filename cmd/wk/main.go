@@ -200,7 +200,8 @@ errors.log; --json prints the same as one JSON document, and says for each class
 run would start now and which rule holds it back (new_run).
 wk stats reports from wk's own logs how the places and the warm creates performed between two
 local dates, both included (every date by default): per class and per command, the runs, nonzero
-exits, wait and run times; how the waits overlapped; the waits over 10 minutes and the commands
+exits, wait and run times, and CPU hours and mean cores where the log has them;
+how the waits overlapped; the waits over 10 minutes and the commands
 that held the places during them; commands issued again in the same directory within 10 minutes
 of the last one ending; missed.log by reason and the hook's deadline misses in errors.log; and
 each repository's warm creates in hook.log, from a pool slot or the template as the warm line
