@@ -1,6 +1,7 @@
 package disk
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,11 +41,18 @@ func (l *Ledger) Report(now time.Time) (Report, error) {
 	if s := l.cfg.Scratch; s.Path != "" {
 		r.Scratch = s.Path
 		if err := s.Check(); err != nil {
-			r.Scratch = "MISSING: " + err.Error()
+			r.Scratch = scratchFault(err)
 		}
 	}
 	r.Unfinished, err = l.unfinished()
 	return r, err
+}
+
+func scratchFault(err error) string {
+	if errors.Is(err, ErrScratchUnusable) {
+		return "UNUSABLE: " + err.Error()
+	}
+	return "MISSING: " + err.Error()
 }
 
 func (l *Ledger) unfinished() ([]string, error) {
