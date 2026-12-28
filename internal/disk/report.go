@@ -82,7 +82,7 @@ func (r Report) Text() string {
 	p("  reserved by %d jobs     %s", s.Live, mbText(s.ReservedMB))
 	p("  set aside              %s", mbText(s.SetAsideMB))
 	p("  for jobs outside wk    %s", mbText(s.OutsideMB))
-	p("  left for a new job     %s (stops under %s, opens again at %s)", mbText(s.HeadroomMB), mbText(s.FloorMB), mbText(s.ResumeMB))
+	p("  left for a new job     %s (its claim must fit above %s)", mbText(s.HeadroomMB), mbText(s.FloorMB))
 	p("scratch: %s", r.Scratch)
 	if r.WriteMBh > 0 {
 		p("written in the last %.1f h: %s an hour; at that rate the floor is %.1f h away", r.SampleSpan, mbText(r.WriteMBh),

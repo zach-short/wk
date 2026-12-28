@@ -121,8 +121,8 @@ func TestPhoneBuildStartsWhenOrdinaryJobsCannot(t *testing.T) {
 	t.Parallel()
 	l, v := testLedger(t, testConfig, 24000)
 	mustReserve(t, l, "heavy", 4000)
-	if st := mustRefuse(t, l, "heavy", 4000); st.SetAsideMB != 8000 || !st.Held {
-		t.Fatalf("state %+v, want 8000 MB set aside and the gate shut", st)
+	if st := mustRefuse(t, l, "heavy", 4000); st.SetAsideMB != 8000 {
+		t.Fatalf("state %+v, want 8000 MB set aside", st)
 	}
 	phone := mustReserve(t, l, "phone", 8000)
 	mustRefuse(t, l, "phone", 8000)
@@ -131,40 +131,6 @@ func TestPhoneBuildStartsWhenOrdinaryJobsCannot(t *testing.T) {
 	}
 	v.mb.Store(21000)
 	mustRefuse(t, l, "phone", 8000)
-}
-
-// TestGateDoesNotFlap moves free space up and down inside the band between the floor and
-// resume_mb. A gate with one threshold would start and stop jobs on every swing.
-func TestGateDoesNotFlap(t *testing.T) {
-	t.Parallel()
-	l, v := testLedger(t, "floor_mb = 10000\nresume_mb = 16000\ndefault_mb = 1000\n", 20000)
-	open, changes := true, 0
-	for _, mb := range []int{20000, 12000, 10900, 11200, 10800, 12500, 10900, 15900, 11000, 15999, 16000, 12000, 11500, 11000, 14000} {
-		v.mb.Store(int64(mb))
-		r, _, err := l.Reserve(Job{NeedMB: 1000, Workspace: "/work", Command: "job"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if ok := r != nil; ok != open {
-			open = ok
-			changes++
-		}
-		if err := r.Release(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if changes != 2 || !open {
-		t.Fatalf("the gate changed %d times and ended open=%v, want one shut and one open", changes, open)
-	}
-}
-
-func TestOutsizedJobDoesNotShutTheGate(t *testing.T) {
-	t.Parallel()
-	l, _ := testLedger(t, testConfig, 30000)
-	if st := mustRefuse(t, l, "heavy", 15000); st.Held {
-		t.Fatalf("a 15000 MB request shut the gate: %+v", st)
-	}
-	mustReserve(t, l, "heavy", 4000)
 }
 
 func TestReleasedAndDeadClaimsGiveTheSpaceBack(t *testing.T) {
@@ -209,9 +175,6 @@ func TestClaimOutlivesAKilledHolder(t *testing.T) {
 	mustRefuse(t, l, "heavy", 4000)
 	_ = child.Process.Kill()
 	_ = child.Wait()
-	if err := l.setHeld(false); err != nil {
-		t.Fatal(err)
-	}
 	mustReserve(t, l, "heavy", 4000)
 }
 
@@ -262,15 +225,15 @@ func TestHoldLastsAsLongAsItsProcess(t *testing.T) {
 func TestStatusChangesNothing(t *testing.T) {
 	t.Parallel()
 	l, _ := testLedger(t, testConfig, 12000)
-	if ok, st, _, err := l.Status("heavy", 4000); ok || err != nil || !st.Held {
+	if ok, st, _, err := l.Status("heavy", 4000); ok || err != nil || st.HeadroomMB != 2000 {
 		t.Fatalf("Status: %v %+v %v", ok, st, err)
 	}
-	if l.held() {
-		t.Fatal("a status read shut the gate")
+	if claims, err := filepath.Glob(filepath.Join(l.resDir(), "*")); err != nil || len(claims) != 0 {
+		t.Fatal("a status read claimed space")
 	}
 }
 
-func TestLoadRefusesABandThatFlaps(t *testing.T) {
+func TestLoadRefusesAnUnusableFile(t *testing.T) {
 	t.Parallel()
 	for name, text := range map[string]string{
 		"resume too low":     "floor_mb = 100\nresume_mb = 150\n[classes.heavy]\nreserve_mb = 51\n",
@@ -393,19 +356,10 @@ func TestSetChildNeverShortensTheRecord(t *testing.T) {
 	}
 }
 
-// TestFullDiskRefuses takes away the right to write, with the error a full disk gives, after the
-// gate had been open. Before the fix every job started without a claim then.
+// TestFullDiskRefuses takes the error a full disk gives, which must not let the job run unclaimed.
 func TestFullDiskRefuses(t *testing.T) {
 	t.Parallel()
-	l, v := testLedger(t, testConfig, 0)
-	v.mb.Store(0)
-	if err := os.MkdirAll(l.cfg.Dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// The gate reads as open, and writing the held file fails.
-	if err := os.Symlink(filepath.Join(l.cfg.Dir, "no", "such"), l.heldPath()); err != nil {
-		t.Fatal(err)
-	}
+	l, _ := testLedger(t, testConfig, 0)
 	mustRefuse(t, l, "heavy", 4000)
 	st := State{}
 	if err := l.fullIsRefusal(&os.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC}, &st); err != nil || !st.Full {

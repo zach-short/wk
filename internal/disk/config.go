@@ -93,8 +93,8 @@ func unknownKeys(md toml.MetaData) error {
 	return fmt.Errorf("unknown keys: %s", strings.Join(keys, ", "))
 }
 
-// validate also holds the rule that keeps the gate from flapping: at resume_mb every ordinary
-// class must fit above floor_mb, or the gate would open and shut again on the same job.
+// validate still refuses a low resume_mb, which has no effect here: wk 0.8.0 and older refuse such a
+// file and then run without any claim, and one of them may share this folder.
 func (c Config) validate() error {
 	for name, mb := range map[string]int{"floor_mb": c.FloorMB, "outside_mb": c.OutsideMB, "default_mb": c.DefaultMB,
 		"quiet_minutes": c.QuietMin, "go_cache.max_mb": c.GoCache.MaxMB} {
