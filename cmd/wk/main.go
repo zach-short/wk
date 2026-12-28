@@ -177,7 +177,8 @@ template or a pool slot. A gate whose slots-file entry sets cache = true is skip
 when it already passed on the same tree; WK_RUN_NO_CACHE=1 runs it anyway.
 With $WK_HOME/disk.toml, wk run also claims disk space before the command starts, and waits while
 the volume cannot hold every claim above floor_mb. --disk names the size in MB instead of the
-class's reserve_mb. --scratch gives the command the [scratch] volume as WK_SCRATCH, and exits 75
+class's reserve_mb. With $WK_HOME/cpu.conf, it also waits while one more run would take the load of
+the machine past max_load, and starts the command at the niceness that file names. --scratch gives the command the [scratch] volume as WK_SCRATCH, and exits 75
 without starting it when that volume is not mounted. --receipt writes one JSON object to <file>
 when the run ends, with class, held, started, cached, wait_seconds, run_seconds, exit and signal.
 A regular file already there is removed when the run begins.
@@ -193,7 +194,8 @@ wk disk drop is called. wk disk size prints a folder's logical, allocated and pr
 wk disk volume prints the value for scratch.volume_uuid.
 
 wk slots lists each class's places, waiters and last runs, and the last day of missed.log and
-errors.log; --json prints the same as one JSON document.
+errors.log; --json prints the same as one JSON document, and says for each class whether a new
+run would start now and which rule holds it back (new_run).
 wk stats reports from wk's own logs how the places and the warm creates performed between two
 local dates, both included (every date by default): per class and per command, the runs, nonzero
 exits, wait and run times; how the waits overlapped; the waits over 10 minutes and the commands

@@ -103,8 +103,9 @@ type cpuGate struct {
 // estimate from is there when a place comes free. The rest of the rule is read only by a pass that
 // has a place free for it: it costs too much for every waiter on every pass.
 type loadSeen struct {
-	now float64
-	err error
+	read bool
+	now  float64
+	err  error
 }
 
 func (g *cpuGate) observe() loadSeen {
@@ -113,6 +114,7 @@ func (g *cpuGate) observe() loadSeen {
 		return seen
 	}
 	if _, err := os.Lstat(filepath.Join(g.home, cpuFile)); err == nil {
+		seen.read = true
 		seen.now, seen.err = g.loadNow()
 	}
 	return seen
@@ -185,6 +187,10 @@ func (q queue) cpuBlocker(load loadSeen, st *waitState) blocker {
 		return ""
 	}
 	st.niceness = rule.niceness
+	// The file can appear after this pass looked at the load.
+	if !load.read {
+		load = q.cpu.observe()
+	}
 	if load.err != nil {
 		st.cpuErr = load.err
 		return ""

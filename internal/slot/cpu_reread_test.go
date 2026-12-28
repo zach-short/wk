@@ -105,6 +105,20 @@ func TestBlockedByNamesTheFirstRuleThatRefuses(t *testing.T) {
 	}
 }
 
+func TestCPUFileThatAppearsAfterTheLoadWasReadStillSeesTheLoad(t *testing.T) {
+	t.Parallel()
+	f := newCPUFixture(t, checkAndHeavy, "max_load = 5\n", "99")
+	rule := filepath.Join(f.home, cpuFile)
+	removeFile(t, rule)
+	q := testQueue(t, f.fixture, "check")
+	q.cpu = &cpuGate{home: f.home, machine: mustMachine(t, f.home), load: readsLoad(f.path("load")), now: time.Now}
+	before := q.cpu.observe()
+	writeFile(t, rule, "max_load = 5\n")
+	if got := q.blockedBy(before, 1, &waitState{holders: []record{{PID: 1}}}); got != blockedByCPU {
+		t.Fatalf("%q, want %q", got, blockedByCPU)
+	}
+}
+
 func TestCPUAWaiterItBlocksPollsOnceASecond(t *testing.T) {
 	t.Parallel()
 	f := newCPUFixture(t, checkAndHeavy, "max_load = 1\n", "99")
