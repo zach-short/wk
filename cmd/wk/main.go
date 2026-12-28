@@ -179,7 +179,8 @@ With $WK_HOME/disk.toml, wk run also claims disk space before the command starts
 the volume cannot hold every claim above floor_mb. --disk names the size in MB instead of the
 class's reserve_mb. --scratch gives the command the [scratch] volume as WK_SCRATCH, and exits 75
 without starting it when that volume is not mounted. --receipt writes one JSON object to <file>
-when the run ends, with class, held, started, cached, wait_seconds, run_seconds, exit and signal.
+when the run ends, with class, held, started, cached, wait_seconds, run_seconds, exit, signal, cpu_seconds and
+max_rss_mb.
 A regular file already there is removed when the run begins.
 
 wk disk prints the free space, the claims on it and whether a new job would start. wk disk plan

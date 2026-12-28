@@ -62,6 +62,8 @@ type RunRecord struct {
 	Command      string    `json:"command"`
 	Cached       bool      `json:"cached,omitempty"`
 	SavedSeconds float64   `json:"saved_seconds,omitempty"`
+	CPUSeconds   *float64  `json:"cpu_seconds,omitempty"`
+	MaxRSSMB     *int      `json:"max_rss_mb,omitempty"`
 }
 
 type LogSummary struct {
@@ -238,6 +240,15 @@ func (rr *RunRecord) set(key, value string) {
 		rr.Cached = value == "1"
 	case "saved":
 		rr.SavedSeconds = durationSeconds(value)
+	case "cpu":
+		if d, err := time.ParseDuration(value); err == nil {
+			s := d.Seconds()
+			rr.CPUSeconds = &s
+		}
+	case "rss":
+		if mb, err := strconv.Atoi(value); err == nil {
+			rr.MaxRSSMB = &mb
+		}
 	}
 }
 
