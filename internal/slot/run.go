@@ -427,7 +427,7 @@ func (r *runner) sayWaiting(q queue, st waitState) {
 		return
 	}
 	if st.ahead > 0 && st.free > 0 {
-		r.say("waiting for a %s place: places are free; %s ahead of this run, waiting for disk, memory or CPU",
+		r.say("waiting for a %s place: places are free; %s ahead of this run",
 			q.class, plural(st.ahead, "earlier run"))
 		return
 	}

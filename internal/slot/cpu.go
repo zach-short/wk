@@ -172,9 +172,8 @@ type cpuState struct {
 	maxLoad   float64
 }
 
-// cpuBlocker lets a class with nothing running start its first waiter whatever the load, so work
-// outside wk cannot stop every run. A later waiter needs room for the earlier ones too, or it
-// could take the room before they look again.
+// cpuBlocker lets a class with nothing running start a run whatever the load, so work outside wk
+// cannot stop every run. The class's admit lock lets only one pass at a time take that exception.
 func (q queue) cpuBlocker(r cpuReading, st *waitState) blocker {
 	if r.rule == nil {
 		return ""
@@ -183,18 +182,13 @@ func (q queue) cpuBlocker(r cpuReading, st *waitState) blocker {
 		st.cpuErr = r.err
 		return ""
 	}
-	if len(st.holders) == 0 && st.ahead == 0 {
+	if len(st.holders) == 0 {
 		return ""
 	}
 	own := r.rule.coresOf(q.class)
 	held := r.otherClasses + float64(len(st.holders))*own
-	base := max(r.loadNow, held)
-	switch {
-	case base+own*float64(st.ahead+1) <= r.rule.maxLoad:
+	if max(r.loadNow, held)+own <= r.rule.maxLoad {
 		return ""
-	case base+own <= r.rule.maxLoad:
-		st.cpuState = cpuState{cpuLow: true}
-		return blockedByQueue
 	}
 	st.cpuState = cpuState{cpuLow: true, loadNow: r.loadNow, coresHeld: held, coresOwn: own, maxLoad: r.rule.maxLoad}
 	return blockedByCPU

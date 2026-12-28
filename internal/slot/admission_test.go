@@ -20,7 +20,7 @@ func TestQueryAgreesWithAdmission(t *testing.T) {
 		{name: "idle under outside load", class: "check", load: "99", mem: "500"},
 		{name: "place", class: "heavy", load: "0", mem: "500", hold: []string{"heavy"}, want: blockedByPlace},
 		{name: "queue for places", class: "check", load: "0", mem: "500", waiters: 3, want: blockedByQueue},
-		{name: "queue for cores", class: "check", load: "0", mem: "500", hold: []string{"check", "heavy"}, waiters: 1, want: blockedByQueue},
+		{name: "room for one behind a waiter", class: "check", load: "0", mem: "500", hold: []string{"check", "heavy"}, waiters: 1},
 		{name: "cpu by load", class: "check", load: "99", mem: "500", hold: []string{"check"}, want: blockedByCPU},
 		{name: "cpu by another class", class: "check", load: "0", mem: "500", hold: []string{"check", "check", "heavy"}, want: blockedByCPU},
 		{name: "memory", class: "check", load: "0", mem: "50", want: blockedByMemory},

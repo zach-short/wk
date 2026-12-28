@@ -120,49 +120,6 @@ func TestCPUAWaiterStartsSoonAfterTheLoadDrops(t *testing.T) {
 	holder.waitCode(0)
 }
 
-func TestCPUKeepsTheOrderOfAClass(t *testing.T) {
-	t.Parallel()
-	f := newCPUFixture(t, checkAndHeavy, "max_load = 1\n", "0")
-	holder, release := f.hold("check", "h")
-	order := f.path("order")
-	var waiters []*proc
-	for i := 1; i <= 4; i++ {
-		waiters = append(waiters, start(t, f.spec("check"), orderedCmd(order, strconv.Itoa(i))...))
-		eventually(t, "ticket "+strconv.Itoa(i), func() bool { return len(f.tickets("check")) == i })
-	}
-	release()
-	holder.waitCode(0)
-	for _, w := range waiters {
-		w.waitCode(0)
-	}
-	if got := readFile(t, order); got != "1\n2\n3\n4\n" {
-		t.Fatalf("start order %q", got)
-	}
-}
-
-func TestCPUALaterWaiterDoesNotTakeTheRoomOfAnEarlierOne(t *testing.T) {
-	t.Parallel()
-	f := newCPUFixture(t, checkAndHeavy, "max_load = 2\n", "0")
-	holder, release := f.hold("check", "h")
-	q := testQueue(t, f.fixture, "check")
-	q.cpu = &cpuGate{home: f.home, machine: mustMachine(t, f.home), load: readsLoad(f.path("load")), now: time.Now}
-	first, _ := q.enqueue(record{PID: 1})
-	second, _ := q.enqueue(record{PID: 2})
-	defer first.cancel()
-	defer second.cancel()
-	p, st, err := q.tryAdmit(second, record{PID: 2})
-	if err != nil || p != nil || st.maxLoad != 0 || !st.cpuLow {
-		t.Fatalf("second with room for one: place %v, state %+v, %v; want a wait for the order", p, st.cpuState, err)
-	}
-	p, _, err = q.tryAdmit(first, record{PID: 1})
-	if err != nil || p == nil {
-		t.Fatalf("first with room for one: place %v, %v; want a place", p, err)
-	}
-	_ = p.release()
-	release()
-	holder.waitCode(0)
-}
-
 func TestCPUOtherClassReadingNeverHoldsAnAdmissionBack(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, capacityOne)
@@ -205,7 +162,7 @@ func TestCPUFreePlacesMessageNamesTheRunsAhead(t *testing.T) {
 	head := start(t, s, "true")
 	wantStderr(t, head, "50 MB free, under slots.min_free_mb 100")
 	behind := start(t, s, "true")
-	wantStderr(t, behind, "wk run: waiting for a check place: places are free; 1 earlier run ahead of this run, waiting for disk, memory or CPU\n")
+	wantStderr(t, behind, "wk run: waiting for a check place: places are free; 1 earlier run ahead of this run\n")
 	writeFile(t, f.path("mem"), "500")
 	head.waitCode(0)
 	behind.waitCode(0)
@@ -289,7 +246,7 @@ func TestCPUNicenessReachesAGrandchild(t *testing.T) {
 	t.Parallel()
 	own := niceOf(t, exec.Command("sh", "-c", "ps -o nice= -p $$"))
 	for file, want := range map[string]int{
-		"max_load = 1000\nniceness = 19\n": 19,
+		"max_load = 1000\nniceness = 19\n": max(own, 19),
 		"max_load = 1000\nniceness = 1\n":  max(own, 1),
 		"max_load = 1000\n":                own,
 	} {

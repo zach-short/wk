@@ -323,7 +323,7 @@ niceness = 10      # optional, 0 to 19: the priority the command starts at
 cores = 2          # optional per class, above 0: cores one run is expected to use; 1 when absent
 ```
 
-A waiter takes a place only when `max(load now, cores held by every class) + its own cores` is at or under `max_load`. Cores held is the sum of `cores` over every place held in any class. A class with no place held always starts its first waiter, so work outside wk cannot stop every run. A later waiter also needs room for the waiters ahead of it. The rule is read after the place and order checks and before memory and disk.
+A waiter takes a place only when `max(load now, cores held by every class) + its own cores` is at or under `max_load`. Cores held is the sum of `cores` over every place held in any class. A class with no place held always starts one run, so work outside wk cannot stop every run, and neither can a first waiter that cannot start for its own reason. Waiters within reach of a place may start out of arrival order, as under `slots.min_free_mb`: each needs room for its own cores only. The rule is read after the place and order checks and before memory and disk.
 
 `load now` comes from the 1-minute load average, which lags by about a minute. wk keeps two readings in `load.last` in the slots directory and works out the current value from one that is 15 to 60 s old: `(L2 - L1*e^(-dt/60)) / (1 - e^(-dt/60))`, never under 0. With no such reading it uses the plain average. It is an estimate: the kernel counts the threads only every 5 s, so wk averages over at least 15 s.
 
@@ -331,7 +331,7 @@ The limit is not exact. Runs of two classes are admitted under different locks, 
 
 ```
 wk run: waiting for a check place: load 22.4 now, 12 cores held by wk runs, 2 more for this run would pass max_load 20 (cpu.conf)
-wk run: waiting for a check place: places are free; 2 earlier runs ahead of this run, waiting for disk, memory or CPU
+wk run: waiting for a check place: places are free; 2 earlier runs ahead of this run
 ```
 
 `niceness` applies to a run that holds a place. The command and everything it starts have it from the first instruction. wk never raises a priority.
