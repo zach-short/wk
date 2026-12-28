@@ -189,7 +189,7 @@ A relative `<file>` is relative to the working directory. A regular file already
 
 `wk slots` lists each class with its capacity, the holder of each place, the waiters in queue order and the last five runs, then the count and the newest line of `missed.log` and `errors.log` from the last 24 hours. `wk slots --json` prints the same as one JSON document. It reads the places without taking one.
 
-Each class in that document also has `new_run`, which answers for a new run from a checkout that holds no place: `{"starts_now": true}`, or `{"starts_now": false, "blocked_by": "cpu"}`. `blocked_by` is `place` (every place is held), `queue` (earlier waiters come first), `cpu` (see "The CPU rule"), `memory` (`slots.min_free_mb`) or `disk` (`disk.toml`), and names the first rule in admission order that refuses. It is the same code that admits a run. It claims no place, ticket or disk space and keeps no load reading; its disk reading drops the claims of dead runs, as `wk disk status` does. The answer is true for the instant it was read.
+Each class in that document also has `new_run`, which answers for a new run from a checkout that holds no place: `{"starts_now": true}`, or `{"starts_now": false, "blocked_by": "cpu"}`. `blocked_by` is `place` (every place is held), `queue` (earlier waiters come first), `cpu` (see "The CPU rule"), `memory` (`slots.min_free_mb`) or `disk` (`disk.toml`), and names the first rule in admission order that refuses. It is the same code that admits a run. It claims no place, ticket or disk space, keeps no load reading and creates no file; its disk reading drops the claims of dead runs, as `wk disk status` does. The answer is true for the instant it was read.
 
 ### How the places performed
 
@@ -328,7 +328,7 @@ niceness = 10      # optional, 0 to 19: the priority the command starts at
 cores = 2          # optional per class, above 0: cores one run is expected to use; 1 when absent
 ```
 
-A waiter takes a place only when `max(load now, cores held by every class) + its own cores` is at or under `max_load`. Cores held is the sum of `cores` over every place held in any class. A class with no place held always starts its first waiter, so work outside wk cannot stop every run. A later waiter also needs room for the waiters ahead of it. The rule is read after the place and order checks and before memory and disk.
+A waiter takes a place only when `max(load now, cores held by every class) + its own cores` is at or under `max_load`. Cores held is the sum of `cores` over every place held in any class. Other classes are read from their place files without a lock: a record counts while the process that wrote it is alive. A class with no place held always starts one run, so work outside wk cannot stop every run, and neither can a first waiter that cannot start for its own reason. Waiters within reach of a place may start out of arrival order, as under `slots.min_free_mb`: each needs room for its own cores only. The rule is read after the place and order checks and before memory and disk.
 
 `load now` comes from the 1-minute load average, which lags by about a minute. wk keeps two readings in `load.last` in the slots directory and works out the current value from one that is 15 to 60 s old: `(L2 - L1*e^(-dt/60)) / (1 - e^(-dt/60))`, never under 0. With no such reading it uses the plain average. It is an estimate: the kernel counts the threads only every 5 s, so wk averages over at least 15 s.
 
@@ -336,12 +336,12 @@ The limit is not exact. Runs of two classes are admitted under different locks, 
 
 ```
 wk run: waiting for a check place: load 22.4 now, 12 cores held by wk runs, 2 more for this run would pass max_load 20 (cpu.conf)
-wk run: waiting for a check place: places are free; 2 earlier runs ahead of this run, waiting for disk, memory or CPU
+wk run: waiting for a check place: places are free; 2 earlier runs ahead of this run
 ```
 
 `niceness` applies to a run that holds a place. The command and everything it starts have it from the first instruction. wk never raises a priority.
 
-A waiting run reads `cpu.conf` again on each pass. If the file has an unknown key, names a class that `machine.toml` lacks or has a bad value, no part of it applies: `wk run` says so once and writes a line to `errors.log`, and `wk slots` shows it (`cpu_error` in JSON). If the load or the places of another class cannot be read, the run is admitted.
+A waiting run reads `cpu.conf` again on each pass in which a place is free for it. If the file has an unknown key, names a class that `machine.toml` lacks or has a bad value, no part of it applies: `wk run` says so once and writes a line to `errors.log`, and `wk slots` shows it (`cpu_error` in JSON). If the load or the places of another class cannot be read, the run is admitted.
 
 ### Skip a gate that already passed
 

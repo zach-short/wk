@@ -359,7 +359,9 @@ func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*p
 			return nil, nil, err
 		}
 		r.noteFault(r.slotsDir, "checkout limits", st.limitsErr, &r.limitsSaid)
-		r.noteFault(r.slotsDir, "cpu rule", st.cpuRuleErr, &r.cpuSaid)
+		if st.cpuChecked {
+			r.noteFault(r.slotsDir, "cpu rule", st.cpuRuleErr, &r.cpuSaid)
+		}
 		r.notePass(q, st, pass, p != nil)
 		if p != nil {
 			r.niceness = st.niceness
@@ -428,7 +430,7 @@ func (r *runner) sayWaiting(q queue, st waitState) {
 		return
 	}
 	if st.ahead > 0 && st.free > 0 {
-		r.say("waiting for a %s place: places are free; %s ahead of this run, waiting for disk, memory or CPU",
+		r.say("waiting for a %s place: places are free; %s ahead of this run",
 			q.class, plural(st.ahead, "earlier run"))
 		return
 	}
@@ -597,6 +599,8 @@ func (r *runner) release() {
 		r.warn("disk claim not given back: " + err.Error())
 	}
 	if r.held != nil {
+		// Another class counts a record whose writer lives, and wk run lives on for a while.
+		_ = os.Truncate(r.held.path, 0)
 		_ = r.held.release()
 		r.held = nil
 	}

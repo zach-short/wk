@@ -1,6 +1,7 @@
 package slot
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"golang.org/x/sys/unix"
+
+	"github.com/zach-short/wk/internal/disk"
 )
 
 // cpuFile has the same constraint on its name as checkoutLimitsFile.
@@ -96,31 +99,23 @@ type cpuGate struct {
 	record bool
 }
 
-// cpuReading is what one pass knows about the CPU before it takes its class's lock.
-type cpuReading struct {
-	rule         *cpuRule
-	ruleErr      error
-	err          error
-	loadNow      float64
-	otherClasses float64
+// loadSeen is the load one pass read. Every pass reads it, so that a reading old enough to
+// estimate from is there when a place comes free. The rest of the rule is read only by a pass that
+// has a place free for it: it costs too much for every waiter on every pass.
+type loadSeen struct {
+	now float64
+	err error
 }
 
-// read must run while the caller holds no admit.lock: it takes the other classes' locks one at a
-// time, and two classes that each held their own would wait for each other for ever.
-func (g *cpuGate) read(class string) cpuReading {
-	var r cpuReading
+func (g *cpuGate) observe() loadSeen {
+	var seen loadSeen
 	if g == nil {
-		return r
+		return seen
 	}
-	r.rule, r.ruleErr = loadCPURule(g.home, g.machine)
-	if r.rule == nil {
-		return r
+	if _, err := os.Lstat(filepath.Join(g.home, cpuFile)); err == nil {
+		seen.now, seen.err = g.loadNow()
 	}
-	if r.loadNow, r.err = g.loadNow(); r.err != nil {
-		return r
-	}
-	r.otherClasses, r.err = g.coresHeldOutside(class, r.rule)
-	return r
+	return seen
 }
 
 func (g *cpuGate) coresHeldOutside(class string, rule *cpuRule) (float64, error) {
@@ -129,7 +124,7 @@ func (g *cpuGate) coresHeldOutside(class string, rule *cpuRule) (float64, error)
 		if name == class {
 			continue
 		}
-		holders, err := newQueue(g.machine, name, nil).readHolders()
+		holders, err := newQueue(g.machine, name, nil).recordedHolders()
 		if err != nil {
 			return 0, err
 		}
@@ -138,29 +133,35 @@ func (g *cpuGate) coresHeldOutside(class string, rule *cpuRule) (float64, error)
 	return cores, nil
 }
 
-// readHolders reads the places under the class's admit lock, so its probe never makes a place
-// look held to a run that is being admitted.
-func (q queue) readHolders() (holders []record, err error) {
-	if _, err := os.Stat(q.dir); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+// recordedHolders takes and probes no lock, so a stopped or hung run of this class holds nobody
+// else up. It goes by the place files, which can be a write behind the locks.
+func (q queue) recordedHolders() ([]record, error) {
+	indices, err := q.placeIndices()
+	if err != nil {
+		return nil, err
 	}
-	err = q.withAdmit(func() error {
-		indices, err := q.placeIndices()
+	var holders []record
+	for _, i := range indices {
+		data, err := os.ReadFile(q.placePath(i))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
-			return err
+			return nil, err
 		}
-		for _, i := range indices {
-			held, err := heldElsewhere(q.placePath(i))
-			if err != nil {
-				return err
-			}
-			if held {
-				holders = append(holders, readHolder(q.placePath(i)))
-			}
+		var rec record
+		// A file read half-written counts as nothing for this one pass.
+		if json.Unmarshal(data, &rec) == nil && rec.writerAlive() {
+			holders = append(holders, rec)
 		}
-		return nil
-	})
-	return holders, err
+	}
+	return holders, nil
+}
+
+// writerAlive is false for a pid that was given again to a process younger than the record.
+func (rec record) writerAlive() bool {
+	owner, ok := disk.OwnerOf(rec.PID)
+	return ok && !owner.Start.After(rec.Start)
 }
 
 // cpuState is what a waiter prints when the CPU rule holds it back.
@@ -172,31 +173,36 @@ type cpuState struct {
 	maxLoad   float64
 }
 
-// cpuBlocker lets a class with nothing running start its first waiter whatever the load, so work
-// outside wk cannot stop every run. A later waiter needs room for the earlier ones too, or it
-// could take the room before they look again.
-func (q queue) cpuBlocker(r cpuReading, st *waitState) blocker {
-	if r.rule == nil {
+// cpuBlocker lets a class with nothing running start a run whatever the load, so work outside wk
+// cannot stop every run. The class's admit lock lets only one pass at a time take that exception.
+func (q queue) cpuBlocker(load loadSeen, st *waitState) blocker {
+	if q.cpu == nil {
 		return ""
 	}
-	if r.err != nil {
-		st.cpuErr = r.err
+	rule, err := loadCPURule(q.cpu.home, q.cpu.machine)
+	st.cpuChecked, st.cpuRuleErr = true, err
+	if rule == nil {
 		return ""
 	}
-	if len(st.holders) == 0 && st.ahead == 0 {
+	st.niceness = rule.niceness
+	if load.err != nil {
+		st.cpuErr = load.err
 		return ""
 	}
-	own := r.rule.coresOf(q.class)
-	held := r.otherClasses + float64(len(st.holders))*own
-	base := max(r.loadNow, held)
-	switch {
-	case base+own*float64(st.ahead+1) <= r.rule.maxLoad:
+	if len(st.holders) == 0 {
 		return ""
-	case base+own <= r.rule.maxLoad:
-		st.cpuState = cpuState{cpuLow: true}
-		return blockedByQueue
 	}
-	st.cpuState = cpuState{cpuLow: true, loadNow: r.loadNow, coresHeld: held, coresOwn: own, maxLoad: r.rule.maxLoad}
+	others, err := q.cpu.coresHeldOutside(q.class, rule)
+	if err != nil {
+		st.cpuErr = err
+		return ""
+	}
+	own := rule.coresOf(q.class)
+	held := others + float64(len(st.holders))*own
+	if max(load.now, held)+own <= rule.maxLoad {
+		return ""
+	}
+	st.cpuState = cpuState{cpuLow: true, loadNow: load.now, coresHeld: held, coresOwn: own, maxLoad: rule.maxLoad}
 	return blockedByCPU
 }
 
