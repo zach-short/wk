@@ -99,29 +99,23 @@ type cpuGate struct {
 	record bool
 }
 
-// cpuReading is what one pass knows about the CPU before it takes its class's lock.
-type cpuReading struct {
-	rule         *cpuRule
-	ruleErr      error
-	err          error
-	loadNow      float64
-	otherClasses float64
+// loadSeen is the load one pass read. Every pass reads it, so that a reading old enough to
+// estimate from is there when a place comes free. The rest of the rule is read only by a pass that
+// has a place free for it: it costs too much for every waiter on every pass.
+type loadSeen struct {
+	now float64
+	err error
 }
 
-func (g *cpuGate) read(class string) cpuReading {
-	var r cpuReading
+func (g *cpuGate) observe() loadSeen {
+	var seen loadSeen
 	if g == nil {
-		return r
+		return seen
 	}
-	r.rule, r.ruleErr = loadCPURule(g.home, g.machine)
-	if r.rule == nil {
-		return r
+	if _, err := os.Lstat(filepath.Join(g.home, cpuFile)); err == nil {
+		seen.now, seen.err = g.loadNow()
 	}
-	if r.loadNow, r.err = g.loadNow(); r.err != nil {
-		return r
-	}
-	r.otherClasses, r.err = g.coresHeldOutside(class, r.rule)
-	return r
+	return seen
 }
 
 func (g *cpuGate) coresHeldOutside(class string, rule *cpuRule) (float64, error) {
@@ -181,23 +175,34 @@ type cpuState struct {
 
 // cpuBlocker lets a class with nothing running start a run whatever the load, so work outside wk
 // cannot stop every run. The class's admit lock lets only one pass at a time take that exception.
-func (q queue) cpuBlocker(r cpuReading, st *waitState) blocker {
-	if r.rule == nil {
+func (q queue) cpuBlocker(load loadSeen, st *waitState) blocker {
+	if q.cpu == nil {
 		return ""
 	}
-	if r.err != nil {
-		st.cpuErr = r.err
+	rule, err := loadCPURule(q.cpu.home, q.cpu.machine)
+	st.cpuChecked, st.cpuRuleErr = true, err
+	if rule == nil {
+		return ""
+	}
+	st.niceness = rule.niceness
+	if load.err != nil {
+		st.cpuErr = load.err
 		return ""
 	}
 	if len(st.holders) == 0 {
 		return ""
 	}
-	own := r.rule.coresOf(q.class)
-	held := r.otherClasses + float64(len(st.holders))*own
-	if max(r.loadNow, held)+own <= r.rule.maxLoad {
+	others, err := q.cpu.coresHeldOutside(q.class, rule)
+	if err != nil {
+		st.cpuErr = err
 		return ""
 	}
-	st.cpuState = cpuState{cpuLow: true, loadNow: r.loadNow, coresHeld: held, coresOwn: own, maxLoad: r.rule.maxLoad}
+	own := rule.coresOf(q.class)
+	held := others + float64(len(st.holders))*own
+	if max(load.now, held)+own <= rule.maxLoad {
+		return ""
+	}
+	st.cpuState = cpuState{cpuLow: true, loadNow: load.now, coresHeld: held, coresOwn: own, maxLoad: rule.maxLoad}
 	return blockedByCPU
 }
 

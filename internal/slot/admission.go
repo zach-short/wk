@@ -32,8 +32,8 @@ type probes struct {
 
 // admission answers for a new run from a checkout that holds nothing and waits for nothing. It
 // claims nothing.
-func (q queue) admission(cpu cpuReading, free int, st waitState, diskBlocks func(string) bool) Admission {
-	b := q.blockedBy(cpu, free, &st)
+func (q queue) admission(load loadSeen, free int, st waitState, diskBlocks func(string) bool) Admission {
+	b := q.blockedBy(load, free, &st)
 	if b == "" && diskBlocks(q.class) {
 		b = blockedByDisk
 	}

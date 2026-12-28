@@ -113,14 +113,15 @@ func readStatus(home string, p probes) (Status, error) {
 
 func readClass(m Machine, name string, now time.Time, p probes, disk func(string) bool) (ClassStatus, error) {
 	q := newQueue(m, name, p.memFree)
+	q.cpu = &p.cpu
 	cs := ClassStatus{Name: name, Capacity: q.capacity, Places: make([]PlaceStatus, q.capacity), Waiters: []Occupant{},
 		OnePerCheckout: q.onePerCheckout}
 	for i := range cs.Places {
 		cs.Places[i].Index = i
 	}
-	cpu := p.cpu.read(name)
+	load := p.cpu.observe()
 	if _, err := os.Stat(q.dir); errors.Is(err, fs.ErrNotExist) {
-		cs.NewRun = q.admission(cpu, q.capacity, waitState{}, disk)
+		cs.NewRun = q.admission(load, q.capacity, waitState{}, disk)
 		return cs, nil
 	}
 	read := func() error {
@@ -128,7 +129,7 @@ func readClass(m Machine, name string, now time.Time, p probes, disk func(string
 			return err
 		}
 		holders, waiters := q.records(cs)
-		cs.NewRun = q.admission(cpu, q.capacity-len(holders), waitState{holders: holders, standing: q.standing("", holders, waiters)}, disk)
+		cs.NewRun = q.admission(load, q.capacity-len(holders), waitState{holders: holders, standing: q.standing("", holders, waiters)}, disk)
 		return nil
 	}
 	// No run has asked for a place where there is no admit.lock, and taking it would create it.

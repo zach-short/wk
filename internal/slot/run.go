@@ -358,7 +358,9 @@ func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*p
 			return nil, nil, err
 		}
 		r.noteFault(r.slotsDir, "checkout limits", st.limitsErr, &r.limitsSaid)
-		r.noteFault(r.slotsDir, "cpu rule", st.cpuRuleErr, &r.cpuSaid)
+		if st.cpuChecked {
+			r.noteFault(r.slotsDir, "cpu rule", st.cpuRuleErr, &r.cpuSaid)
+		}
 		r.notePass(q, st, pass, p != nil)
 		if p != nil {
 			r.niceness = st.niceness

@@ -336,7 +336,7 @@ wk run: waiting for a check place: places are free; 2 earlier runs ahead of this
 
 `niceness` applies to a run that holds a place. The command and everything it starts have it from the first instruction. wk never raises a priority.
 
-A waiting run reads `cpu.conf` again on each pass. If the file has an unknown key, names a class that `machine.toml` lacks or has a bad value, no part of it applies: `wk run` says so once and writes a line to `errors.log`, and `wk slots` shows it (`cpu_error` in JSON). If the load or the places of another class cannot be read, the run is admitted.
+A waiting run reads `cpu.conf` again on each pass in which a place is free for it. If the file has an unknown key, names a class that `machine.toml` lacks or has a bad value, no part of it applies: `wk run` says so once and writes a line to `errors.log`, and `wk slots` shows it (`cpu_error` in JSON). If the load or the places of another class cannot be read, the run is admitted.
 
 ### Skip a gate that already passed
 
