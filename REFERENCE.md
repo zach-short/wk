@@ -394,13 +394,13 @@ volume_uuid = "..."                # from: wk disk volume /Volumes/scratch
 
 The space left for a new job is the free space, less every live claim, `outside_mb`, and what the `set_aside` classes have not claimed yet. A job starts when its own claim fits in that space above `floor_mb`. The answer is for that job only: one job that does not fit does not stop a smaller one. A `set_aside` class ignores `outside_mb` and its own set-aside, and still stops at `floor_mb`. In the example a heavy job needs 31 GiB free while no other job runs, and the phone build needs 18.
 
-`resume_mb` has no effect. wk 0.8.0 and older used it: after one refusal they shut the gate for every ordinary job until that much was left. wk still refuses a file in which `resume_mb` is under `floor_mb` plus the largest ordinary claim, because those versions refuse it and then run without any claim. They may run beside this one on the same folder. The `held` file they write there has no effect on this version, and in `wk disk --json` the field `held` is always `false`.
+`resume_mb` has no effect. wk 0.8.0 and older used it: after they refused a job of ordinary size they shut the gate for every ordinary job until that much was left. wk still refuses a file in which `resume_mb` is under `floor_mb` plus the largest ordinary claim, because those versions refuse it and then run without any claim. They may run beside this one on the same folder. The `held` file they write there has no effect on this version, and in `wk disk --json` the field `held` is always `false`.
 
 A claim counts in full until its job ends, because wk cannot tell how much of it the job has written. It ends when the job ends. If `wk run` is killed and its command lives on, the claim stays until the command ends too. Both are matched by process id and start time, so a new process with an old id keeps nothing alive. A process that outlives both is not counted. wk never pauses or stops a running job: a job that writes more than it claimed is held only by `outside_mb` and the floor. On a disk with no space left to write a claim, jobs wait.
 
 A `wk run` inside another one draws on the outer claim first and asks the gate for the rest. The only inner job of an outer one starts even when the gate refuses, because the outer job waits for it.
 
-Two things can make a job wait long. A large job can be passed by smaller ones: a waiting job holds no disk space, so as long as running jobs keep the space under its claim, it waits, with no time limit. wk does not stop the small jobs to make room for it. In the default `fifo` order, a waiting job also keeps one place of its class, so later jobs of the class wait behind it unless another place is free. A job with a `--disk` size larger than the volume is refused with exit 75.
+Two things can make a job wait long. A large job can be passed by smaller ones: a waiting job holds no disk space, so as long as running jobs keep the space under its claim, it waits, with no time limit unless `slots.max_wait_seconds` is set. wk does not stop the small jobs to make room for it. In the default `fifo` order, a waiting job also keeps one place of its class, so later jobs of the class wait behind it unless another place is free. A job with a `--disk` size larger than the volume is refused with exit 75.
 
 ```bash
 wk disk                                    # free space, claims, and whether a new job starts
@@ -444,7 +444,7 @@ Sizes come from APFS. `private` is what a delete gives back at once. `allocated`
 
 ### Go back
 
-Delete `~/.wk/disk.toml` and `wk run` admits by slots alone, from the next job on. The ledger, the plans and the journals are in `~/.wk/disk/` and nothing else reads them. Versions before this one ignore the file.
+Delete `~/.wk/disk.toml` and `wk run` admits by slots alone, from the next job on. The ledger, the plans and the journals are in `~/.wk/disk/` and nothing else reads them. wk 0.3.5 and older ignore the file.
 
 ## Path leases
 
