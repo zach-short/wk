@@ -1,6 +1,7 @@
 package disk
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -75,7 +76,7 @@ func TestScratchProbeTimesOut(t *testing.T) {
 		return cmd, nil
 	}}
 	start := time.Now()
-	err := p.probe("unused")
+	err := p.probe(context.Background(), "unused")
 	if !errors.Is(err, ErrScratchUnusable) || !strings.Contains(err.Error(), "may be showing a prompt") {
 		t.Fatalf("%v", err)
 	}
@@ -91,7 +92,7 @@ func TestScratchProbeDoesNotWaitForASurvivor(t *testing.T) {
 	p := prober{limit: time.Second, reap: 200 * time.Millisecond,
 		command: shell(`/usr/bin/perl -e 'setpgrp(0, 0); sleep 8' & wait`)}
 	start := time.Now()
-	if err := p.probe("unused"); !errors.Is(err, ErrScratchUnusable) {
+	if err := p.probe(context.Background(), "unused"); !errors.Is(err, ErrScratchUnusable) {
 		t.Fatalf("%v", err)
 	}
 	if took := time.Since(start); took > 5*time.Second {
