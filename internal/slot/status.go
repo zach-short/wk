@@ -123,14 +123,20 @@ func readClass(m Machine, name string, now time.Time, p probes, disk func(string
 		cs.NewRun = q.admission(cpu, q.capacity, waitState{}, disk)
 		return cs, nil
 	}
-	err := q.withAdmit(func() error {
+	read := func() error {
 		if err := q.fill(&cs, now); err != nil {
 			return err
 		}
 		holders, waiters := q.records(cs)
 		cs.NewRun = q.admission(cpu, q.capacity-len(holders), waitState{holders: holders, standing: q.standing("", holders, waiters)}, disk)
 		return nil
-	})
+	}
+	// No run has asked for a place where there is no admit.lock, and taking it would create it.
+	locked := q.withAdmit
+	if _, err := os.Stat(q.admitPath()); errors.Is(err, fs.ErrNotExist) {
+		locked = func(fn func() error) error { return fn() }
+	}
+	err := locked(read)
 	return cs, err
 }
 

@@ -187,8 +187,16 @@ func (l *Ledger) admit(rec Record, live []Record, st *State) (bool, error) {
 	return ok, nil
 }
 
-// Status reads the gate for a request without claiming anything.
+// Status reads the gate for a request without claiming or creating anything. A ledger that was
+// never written has no claims, so it is read without the lock that would create it.
 func (l *Ledger) Status(class string, need int) (ok bool, st State, live []Record, err error) {
+	if _, err := os.Stat(l.resDir()); errors.Is(err, fs.ErrNotExist) {
+		freeMB, err := l.free()
+		if err == nil {
+			ok, st = decide(l.cfg, class, need, freeMB, nil)
+		}
+		return ok, st, nil, err
+	}
 	err = l.withLock(func() error {
 		if live, err = l.sweep(); err != nil {
 			return err
