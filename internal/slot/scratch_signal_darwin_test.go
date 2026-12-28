@@ -150,7 +150,7 @@ func openTerminal(t *testing.T) (keyboard, screen *os.File) {
 	t.Cleanup(func() { _ = keyboard.Close() })
 	var name [128]byte
 	for _, req := range []uint{unix.TIOCPTYGRANT, unix.TIOCPTYUNLK, unix.TIOCPTYGNAME} {
-		_, _, errno := unix.Syscall(unix.SYS_IOCTL, keyboard.Fd(), uintptr(req), uintptr(unsafe.Pointer(&name[0])))
+		_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, keyboard.Fd(), uintptr(req), uintptr(unsafe.Pointer(&name[0])))
 		if errno != 0 {
 			t.Fatal(errno)
 		}
