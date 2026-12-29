@@ -351,7 +351,7 @@ A waiting run reads `cpu.conf` again on each pass in which a place is free for i
 
 ### What a run owns
 
-`wk run` follows the processes its command starts. One belongs to the run when it was seen as a child of one that already did, or when it carries the run's mark in `WK_RUN_TREE` and either lost its parent or sits in the session of `wk run` under no process that is older than the run or shows no mark. So a worker that a server started for the run stays the server's, unless the server also gave it up to macOS as an orphan with the run's environment. The first way looks 0.1 s after the start and then each second. macOS hides the environment of its own programs, such as `sh` and `sleep`, so such a program that loses its parent between two looks is missed: it keeps running, `--reap` does not end it and nothing names it. A process that a debugger has attached to is not taken as a child, because macOS shows the debugger as its parent.
+`wk run` follows the processes its command starts. One belongs to the run when it was seen as a child of one that already did, or when it lost its parent and carries the run's mark in `WK_RUN_TREE`. The mark alone claims nothing that still has a parent, so a worker that a server started for the run stays the server's. It counts as the run's only when the server also gave it up to macOS as an orphan with the run's environment. The first way looks 0.1 s after the start and then each second. An orphan that no look saw and that shows no mark is missed, with what runs under it: it keeps running, `--reap` does not end it and nothing names it. macOS hides the environment of its own programs, such as `sh` and `sleep`, and a program can overwrite its own. A process that a debugger has attached to is not taken as a child, because macOS shows the debugger as its parent.
 
 | The run | What wk does with processes still there |
 |---|---|
@@ -363,7 +363,7 @@ wk signals only processes that belong to the run by these rules. Each signal fol
 
 A slot place stays taken while its command runs, also when its `wk run` was killed and could not end it. `wk slots` says so for that place.
 
-`wk stop <pid>` ends one run, named by the pid that `wk slots` shows. It works for a run that holds a place or waits for one. It refuses a run of another checkout unless `--any-checkout` is given. When the `wk run` is gone and only its command runs, `wk stop` ends the command and what it started. A run with no slot class has no record, so `wk stop` does not know it.
+`wk stop <pid>` ends one run, named by the pid that `wk slots` shows. It works for a run that holds a place or waits for one. It refuses a run of another checkout unless `--any-checkout` is given. When the `wk run` is gone and only its command runs, `wk stop` ends the command and what it started, and names what it leaves in a session of its own. A run with no slot class has no record, so `wk stop` does not know it.
 
 ### Skip a gate that already passed
 

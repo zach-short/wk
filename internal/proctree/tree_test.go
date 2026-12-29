@@ -171,44 +171,48 @@ func TestATracedProcessIsNotTakenForAChildOfItsDebugger(t *testing.T) {
 	}
 }
 
-func TestAMarkedProcessUnderAMissedOneIsAdopted(t *testing.T) {
+func TestWhatRunsUnderAnAdoptedOrphanIsOwned(t *testing.T) {
 	h := newHost(proc(root, 2, 5))
 	tree := observed(t, h)
-	hidden, below, underDaemon := proc(30, 1, 6), proc(31, 30, 7), proc(50, 49, 7)
-	h.table = []Process{hidden, below, underDaemon, proc(49, 1, 1)}
-	h.sessions[50], h.sessions[49] = 49, 49
-	h.env = map[int][]string{31: {MarkEnv + "=m1"}, 50: {MarkEnv + "=m1"}}
+	h.table = []Process{proc(31, 30, 7), proc(30, 1, 6)}
+	h.env = map[int][]string{30: {MarkEnv + "=m1"}}
 	if err := tree.Adopt(); err != nil {
 		t.Fatal(err)
 	}
-	if got := survivors(t, tree); !slices.Equal(got, []int{31}) {
+	if got := survivors(t, tree); !slices.Equal(got, []int{30, 31}) {
 		t.Fatalf("owned %v", got)
 	}
 }
 
+// A server can be older than the run or newer, and macOS can show its environment or hide it.
 func TestAServersWorkerForTheRunIsNotAdopted(t *testing.T) {
-	server, worker := proc(30, 2, 1), proc(31, 30, 7)
-	late, lateWorker := proc(40, 2, 6), proc(41, 40, 7)
-	h := newHost(proc(root, 2, 5))
-	tree := observed(t, h)
-	h.table = []Process{server, worker, late, lateWorker, proc(2, 1, 0)}
 	marked := []string{MarkEnv + "=m1"}
-	h.env = map[int][]string{31: marked, 41: marked, 40: {"PATH=/bin"}}
-	if err := tree.Adopt(); err != nil {
-		t.Fatal(err)
-	}
-	if got := survivors(t, tree); len(got) != 0 {
-		t.Fatalf("owned %v", got)
+	for name, server := range map[string]struct {
+		at  int
+		env []string
+	}{
+		"older":             {at: 1},
+		"newer and visible": {at: 6, env: []string{"PATH=/bin"}},
+		"newer and hidden":  {at: 6},
+	} {
+		h := newHost(proc(root, 2, 5))
+		tree := observed(t, h)
+		h.table = []Process{proc(30, 1, server.at), proc(31, 30, 7)}
+		h.env = map[int][]string{30: server.env, 31: marked}
+		if err := tree.Adopt(); err != nil {
+			t.Fatal(err)
+		}
+		if got := survivors(t, tree); len(got) != 0 {
+			t.Fatalf("%s: owned %v", name, got)
+		}
 	}
 }
 
-func TestTheRootsSessionCountsForACallerOutsideTheRun(t *testing.T) {
+func TestARecordedSessionCountsForACallerOutsideTheRun(t *testing.T) {
 	h := newHost(proc(root, 1, 0), proc(11, root, 1), proc(12, root, 1))
-	h.sessions = map[int]int{0: 9, root: 5, 11: 5, 12: 12}
+	h.sessions = map[int]int{0: 9, root: root, 11: 5, 12: 12}
 	tree := observed(t, h)
-	if err := tree.UseRootSession(); err != nil {
-		t.Fatal(err)
-	}
+	tree.UseSession(5)
 	if _, err := tree.End(Choice{Root: true}, time.Second, nil); err != nil {
 		t.Fatal(err)
 	}

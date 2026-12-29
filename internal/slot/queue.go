@@ -17,6 +17,7 @@ import (
 
 	"github.com/zach-short/wk/internal/disk"
 	"github.com/zach-short/wk/internal/flock"
+	"github.com/zach-short/wk/internal/proctree"
 )
 
 type record struct {
@@ -29,6 +30,8 @@ type record struct {
 	// wk run that held the lock is gone.
 	Child *disk.Owner `json:"child,omitempty"`
 	Mark  string      `json:"mark,omitempty"`
+	// Session is the session of that wk run, which wk stop cannot ask for once it is gone.
+	Session int `json:"session,omitempty"`
 }
 
 type queue struct {
@@ -124,6 +127,10 @@ func (p *place) noteCommand(pid int, mark string) error {
 	}
 	rec := readRecord(p.path)
 	rec.Child, rec.Mark = &child, mark
+	// Without it wk stop takes its own session, and so spares more.
+	if session, err := (proctree.System{}).Session(0); err == nil {
+		rec.Session = session
+	}
 	data, err := json.Marshal(rec)
 	if err != nil {
 		return err

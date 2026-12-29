@@ -107,10 +107,7 @@ func (o StopOptions) endCommand(rec record) (string, error) {
 	if err := tree.Observe(); err != nil {
 		return "", err
 	}
-	// The command has the session of its wk run, which is rarely the session of wk stop.
-	if err := tree.UseRootSession(); err != nil {
-		return "", err
-	}
+	tree.UseSession(rec.Session)
 	// Alive now means the tree's root is the recorded process, not a later one with its number.
 	if !rec.commandAlive() {
 		return "", errors.New("the command ended on its own")
@@ -125,6 +122,14 @@ func (o StopOptions) endCommand(rec record) (string, error) {
 	if ending.Count() == 0 {
 		return "", errors.New("the command ended on its own")
 	}
-	return fmt.Sprintf("ended %s of the gone wk run pid %d: %s", processCount(ending.Count()), rec.PID,
-		nameProcesses(append(ending.Stopped, ending.Killed...))), nil
+	said := fmt.Sprintf("ended %s of the gone wk run pid %d: %s", processCount(ending.Count()), rec.PID,
+		nameProcesses(append(ending.Stopped, ending.Killed...)))
+	spared, err := tree.Survivors()
+	if err != nil {
+		return "", err
+	}
+	if len(spared) > 0 {
+		said += "\nstill running in a session of their own: " + nameProcesses(spared)
+	}
+	return said, nil
 }

@@ -94,7 +94,8 @@ func (t *Tree) chosen(which Choice) ([]Process, error) {
 	if which.Detached || err != nil {
 		return all, err
 	}
-	return slices.DeleteFunc(all, t.Detached), nil
+	// The root is the run itself, whatever session it has moved to.
+	return slices.DeleteFunc(all, func(p Process) bool { return p.PID != t.root && t.Detached(p) }), nil
 }
 
 func contains(list []Process, p Process) bool {

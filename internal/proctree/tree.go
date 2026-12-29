@@ -75,15 +75,8 @@ func (t *Tree) Observe() error {
 	return nil
 }
 
-// UseRootSession makes the root's session the run's, for a caller that is not inside the run.
-func (t *Tree) UseRootSession() error {
-	session, err := t.host.Session(t.root)
-	if err != nil {
-		return err
-	}
-	t.session = session
-	return nil
-}
+// UseSession names the session of the run, for a caller that is not inside it.
+func (t *Tree) UseSession(id int) { t.session = id }
 
 func (t *Tree) addChildren(table []Process, live map[int]Process) {
 	for added := true; added; {
@@ -116,28 +109,28 @@ func (t *Tree) childOfMember(p Process, live map[int]Process) bool {
 	return ok && now.same(parent) && !p.Start.Before(parent.Start)
 }
 
-// Adopt adds the processes that no Observe saw as a child of an owned one, which only the run's
-// mark can show: one that lost its parent between two looks, and what runs under it. macOS does
-// not give the environment of its own programs, so those are found by Observe alone.
+// Adopt adds the processes that lost their parent before any Observe saw them, which only the
+// run's mark can show, and what runs under them. macOS does not give the environment of its own
+// programs, so those are found by Observe alone.
 func (t *Tree) Adopt() error {
 	table, err := t.host.Processes()
 	if err != nil {
 		return err
 	}
-	live := byPID(table)
 	for _, p := range table {
-		if t.markedByThisRun(p, live) {
+		if t.markedByThisRun(p) {
 			t.members[p.PID] = p
 		}
 	}
-	t.addChildren(table, live)
+	t.addChildren(table, byPID(table))
 	return nil
 }
 
-// markedByThisRun takes a marked process that has no parent left, or that is in the run's session
-// with no stranger above it.
-func (t *Tree) markedByThisRun(p Process, live map[int]Process) bool {
-	if p.UID != t.uid || t.since.IsZero() || p.Start.Before(t.since) || t.owns(p) {
+// markedByThisRun takes a marked process that has no parent left. One that has a parent is taken
+// through that parent or not at all: a server's worker for a request of this run carries the mark
+// too, and macOS often shows no mark for the server.
+func (t *Tree) markedByThisRun(p Process) bool {
+	if p.PPID != 1 || p.UID != t.uid || t.since.IsZero() || p.Start.Before(t.since) || t.owns(p) {
 		return false
 	}
 	if at, ok := t.unmarked[p.PID]; ok && at.Equal(p.Start) {
@@ -151,34 +144,7 @@ func (t *Tree) markedByThisRun(p Process, live map[int]Process) bool {
 		t.unmarked[p.PID] = p.Start
 		return false
 	}
-	return p.PPID == 1 || !t.Detached(p) && t.noStrangerAbove(p, live)
-}
-
-// noStrangerAbove walks up from p to an owned process, or to one that lost its parent. A process
-// on that way that ran before the run, or that shows an environment without the mark, is not the
-// run's: p is then something it made, such as a server's worker for a request of this run.
-func (t *Tree) noStrangerAbove(p Process, live map[int]Process) bool {
-	for range live {
-		if p.PPID == 1 {
-			return true
-		}
-		parent, ok := live[p.PPID]
-		if !ok {
-			return false
-		}
-		if t.owns(parent) {
-			return true
-		}
-		if parent.Start.Before(t.since) {
-			return false
-		}
-		// An empty environment is one that macOS hides.
-		if env, err := t.host.Environ(parent.PID); err == nil && len(env) > 0 && !HasMark(env, t.mark) {
-			return false
-		}
-		p = parent
-	}
-	return false
+	return true
 }
 
 // Survivors is every owned process that still runs, apart from the root, oldest first.
