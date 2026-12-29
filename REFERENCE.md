@@ -351,7 +351,7 @@ A waiting run reads `cpu.conf` again on each pass in which a place is free for i
 
 ### What a run owns
 
-`wk run` follows the processes its command starts. One belongs to the run when it was seen as a child of one that already did, or when it carries the run's mark in `WK_RUN_TREE` and lost its parent. macOS hides the environment of its own programs, so those are found by the first way only, which looks 0.1 s after the start and then each second.
+`wk run` follows the processes its command starts. One belongs to the run when it was seen as a child of one that already did, or when it carries the run's mark in `WK_RUN_TREE` and either lost its parent or is still in the session of `wk run`. The first way looks 0.1 s after the start and then each second. macOS hides the environment of its own programs, such as `sh` and `sleep`, so such a program that loses its parent between two looks is missed: it keeps running, `--reap` does not end it and nothing names it. A process that a debugger has attached to is not taken as a child, because macOS shows the debugger as its parent.
 
 | The run | What wk does with processes still there |
 |---|---|
@@ -359,7 +359,7 @@ A waiting run reads `cpu.conf` again on each pass in which a place is free for i
 | Run with `--reap` | The same after any end, sessions of their own included |
 | Any other | Nothing. It names them on stderr |
 
-wk signals no other process. Each signal follows a reading that shows the same process number with the same start time. `runs.log` gets `ended=<n>` and `left=<n>`, and the receipt `processes_ended` and `processes_left`.
+wk signals only processes that belong to the run by these rules. Each signal follows a reading that shows the same process number with the same start time. `runs.log` gets `ended=<n>` and `left=<n>`, and the receipt `processes_ended` and `processes_left`.
 
 A slot place stays taken while its command runs, also when its `wk run` was killed and could not end it. `wk slots` says so for that place.
 

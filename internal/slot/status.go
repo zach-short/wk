@@ -62,9 +62,11 @@ type Occupant struct {
 	Command   string    `json:"command"`
 	Since     time.Time `json:"since"`
 	Seconds   float64   `json:"seconds"`
-	// Orphaned means the wk run that took the place is gone and its command still runs.
-	Orphaned bool `json:"orphaned,omitempty"`
-	checkout string
+	// Orphaned means the wk run that took the place is gone and its command, CommandPID, still
+	// runs. PID stays that of the gone wk run, which is what wk stop takes.
+	Orphaned   bool `json:"orphaned,omitempty"`
+	CommandPID int  `json:"command_pid,omitempty"`
+	checkout   string
 }
 
 type RunRecord struct {
@@ -233,7 +235,9 @@ func (q queue) fillPlaces(cs *ClassStatus, now time.Time) error {
 			continue
 		}
 		o := rec.occupant(now)
-		o.Orphaned = orphaned
+		if orphaned {
+			o.Orphaned, o.CommandPID = true, rec.Child.PID
+		}
 		if i < q.capacity {
 			cs.Places[i].Holder = &o
 		} else {
@@ -422,7 +426,7 @@ func (o Occupant) text(how string) string {
 	age := time.Duration(o.Seconds * float64(time.Second)).Round(time.Second)
 	gone := ""
 	if o.Orphaned {
-		gone = "; its wk run is gone and the command still runs"
+		gone = fmt.Sprintf("; its wk run is gone and its command, pid %d, still runs", o.CommandPID)
 	}
 	return fmt.Sprintf("pid %d in %s, %s, %s %s%s", o.PID, o.Workspace, o.Command, how, age, gone)
 }

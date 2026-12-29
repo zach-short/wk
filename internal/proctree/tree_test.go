@@ -2,6 +2,7 @@ package proctree
 
 import (
 	"encoding/binary"
+	"errors"
 	"slices"
 	"syscall"
 	"testing"
@@ -152,5 +153,62 @@ func TestParseArgsGivesTheEnvironment(t *testing.T) {
 	}
 	if _, err := parseArgs(raw[:3]); err == nil {
 		t.Fatal("parsed a cut record")
+	}
+}
+
+func TestATracedProcessIsNotTakenForAChildOfItsDebugger(t *testing.T) {
+	h := newHost(proc(root, 2, 0), proc(11, root, 1))
+	tree := observed(t, h)
+	attached := proc(40, 11, 2)
+	attached.Traced = true
+	h.table = append(h.table, attached)
+	if err := tree.Observe(); err != nil {
+		t.Fatal(err)
+	}
+	h.table = []Process{proc(root, 2, 0), proc(11, root, 1), proc(40, 2, 2)}
+	if got := survivors(t, tree); !slices.Equal(got, []int{11}) {
+		t.Fatalf("owned %v", got)
+	}
+}
+
+func TestAMarkedProcessUnderAMissedOneIsAdopted(t *testing.T) {
+	h := newHost(proc(root, 2, 5))
+	tree := observed(t, h)
+	hidden, below, underDaemon := proc(30, 1, 6), proc(31, 30, 7), proc(50, 49, 7)
+	h.table = []Process{hidden, below, underDaemon, proc(49, 1, 1)}
+	h.sessions[50], h.sessions[49] = 49, 49
+	h.env = map[int][]string{31: {MarkEnv + "=m1"}, 50: {MarkEnv + "=m1"}}
+	if err := tree.Adopt(); err != nil {
+		t.Fatal(err)
+	}
+	if got := survivors(t, tree); !slices.Equal(got, []int{31}) {
+		t.Fatalf("owned %v", got)
+	}
+}
+
+type failsOnce struct {
+	*fakeHost
+	failed bool
+}
+
+func (h *failsOnce) Processes() ([]Process, error) {
+	if !h.failed {
+		h.failed = true
+		return nil, errors.New("no table")
+	}
+	return h.fakeHost.Processes()
+}
+
+func TestATreeThatCouldNotSeeItsRootAtFirstOwnsNothing(t *testing.T) {
+	h := &failsOnce{fakeHost: newHost(proc(root, 2, 50), proc(11, root, 51))}
+	tree := New(h, root, "m1", 501)
+	if err := tree.Observe(); err == nil {
+		t.Fatal("no error")
+	}
+	if err := tree.Observe(); err != nil {
+		t.Fatal(err)
+	}
+	if got := survivors(t, tree); len(got) != 0 {
+		t.Fatalf("owned %v", got)
 	}
 }

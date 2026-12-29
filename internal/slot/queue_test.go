@@ -203,7 +203,7 @@ func TestQueueAKilledRunKeepsItsPlaceWhileItsCommandRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := status.Text(); !strings.Contains(text, "its wk run is gone and the command still runs") {
+	if text := status.Text(); !strings.Contains(text, "its wk run is gone and its command, pid ") {
 		t.Fatalf("wk slots does not show the command:\n%s", text)
 	}
 	release()

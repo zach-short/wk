@@ -12,7 +12,10 @@ import (
 )
 
 // From <sys/proc.h>.
-const statZombie = 5
+const (
+	statZombie = 5
+	flagTraced = 0x00000800
+)
 
 // System is the Mac's own process table.
 type System struct{}
@@ -32,6 +35,7 @@ func (System) Processes() ([]Process, error) {
 			Start:  time.Unix(started.Sec, int64(started.Usec)*int64(time.Microsecond)),
 			Name:   unix.ByteSliceToString(r.Proc.P_comm[:]),
 			Zombie: r.Proc.P_stat == statZombie,
+			Traced: r.Proc.P_flag&flagTraced != 0,
 		}
 	}
 	return out, nil

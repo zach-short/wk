@@ -127,7 +127,21 @@ func (p *place) noteCommand(pid int, mark string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p.path, data, 0o644)
+	return overwrite(p.path, data)
+}
+
+// overwrite replaces content that data extends, in the same file and without cutting it first, so
+// that a reader without the lock never finds it empty.
+func overwrite(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteAt(data, 0)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
 }
 
 func (rec record) commandAlive() bool { return rec.Child != nil && rec.Child.Alive() }

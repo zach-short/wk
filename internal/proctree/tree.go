@@ -21,6 +21,8 @@ type Process struct {
 	Start          time.Time
 	Name           string
 	Zombie         bool
+	// Traced means a debugger has attached, and PPID is then the debugger and not the parent.
+	Traced bool
 }
 
 func (p Process) same(q Process) bool { return p.PID == q.PID && p.Start.Equal(q.Start) }
@@ -41,22 +43,29 @@ type Tree struct {
 	since   time.Time
 	uid     int
 	members map[int]Process
+	looked  bool
+	// unmarked holds the processes whose environment was read and had no mark of this run.
+	unmarked map[int]time.Time
 }
 
 // New follows the tree under root, a process the caller started and has not yet waited for.
 func New(host Host, root int, mark string, uid int) *Tree {
-	return &Tree{host: host, root: root, mark: mark, uid: uid, members: map[int]Process{}}
+	return &Tree{host: host, root: root, mark: mark, uid: uid, members: map[int]Process{}, unmarked: map[int]time.Time{}}
 }
 
 // Observe records the processes that belong to the tree now. A process that loses its parent
-// stays owned once it has been seen.
+// stays owned once it has been seen. The first call alone says which process the root is, because
+// the root's number names another process once the root has been waited for. When that call fails,
+// the tree owns nothing.
 func (t *Tree) Observe() error {
+	first := !t.looked
+	t.looked = true
 	table, err := t.host.Processes()
 	if err != nil {
 		return err
 	}
 	live := byPID(table)
-	if root, ok := live[t.root]; ok && t.since.IsZero() {
+	if root, ok := live[t.root]; ok && first {
 		t.since = root.Start
 		t.members[t.root] = root
 	}
@@ -82,7 +91,11 @@ func (t *Tree) owns(p Process) bool {
 	return ok && known.same(p)
 }
 
+// childOfMember leaves out a traced process: its debugger is shown as its parent.
 func (t *Tree) childOfMember(p Process, live map[int]Process) bool {
+	if p.Traced {
+		return false
+	}
 	parent, ok := t.members[p.PPID]
 	if !ok {
 		return false
@@ -91,16 +104,16 @@ func (t *Tree) childOfMember(p Process, live map[int]Process) bool {
 	return ok && now.same(parent) && !p.Start.Before(parent.Start)
 }
 
-// Adopt adds the processes that lost their parent before any Observe saw them, which only the
-// run's mark can show. macOS does not give the environment of its own programs, so those are
-// found by Observe alone.
+// Adopt adds the processes that no Observe saw as a child of an owned one, which only the run's
+// mark can show: one that lost its parent between two looks, and what runs under it. macOS does
+// not give the environment of its own programs, so those are found by Observe alone.
 func (t *Tree) Adopt() error {
 	table, err := t.host.Processes()
 	if err != nil {
 		return err
 	}
 	for _, p := range table {
-		if t.orphanOfThisRun(p) {
+		if t.markedByThisRun(p) {
 			t.members[p.PID] = p
 		}
 	}
@@ -108,12 +121,25 @@ func (t *Tree) Adopt() error {
 	return nil
 }
 
-func (t *Tree) orphanOfThisRun(p Process) bool {
-	if p.PPID != 1 || p.UID != t.uid || t.since.IsZero() || p.Start.Before(t.since) || t.owns(p) {
+// markedByThisRun takes a marked process that has no parent left, or that is still in the
+// caller's session. A marked process under a daemon of another session is one the daemon started
+// for this run's request, and it stays the daemon's.
+func (t *Tree) markedByThisRun(p Process) bool {
+	if p.UID != t.uid || t.since.IsZero() || p.Start.Before(t.since) || t.owns(p) {
+		return false
+	}
+	if at, ok := t.unmarked[p.PID]; ok && at.Equal(p.Start) {
 		return false
 	}
 	env, err := t.host.Environ(p.PID)
-	return err == nil && HasMark(env, t.mark)
+	if err != nil {
+		return false
+	}
+	if !HasMark(env, t.mark) {
+		t.unmarked[p.PID] = p.Start
+		return false
+	}
+	return p.PPID == 1 || !t.Detached(p)
 }
 
 // Survivors is every owned process that still runs, apart from the root, oldest first.

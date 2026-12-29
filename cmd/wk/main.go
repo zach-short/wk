@@ -173,8 +173,9 @@ wk run runs the command after -- with its input, output, signals and exit status
 With --slot it first takes a place of that class from $WK_HOME/machine.toml, waiting in
 arrival order while every place is held; without that file, or on any failure of its own, it
 runs the command unslotted with one line on stderr. A cancelled run ends what its command started
-and did not stop, except a process that opened a session of its own. --reap ends every such process
-after any run. Without --reap, wk run names what still runs. Each --trim path, relative to the git top
+and did not stop, except a process that opened a session of its own. --reap ends them after any
+run, those with their own session too. Without --reap, wk run names what still runs. A program of
+macOS itself that lost its parent at once can be missed. Each --trim path, relative to the git top
 level, is removed after the command ends, except with --keep and in the main checkout, the
 template or a pool slot. A gate whose slots-file entry sets cache = true is skipped with exit 0
 when it already passed on the same tree; WK_RUN_NO_CACHE=1 runs it anyway.
