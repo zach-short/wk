@@ -59,7 +59,7 @@ const usage = `usage:
   wk hook worktree-create|worktree-remove|subagent-stop|pre-tool-use < <Claude Code hook input>
   wk hook pre-tool-use codex|gemini < <that agent's hook input>
   wk hook lease --repo <absolute main checkout> < <Claude Code hook input>
-  wk run [--slot <class>] [--disk <MB>] [--scratch] [--keep] [--trim <path>]... [--receipt <file>] -- <command> [args...]
+  wk run [--slot <class>] [--disk <MB>] [--scratch] [--reap] [--keep] [--trim <path>]... [--receipt <file>] -- <command> [args...]
   wk slots [--json]
   wk disk [--json]
   wk disk plan [--json] [<dir>...]
@@ -171,7 +171,9 @@ only while leases.enabled is true.
 wk run runs the command after -- with its input, output, signals and exit status unchanged.
 With --slot it first takes a place of that class from $WK_HOME/machine.toml, waiting in
 arrival order while every place is held; without that file, or on any failure of its own, it
-runs the command unslotted with one line on stderr. Each --trim path, relative to the git top
+runs the command unslotted with one line on stderr. A cancelled run ends what its command started
+and did not stop, except a process that opened a session of its own. --reap ends every such process
+after any run. Without --reap, wk run names what still runs. Each --trim path, relative to the git top
 level, is removed after the command ends, except with --keep and in the main checkout, the
 template or a pool slot. A gate whose slots-file entry sets cache = true is skipped with exit 0
 when it already passed on the same tree; WK_RUN_NO_CACHE=1 runs it anyway.
@@ -182,7 +184,8 @@ the machine past max_load, and starts the command at the niceness that file name
 --scratch gives the command the [scratch] volume as WK_SCRATCH, and exits 75
 without starting it when that volume is not mounted, or is mounted but a test write on it fails
 or does not end. --receipt writes one JSON object to <file> when the run ends, with class, held,
-started, cached, wait_seconds, run_seconds, exit, signal, cpu_seconds and max_rss_mb.
+started, cached, wait_seconds, run_seconds, exit, signal, cpu_seconds, max_rss_mb,
+processes_ended and processes_left.
 A regular file already there is removed when the run begins.
 
 wk disk prints the free space, the claims on it and whether a new job would start. wk disk plan
@@ -526,6 +529,7 @@ type runArgs struct {
 	diskMB  int
 	receipt string
 	scratch bool
+	reap    bool
 	keep    bool
 	trim    []string
 	argv    []string
@@ -544,7 +548,7 @@ func runSlot(home string, args []string, stderr io.Writer) int {
 		return fail(stderr, err, exitError)
 	}
 	opts := slot.RunOptions{
-		Class: ra.class, DiskMB: ra.diskMB, Scratch: ra.scratch, Trim: ra.trim, Keep: ra.keep, Receipt: ra.receipt, Dir: dir, Home: home,
+		Class: ra.class, DiskMB: ra.diskMB, Scratch: ra.scratch, Reap: ra.reap, Trim: ra.trim, Keep: ra.keep, Receipt: ra.receipt, Dir: dir, Home: home,
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Env: os.Environ(),
 	}
 	opts.TrimAllowed = len(ra.trim) > 0 && !ra.keep && wk.TrimAllowed(home, dir)
@@ -562,6 +566,8 @@ func parseRun(args []string) (runArgs, error) {
 			ra.keep = true
 		case a == "--scratch":
 			ra.scratch = true
+		case a == "--reap":
+			ra.reap = true
 		case (a == "--slot" || a == "--trim" || a == "--disk" || a == "--receipt") && i+1 < len(args):
 			i++
 			if err := ra.set(a, args[i]); err != nil {

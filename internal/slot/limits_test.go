@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -199,9 +198,7 @@ func TestAKilledHolderFreesItsCheckout(t *testing.T) {
 	h, _ := f.holder("swift", "holder")
 	second, ran := f.waiter("second", 1)
 	wantStderr(t, second, "this checkout already holds a place")
-	if err := syscall.Kill(h.pid(), syscall.SIGKILL); err != nil {
-		t.Fatal(err)
-	}
+	h.killGroup()
 	second.waitCode(0)
 	if !exists(ran) {
 		t.Fatal("the waiter's command did not run")

@@ -153,7 +153,7 @@ func (q queue) recordedHolders() ([]record, error) {
 		}
 		var rec record
 		// A file read half-written counts as nothing for this one pass.
-		if json.Unmarshal(data, &rec) == nil && rec.writerAlive() {
+		if json.Unmarshal(data, &rec) == nil && (rec.writerAlive() || rec.commandAlive()) {
 			holders = append(holders, rec)
 		}
 	}

@@ -21,6 +21,9 @@ type receipt struct {
 	Signal      *string  `json:"signal"`
 	CPUSeconds  *float64 `json:"cpu_seconds"`
 	MaxRSSMB    *int     `json:"max_rss_mb"`
+	// ProcessesEnded and ProcessesLeft count what the command started and did not stop itself.
+	ProcessesEnded int `json:"processes_ended"`
+	ProcessesLeft  int `json:"processes_left"`
 }
 
 func (r *runner) receiptPath() string {
@@ -46,6 +49,7 @@ func (r *runner) receipt(o outcome) receipt {
 		Class: r.opts.Class, Held: r.heldAPlace, Started: r.startedChild, Cached: r.cachedHit,
 		WaitSeconds: max(r.waited, r.waitedAtEnd).Seconds(), RunSeconds: r.ran.Seconds(), Exit: o.code,
 		CPUSeconds: r.usage.cpuSeconds(), MaxRSSMB: r.usage.maxRSSMB(),
+		ProcessesEnded: r.own.ended, ProcessesLeft: len(r.own.left),
 	}
 	if o.signal != 0 {
 		name := o.String()

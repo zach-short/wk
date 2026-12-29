@@ -139,8 +139,14 @@ func (s *space) release() error {
 	return claim.Release()
 }
 
-// started ties the claim to the command, so that it outlives a wk run that is killed alone.
+// started ties the place and the claim to the command, so that both outlive a wk run that is
+// killed alone.
 func (r *runner) started(p *os.Process) {
+	if r.held != nil {
+		if err := r.held.noteCommand(p.Pid); err != nil {
+			r.warn("slot place not tied to the command: " + err.Error())
+		}
+	}
 	if r.space == nil || r.space.claim == nil {
 		return
 	}

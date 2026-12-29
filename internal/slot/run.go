@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/zach-short/wk/internal/disk"
+	"github.com/zach-short/wk/internal/proctree"
 )
 
 // RunOptions is one `wk run`. The three descriptors are *os.File so os/exec hands them to the
@@ -40,6 +41,8 @@ type RunOptions struct {
 	Load                  func() (float64, error)    // the 1-minute load average; nil means ask the kernel
 	Now                   func() time.Time           // dates load readings; nil means time.Now
 	ScratchProbe          disk.ProbeCommand          // nil means this program does the test write on the scratch volume
+	Reap                  bool                       // end what the command leaves running
+	Processes             proctree.Host              // nil means the Mac's own process table
 }
 
 const (
@@ -87,6 +90,7 @@ type runner struct {
 	ran          time.Duration
 	usage        *usage
 	waitedAtEnd  time.Duration
+	own          ownership
 }
 
 func Run(opts RunOptions, argv []string) int {
@@ -132,7 +136,7 @@ func (r *runner) run() int {
 }
 
 func newRunner(opts RunOptions, argv []string) *runner {
-	r := &runner{opts: opts, argv: argv, env: opts.Env, dir: opts.Dir, stderr: io.Discard}
+	r := &runner{opts: opts, argv: argv, env: opts.Env, dir: opts.Dir, stderr: io.Discard, own: newOwnership()}
 	if opts.Stderr != nil {
 		r.stderr = opts.Stderr
 	}
@@ -516,12 +520,19 @@ func (r *runner) runChild(path string, sigs <-chan os.Signal) (*os.ProcessState,
 		return nil, 0, err
 	}
 	r.startedChild = true
+	r.follow(cmd.Process)
 	r.started(cmd.Process)
-	done := make(chan struct{})
-	go forward(cmd.Process, sigs, done, r.opts.Stdin)
+	done, supervised := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(supervised)
+		r.supervise(cmd.Process, sigs, done)
+	}()
 	_ = cmd.Wait()
+	ran := time.Since(start)
 	close(done)
-	return cmd.ProcessState, time.Since(start), nil
+	<-supervised
+	r.settle(outcomeOf(cmd.ProcessState), sigs)
+	return cmd.ProcessState, ran, nil
 }
 
 func (r *runner) command(path string) *exec.Cmd {
@@ -529,6 +540,7 @@ func (r *runner) command(path string) *exec.Cmd {
 	if r.held != nil {
 		cmd.Env = append(slices.Clip(r.env), heldEnv+"="+r.opts.Class)
 	}
+	cmd.Env = proctree.AddMark(cmd.Env, r.own.mark)
 	// A nil *os.File stored in the io interface would not be nil to os/exec.
 	if r.opts.Stdin != nil {
 		cmd.Stdin = r.opts.Stdin
@@ -540,19 +552,6 @@ func (r *runner) command(path string) *exec.Cmd {
 		cmd.Stderr = r.opts.Stderr
 	}
 	return cmd
-}
-
-func forward(p *os.Process, sigs <-chan os.Signal, done <-chan struct{}, stdin *os.File) {
-	for {
-		select {
-		case <-done:
-			return
-		case s := <-sigs:
-			if relays(s, stdin) {
-				_ = p.Signal(s)
-			}
-		}
-	}
 }
 
 // relays leaves out SIGPIPE, and SIGINT and SIGQUIT from a terminal: the terminal already sent
@@ -616,8 +615,9 @@ func (r *runner) logRun(o outcome, ran time.Duration) {
 	if r.slotsDir == "" {
 		return
 	}
-	line := fmt.Sprintf("class=%s\tpid=%d\texit=%s\twait=%.1fs\trun=%.1fs%s%s\tdir=%s\tcmd=%s",
-		r.opts.Class, os.Getpid(), o, r.waited.Seconds(), ran.Seconds(), r.usage.logFields(), r.spaceFields(), noTabs(r.dir), noTabs(formatCommand(r.argv)))
+	line := fmt.Sprintf("class=%s\tpid=%d\texit=%s\twait=%.1fs\trun=%.1fs%s%s%s\tdir=%s\tcmd=%s",
+		r.opts.Class, os.Getpid(), o, r.waited.Seconds(), ran.Seconds(), r.usage.logFields(), r.spaceFields(), r.own.logFields(),
+		noTabs(r.dir), noTabs(formatCommand(r.argv)))
 	if err := appendLog(r.slotsDir, runsLog, line); err != nil {
 		r.say("cannot write %s: %v", filepath.Join(r.slotsDir, runsLog), err)
 	}

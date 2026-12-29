@@ -24,6 +24,9 @@ type record struct {
 	Command   string    `json:"command"`
 	Start     time.Time `json:"start"`
 	Checkout  string    `json:"checkout,omitempty"`
+	// Child is the command's own process. A place stays taken while it lives, also when the
+	// wk run that held the lock is gone.
+	Child *disk.Owner `json:"child,omitempty"`
 }
 
 type queue struct {
@@ -110,6 +113,23 @@ func (q queue) admitPath() string      { return filepath.Join(q.dir, "admit.lock
 func (q queue) seqPath() string        { return filepath.Join(q.dir, "seq") }
 func ticketName(seq int64) string      { return fmt.Sprintf("%016d%s", seq, ticketSuffix) }
 func (p *place) release() error        { return p.lock.Release() }
+
+// noteCommand writes into the held place in the same file, which the lock belongs to.
+func (p *place) noteCommand(pid int) error {
+	child, ok := disk.OwnerOf(pid)
+	if !ok {
+		return nil
+	}
+	rec := readRecord(p.path)
+	rec.Child = &child
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p.path, data, 0o644)
+}
+
+func (rec record) commandAlive() bool { return rec.Child != nil && rec.Child.Alive() }
 func (st waitState) withinReach(c int) bool {
 	return !st.memLow && !st.diskLow && !st.cpuLow && st.ahead < c
 }
@@ -403,19 +423,25 @@ func (q queue) probePlaces() (free []*place, holders []record, err error) {
 	for _, i := range indices {
 		path := q.placePath(i)
 		lock, ok, err := flock.TryTake(path, true)
-		switch {
-		case err != nil:
+		if err != nil {
 			releaseAll(free)
 			return nil, nil, err
-		case !ok:
+		}
+		if !ok {
 			holders = append(holders, readHolder(path))
+			continue
+		}
+		orphan := readHolder(path)
+		switch {
+		case orphan.commandAlive():
+			holders = append(holders, orphan)
 		case i < q.capacity:
 			free = append(free, &place{lock: lock, path: path})
-		default:
-			if err := lock.Release(); err != nil {
-				releaseAll(free)
-				return nil, nil, err
-			}
+			continue
+		}
+		if err := lock.Release(); err != nil {
+			releaseAll(free)
+			return nil, nil, err
 		}
 	}
 	return free, holders, nil
