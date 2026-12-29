@@ -118,12 +118,18 @@ func (g *cpuGate) observe() machineSeen {
 	if g == nil {
 		return seen
 	}
-	if _, err := os.Lstat(filepath.Join(g.home, cpuFile)); err == nil {
+	if g.ruled() {
 		seen.read = true
 		seen.busy, seen.busyErr = g.busyNow()
 		seen.pressure, seen.pressureErr = g.pressure()
 	}
 	return seen
+}
+
+// ruled reports whether cpu.conf is there, readable or not.
+func (g *cpuGate) ruled() bool {
+	_, err := os.Lstat(filepath.Join(g.home, cpuFile))
+	return err == nil
 }
 
 func (g *cpuGate) coresHeldOutside(class string, rule *cpuRule) (float64, error) {

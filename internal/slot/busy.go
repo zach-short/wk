@@ -59,6 +59,17 @@ func (g *cpuGate) busyNow() (float64, error) {
 	return cores, nil
 }
 
+// shownBusy is the reading a status gives. A new one takes a second, so without cpu.conf a
+// status gives only one that a run has just recorded.
+func (g *cpuGate) shownBusy() (float64, bool) {
+	if !g.ruled() {
+		r, ok := g.freshReading(filepath.Join(g.machine.Dir, busyFile))
+		return r.Cores, ok
+	}
+	cores, err := g.busyNow()
+	return cores, err == nil
+}
+
 func (g *cpuGate) freshReading(path string) (busyReading, bool) {
 	var r busyReading
 	data, err := os.ReadFile(path)

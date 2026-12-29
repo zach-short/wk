@@ -1,6 +1,7 @@
 package slot
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -55,4 +56,29 @@ func TestAPressedMacStartsOnlyWhenWkRunsNothing(t *testing.T) {
 	release()
 	holder.waitCode(0)
 	waiter.waitCode(0)
+}
+
+func TestAStatusTakesOneReadingAndOnlyForTheRule(t *testing.T) {
+	f := newFixture(t, checkAndHeavy)
+	taken := 0
+	p := probes{memFree: readsMB(f.path("mem")), cpu: cpuGate{
+		busy:     func() (float64, error) { taken++; return 3, nil },
+		pressure: pressureOf(normalPressure),
+		now:      time.Now,
+	}}
+	status := func() (Status, int) {
+		taken = 0
+		s, err := readStatus(f.home, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, taken
+	}
+	if s, n := status(); n != 0 || s.Machine.BusyCores != nil {
+		t.Fatalf("without cpu.conf: %d readings, busy %v", n, s.Machine.BusyCores)
+	}
+	writeFile(t, filepath.Join(f.home, cpuFile), "max_busy_cores = 8\n")
+	if s, n := status(); n != 1 || s.Machine.BusyCores == nil || *s.Machine.BusyCores != 3 {
+		t.Fatalf("with cpu.conf: %d readings, busy %v", n, s.Machine.BusyCores)
+	}
 }

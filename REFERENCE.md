@@ -347,7 +347,7 @@ wk run: waiting for a check place: places are free; 2 earlier runs ahead of this
 
 A waiting run reads `cpu.conf` again on each pass in which a place is free for it. If the file has an unknown key, names a class that `machine.toml` lacks or has a bad value, no part of it applies: `wk run` says so once and writes a line to `errors.log`, and `wk slots` shows it (`cpu_error` in JSON). If the CPU reading fails, only the CPU limit is off. If the places of another class cannot be read, the run is admitted.
 
-`wk slots` shows the whole Mac at that moment, and `wk slots --json` gives it as `machine`: `cores`, `busy_cores`, `memory_pressure` and `free_mb`, each `null` when the reading failed. A program that places work, such as an assignment harness, can read this and each class's `new_run` instead of the load average.
+`wk slots` shows the whole Mac at that moment, and `wk slots --json` gives it as `machine`: `cores`, `busy_cores`, `memory_pressure` and `free_mb`. Each is `null` when the reading failed. A CPU reading takes a second, so `busy_cores` is also `null` without `cpu.conf`, unless a run recorded a reading in the last 2 s. A program that places work, such as an assignment harness, can read this and each class's `new_run` instead of the load average.
 
 ### What a run owns
 

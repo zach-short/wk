@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -109,6 +110,8 @@ func readStatus(home string, p probes) (Status, error) {
 		s.CPUError = err.Error()
 	}
 	p.cpu.home, p.cpu.machine = home, m
+	// A status keeps no reading on disk, so the header and every class share this one.
+	p.cpu.busy = sync.OnceValues(p.cpu.busy)
 	s.Machine = p.machineNow()
 	disk := diskRefuses(home, p.diskFree)
 	runs, err := readRuns(filepath.Join(m.Dir, runsLog))
@@ -132,7 +135,7 @@ func readStatus(home string, p probes) (Status, error) {
 
 func (p probes) machineNow() MachineNow {
 	now := MachineNow{Cores: runtime.NumCPU()}
-	if busy, err := p.cpu.busyNow(); err == nil {
+	if busy, ok := p.cpu.shownBusy(); ok {
 		now.BusyCores = &busy
 	}
 	if level, err := p.cpu.pressure(); err == nil {
