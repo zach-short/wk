@@ -618,6 +618,8 @@ func (r *runner) release() {
 	if r.held != nil {
 		// Another class counts a record whose writer lives, and wk run lives on for a while.
 		_ = os.Truncate(r.held.path, 0)
+		// The shared CPU reading still counts this run.
+		_ = os.Remove(filepath.Join(r.slotsDir, busyFile))
 		_ = r.held.release()
 		r.held = nil
 	}

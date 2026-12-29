@@ -19,9 +19,7 @@ import (
 const (
 	busyFile = "busy.last"
 	busyLock = "busy.lock"
-	// One reading covers one second, and a build moves between 30 and 100 percent from one second
-	// to the next, so a pass goes by the mean of the readings of the last busyWindow.
-	busyWindow = 5 * time.Second
+	// An older reading still counts the runs that have ended since, which leaves places empty.
 	busyFresh  = 2 * time.Second
 	iostatWait = 5 * time.Second
 )
@@ -31,12 +29,12 @@ type busyReading struct {
 	Cores float64   `json:"cores"`
 }
 
-// busyNow is how many cores the whole Mac keeps busy. Every waiter shares the readings, so that
+// busyNow is how many cores the whole Mac keeps busy. Every waiter shares one reading, so that
 // one iostat runs at a time however many wait.
 func (g *cpuGate) busyNow() (float64, error) {
 	path := filepath.Join(g.machine.Dir, busyFile)
-	if recent := g.recentReadings(path); fresh(recent, g.now()) {
-		return meanCores(recent), nil
+	if r, ok := g.freshReading(path); ok {
+		return r.Cores, nil
 	}
 	if g.record {
 		lock, err := flock.Take(filepath.Join(g.machine.Dir, busyLock), true, nil)
@@ -45,48 +43,30 @@ func (g *cpuGate) busyNow() (float64, error) {
 		}
 	}
 	// Another waiter can have read while this one waited for the lock.
-	recent := g.recentReadings(path)
-	if fresh(recent, g.now()) {
-		return meanCores(recent), nil
+	if r, ok := g.freshReading(path); ok {
+		return r.Cores, nil
 	}
 	cores, err := g.busy()
 	if err != nil {
 		return 0, err
 	}
-	recent = append(recent, busyReading{At: g.now(), Cores: cores})
 	if g.record {
 		// A reading that is not kept only makes the next pass read again.
-		if data, err := json.Marshal(recent); err == nil {
+		if data, err := json.Marshal(busyReading{At: g.now(), Cores: cores}); err == nil {
 			_ = writeAtomic(path, data, 0o644)
 		}
 	}
-	return meanCores(recent), nil
+	return cores, nil
 }
 
-func (g *cpuGate) recentReadings(path string) []busyReading {
-	var all, recent []busyReading
+func (g *cpuGate) freshReading(path string) (busyReading, bool) {
+	var r busyReading
 	data, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(data, &all) != nil {
-		return nil
+	if err != nil || json.Unmarshal(data, &r) != nil {
+		return r, false
 	}
-	for _, r := range all {
-		if age := g.now().Sub(r.At); age >= 0 && age <= busyWindow {
-			recent = append(recent, r)
-		}
-	}
-	return recent
-}
-
-func fresh(readings []busyReading, now time.Time) bool {
-	return len(readings) > 0 && now.Sub(readings[len(readings)-1].At) < busyFresh
-}
-
-func meanCores(readings []busyReading) float64 {
-	var sum float64
-	for _, r := range readings {
-		sum += r.Cores
-	}
-	return sum / float64(len(readings))
+	age := g.now().Sub(r.At)
+	return r, age >= 0 && age < busyFresh
 }
 
 // iostatBusy takes one second. The load average is no substitute: on 2026-12-28 it read 32 to

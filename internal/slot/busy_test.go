@@ -36,8 +36,8 @@ func TestBusyReadingsAreSharedThenExpire(t *testing.T) {
 	}
 	read(0, 12, 12, 1)
 	read(time.Second, 2, 12, 1)
-	read(3*time.Second, 2, 7, 2)
-	read(20*time.Second, 2, 2, 3)
+	read(3*time.Second, 2, 2, 2)
+	read(2*time.Second, 9, 9, 3)
 }
 
 func TestAPressedMacStartsOnlyWhenWkRunsNothing(t *testing.T) {

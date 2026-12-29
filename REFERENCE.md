@@ -330,9 +330,11 @@ cores = 2             # optional per class, above 0: cores one run is expected t
 
 A waiter takes a place only when `max(cores busy now, cores held by every class) + its own cores` is at or under `max_busy_cores`. Cores held is the sum of `cores` over every place held in any class, so a run that started a moment ago counts before it is busy. Other classes are read from their place files without a lock: a record counts while its `wk run` or its command is alive. The CPU rule never refuses a run of a class with no place held, so work outside wk cannot stop every run. The arrival order still applies: a class with `n` free places looks at its first `n` waiters only, with this rule or without it, so `n` waiters that cannot start for their own reasons hold up the ones behind them. Waiters among those `n` may start out of arrival order, as under `slots.min_free_mb`: each needs room for its own cores only. The rule is read after the place and order checks and before memory and disk.
 
-`cores busy now` is the share of time the processors were not idle, times their number. `iostat` measures it over one second. One reading serves every waiting run: a new one is taken when the newest is 2 s old, and a pass goes by the mean of those of the last 5 s. The load average is not used. It counts threads that are ready to run, and on a Mac with 15 cores it has read above 100 while about 10 cores were busy.
+`cores busy now` is the share of time the processors were not idle, times their number. `iostat` measures it over one second. One reading serves every waiting run, and a new one is taken when it is 2 s old. The load average is not used. It counts threads that are ready to run, and on a Mac with 15 cores it has read above 100 while about 10 cores were busy.
 
 The same file makes wk hold new runs while the kernel reports memory pressure (`kern.memorystatus_vm_pressure_level` above 1). A run still starts when no wk run holds a place in any class.
+
+A reading comes too late for runs that start together, so give each class that uses several cores its `cores`. With the default of 1, eight runs of four threads each that arrived together all started under `max_busy_cores = 13` on a Mac with 15 cores. With `cores = 4`, three ran at a time.
 
 The limit is not exact. Runs of two classes are admitted under different locks, so two can pass at the same instant and go over `max_busy_cores` together. A class with nothing running starts one run whatever the CPU does.
 
