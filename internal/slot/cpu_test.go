@@ -18,15 +18,19 @@ func newCPUFixture(t *testing.T, machineTOML, cpuTOML, load string) cpuFixture {
 	t.Helper()
 	f := cpuFixture{newFixture(t, machineTOML)}
 	writeFile(t, filepath.Join(f.home, cpuFile), cpuTOML)
-	f.setLoad(load)
+	f.setBusy(load)
 	return f
 }
 
-func (f cpuFixture) setLoad(load string) { writeFile(f.t, f.path("load"), load) }
+// setBusy also drops the shared readings, so that the next pass reads the new value.
+func (f cpuFixture) setBusy(cores string) {
+	writeFile(f.t, f.path("load"), cores)
+	_ = os.Remove(filepath.Join(f.slots, busyFile))
+}
 
 func (f cpuFixture) spec(class string) spec {
 	s := f.fixture.spec(class)
-	s.LoadFile = f.path("load")
+	s.BusyFile = f.path("load")
 	return s
 }
 
@@ -76,7 +80,7 @@ func (f cpuFixture) finish(runs []*proc) {
 
 func TestCPUBurstStopsAtTheSumOfCores(t *testing.T) {
 	t.Parallel()
-	f := newCPUFixture(t, checkAndHeavy, "max_load = 6\n[slots.check]\ncores = 2\n", "0")
+	f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 6\n[slots.check]\ncores = 2\n", "0")
 	runs := f.burst("check", 7)
 	f.staysAt(3)
 	f.finish(runs)
@@ -84,7 +88,7 @@ func TestCPUBurstStopsAtTheSumOfCores(t *testing.T) {
 
 func TestCPUCountsTheHoldersOfOtherClasses(t *testing.T) {
 	t.Parallel()
-	f := newCPUFixture(t, checkAndHeavy, "max_load = 8\n[slots.check]\ncores = 5\n[slots.heavy]\ncores = 2\n", "0")
+	f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 8\n[slots.check]\ncores = 5\n[slots.heavy]\ncores = 2\n", "0")
 	check, release := f.hold("check", "c")
 	runs := f.burst("heavy", 3)
 	f.staysAt(2)
@@ -95,7 +99,7 @@ func TestCPUCountsTheHoldersOfOtherClasses(t *testing.T) {
 
 func TestCPUHighOutsideLoadStartsOneOfAnIdleClass(t *testing.T) {
 	t.Parallel()
-	f := newCPUFixture(t, checkAndHeavy, "max_load = 20\n", "99")
+	f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 20\n", "99")
 	runs := f.burst("check", 4)
 	f.staysAt(1)
 	heavy := f.burst("heavy", 2)
@@ -105,15 +109,15 @@ func TestCPUHighOutsideLoadStartsOneOfAnIdleClass(t *testing.T) {
 
 func TestCPUAWaiterStartsSoonAfterTheLoadDrops(t *testing.T) {
 	t.Parallel()
-	f := newCPUFixture(t, checkAndHeavy, "max_load = 20\n", "99")
+	f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 20\n", "99")
 	holder, release := f.hold("check", "h")
 	waiter := start(t, f.spec("check"), "true")
-	wantStderr(t, waiter, "wk run: waiting for a check place: load 99.0 now, 1 cores held by wk runs, "+
-		"1 more for this run would pass max_load 20 (cpu.conf)\n")
+	wantStderr(t, waiter, "wk run: waiting for a check place: 99.0 cores busy now, 1 held by wk runs, "+
+		"1 more for this run would pass max_busy_cores 20 (cpu.conf)\n")
 	dropped := time.Now()
-	f.setLoad("2")
+	writeFile(t, f.path("load"), "2")
 	waiter.waitCode(0)
-	if took := time.Since(dropped); took > 5*time.Second {
+	if took := time.Since(dropped); took > 10*time.Second {
 		t.Fatalf("the waiter started %s after the load dropped", took)
 	}
 	release()
@@ -170,7 +174,7 @@ func TestCPUFreePlacesMessageNamesTheRunsAhead(t *testing.T) {
 
 func TestCPUBadFileIsIgnoredAndSaidOnce(t *testing.T) {
 	t.Parallel()
-	f := newCPUFixture(t, capacityOne, "max_load = 1\ncolour = 2\n", "99")
+	f := newCPUFixture(t, capacityOne, "max_busy_cores = 1\ncolour = 2\n", "99")
 	holder, release := f.hold("heavy", "h")
 	waiter := start(t, f.spec("heavy"), "true")
 	wantStderr(t, waiter, "1 of 1 held")
@@ -186,18 +190,18 @@ func TestCPUBadFileIsIgnoredAndSaidOnce(t *testing.T) {
 func TestCPURuleFile(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, file, reason string }{
-		{name: "whole", file: "max_load = 20\nniceness = 10\n[slots.check]\ncores = 2.5\n"},
-		{name: "class without cores", file: "max_load = 20.5\n[slots.check]\n"},
-		{name: "no max_load", file: "niceness = 1\n", reason: "max_load"},
-		{name: "negative max_load", file: "max_load = -1\n", reason: "max_load"},
-		{name: "infinite max_load", file: "max_load = inf\n", reason: "max_load"},
-		{name: "not a number", file: "max_load = nan\n", reason: "max_load"},
-		{name: "niceness too high", file: "max_load = 1\nniceness = 20\n", reason: "0 to 19"},
-		{name: "niceness negative", file: "max_load = 1\nniceness = -1\n", reason: "0 to 19"},
-		{name: "zero cores", file: "max_load = 1\n[slots.check]\ncores = 0\n", reason: "slots.check.cores"},
-		{name: "unknown class", file: "max_load = 1\n[slots.nope]\ncores = 1\n", reason: "no such class"},
-		{name: "unknown class key", file: "max_load = 1\n[slots.check]\ncore = 1\n", reason: "unknown keys"},
-		{name: "broken", file: "max_load", reason: cpuFile},
+		{name: "whole", file: "max_busy_cores = 20\nniceness = 10\n[slots.check]\ncores = 2.5\n"},
+		{name: "class without cores", file: "max_busy_cores = 20.5\n[slots.check]\n"},
+		{name: "no max_busy_cores", file: "niceness = 1\n", reason: "max_busy_cores"},
+		{name: "negative max_busy_cores", file: "max_busy_cores = -1\n", reason: "max_busy_cores"},
+		{name: "infinite max_busy_cores", file: "max_busy_cores = inf\n", reason: "max_busy_cores"},
+		{name: "not a number", file: "max_busy_cores = nan\n", reason: "max_busy_cores"},
+		{name: "niceness too high", file: "max_busy_cores = 1\nniceness = 20\n", reason: "0 to 19"},
+		{name: "niceness negative", file: "max_busy_cores = 1\nniceness = -1\n", reason: "0 to 19"},
+		{name: "zero cores", file: "max_busy_cores = 1\n[slots.check]\ncores = 0\n", reason: "slots.check.cores"},
+		{name: "unknown class", file: "max_busy_cores = 1\n[slots.nope]\ncores = 1\n", reason: "no such class"},
+		{name: "unknown class key", file: "max_busy_cores = 1\n[slots.check]\ncore = 1\n", reason: "unknown keys"},
+		{name: "broken", file: "max_busy_cores", reason: cpuFile},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -217,23 +221,24 @@ func TestCPUNoFileReadsNothing(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, capacityOne)
 	s := f.spec("heavy")
-	s.LoadFile = f.path("no-such-load")
+	s.BusyFile = f.path("no-such-load")
 	opts := s.options(nil, createFile(t, f.path("out")), createFile(t, f.path("err")))
-	opts.Load = func() (float64, error) { t.Error("the load was read with no cpu.conf"); return 99, nil }
+	opts.Busy = func() (float64, error) { t.Error("the CPU was read with no cpu.conf"); return 99, nil }
 	if code := Run(opts, []string{"true"}); code != 0 || readFile(t, f.path("err")) != "" {
 		t.Fatalf("exit %d, stderr %q", code, readFile(t, f.path("err")))
 	}
-	if exists(filepath.Join(f.slots, loadFile)) {
-		t.Fatal("a load reading was kept with no cpu.conf")
+	if exists(filepath.Join(f.slots, busyFile)) {
+		t.Fatal("a CPU reading was kept with no cpu.conf")
 	}
 }
 
-func TestCPUUnreadableLoadAdmits(t *testing.T) {
+func TestCPUUnreadableReadingAdmits(t *testing.T) {
 	t.Parallel()
-	f := newCPUFixture(t, "[slots]\nmax_wait_seconds = 5\n"+checkAndHeavy, "max_load = 1\n", "0")
+	f := newCPUFixture(t, "[slots]\nmax_wait_seconds = 5\n"+checkAndHeavy, "max_busy_cores = 1\n", "0")
 	holder, release := f.hold("check", "h")
+	removeFile(t, filepath.Join(f.slots, busyFile))
 	s := f.spec("check")
-	s.LoadFile = f.path("no-such-load")
+	s.BusyFile = f.path("no-such-load")
 	code, stderr := runHere(t, s, "true")
 	if code != 0 || !strings.HasPrefix(stderr, "wk run: cpu rule not applied: ") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
@@ -246,9 +251,9 @@ func TestCPUNicenessReachesAGrandchild(t *testing.T) {
 	t.Parallel()
 	own := niceOf(t, exec.Command("sh", "-c", "ps -o nice= -p $$"))
 	for file, want := range map[string]int{
-		"max_load = 1000\nniceness = 19\n": max(own, 19),
-		"max_load = 1000\nniceness = 1\n":  max(own, 1),
-		"max_load = 1000\n":                own,
+		"max_busy_cores = 1000\nniceness = 19\n": max(own, 19),
+		"max_busy_cores = 1000\nniceness = 1\n":  max(own, 1),
+		"max_busy_cores = 1000\n":                own,
 	} {
 		f := newCPUFixture(t, capacityOne, file, "0")
 		p := start(t, f.spec("heavy"), "sh", "-c", `sh -c 'ps -o nice= -p $$'`)

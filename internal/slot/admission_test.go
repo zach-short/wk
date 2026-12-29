@@ -9,7 +9,7 @@ import (
 func TestQueryAgreesWithAdmission(t *testing.T) {
 	t.Parallel()
 	const machine = "[slots]\nmin_free_mb = 100\n[slots.check]\ncapacity = 3\n[slots.heavy]\ncapacity = 1\n"
-	const rule = "max_load = 3\n"
+	const rule = "max_busy_cores = 3\n"
 	for _, tc := range []struct {
 		name, class, load, mem, disk string
 		hold                         []string
@@ -40,7 +40,7 @@ func TestQueryAgreesWithAdmission(t *testing.T) {
 				p, release := f.hold(class, class+string(rune('a'+i)))
 				holders, releases = append(holders, p), append(releases, release)
 			}
-			f.setLoad(tc.load)
+			f.setBusy(tc.load)
 			q := testQueue(t, f.fixture, tc.class)
 			for range tc.waiters {
 				ticket, err := q.enqueue(record{PID: 1, Checkout: ""})
@@ -60,7 +60,7 @@ func TestQueryAgreesWithAdmission(t *testing.T) {
 
 func assertQueryAgrees(t *testing.T, f cpuFixture, class, diskMB string, want blocker) {
 	t.Helper()
-	p := probes{memFree: readsMB(f.path("mem")), cpu: cpuGate{load: readsLoad(f.path("load")), now: time.Now}}
+	p := probes{memFree: readsMB(f.path("mem")), cpu: cpuGate{busy: readsBusy(f.path("load")), pressure: pressureOf(normalPressure), now: time.Now}}
 	if diskMB != "" {
 		writeFile(t, f.path("free"), diskMB)
 		p.diskFree = readsMB(f.path("free"))
@@ -85,7 +85,7 @@ func assertQueryAgrees(t *testing.T, f cpuFixture, class, diskMB string, want bl
 
 	q := testQueue(t, f.fixture, class)
 	q.minFreeMB, q.memFree = 100, p.memFree
-	q.cpu = &cpuGate{home: f.home, machine: mustMachine(t, f.home), load: p.cpu.load, now: time.Now}
+	q.cpu = &cpuGate{home: f.home, machine: mustMachine(t, f.home), busy: p.cpu.busy, pressure: p.cpu.pressure, now: time.Now}
 	if diskMB != "" {
 		r := &runner{opts: RunOptions{Class: class, Home: f.home, DiskFree: p.diskFree}}
 		r.openSpace()
@@ -113,7 +113,7 @@ func assertQueryAgrees(t *testing.T, f cpuFixture, class, diskMB string, want bl
 func snapshot(t *testing.T, dir string) string {
 	t.Helper()
 	var all string
-	for _, pattern := range []string{"*/queue/*", "*/place-*", loadFile, "*/seq"} {
+	for _, pattern := range []string{"*/queue/*", "*/place-*", busyFile, "*/seq"} {
 		paths, err := filepath.Glob(filepath.Join(dir, pattern))
 		if err != nil {
 			t.Fatal(err)

@@ -38,8 +38,9 @@ type RunOptions struct {
 	DiskFree              func() (mb int, err error) // nil means ask the volume
 	Scratch               bool                       // give the command the scratch volume, or do not start it
 	Receipt               string                     // file that gets one JSON object when the run ends; relative to Dir
-	Load                  func() (float64, error)    // the 1-minute load average; nil means ask the kernel
-	Now                   func() time.Time           // dates load readings; nil means time.Now
+	Busy                  func() (float64, error)    // the cores busy on the whole Mac; nil means ask iostat
+	Pressure              func() (int, error)        // the memory pressure level; nil means ask the kernel
+	Now                   func() time.Time           // dates CPU readings; nil means time.Now
 	ScratchProbe          disk.ProbeCommand          // nil means this program does the test write on the scratch volume
 	Reap                  bool                       // end what the command leaves running
 	Processes             proctree.Host              // nil means the Mac's own process table
@@ -275,7 +276,7 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 	}
 	q := newQueue(m, r.opts.Class, r.memFree())
 	q.reload = r.reloadMachine(m)
-	q.cpu = &cpuGate{home: r.opts.Home, machine: m, load: r.load(), now: r.now(), record: true}
+	q.cpu = &cpuGate{home: r.opts.Home, machine: m, busy: r.busy(), pressure: r.pressure(), now: r.now(), record: true}
 	return r.queueUp(q, m.Dir, maxWait, sigs)
 }
 
@@ -336,11 +337,18 @@ func (r *runner) memFree() func() (int, error) {
 	return vmStatFreeMB
 }
 
-func (r *runner) load() func() (float64, error) {
-	if r.opts.Load != nil {
-		return r.opts.Load
+func (r *runner) busy() func() (float64, error) {
+	if r.opts.Busy != nil {
+		return r.opts.Busy
 	}
-	return loadAverage
+	return iostatBusy
+}
+
+func (r *runner) pressure() func() (int, error) {
+	if r.opts.Pressure != nil {
+		return r.opts.Pressure
+	}
+	return memoryPressure
 }
 
 func (r *runner) now() func() time.Time {
@@ -433,9 +441,13 @@ func (r *runner) sayWaiting(q queue, st waitState) {
 		r.say("waiting for a %s place: %d MB free, under slots.min_free_mb %d", q.class, st.memMB, q.minFreeMB)
 		return
 	}
-	if st.maxLoad > 0 {
-		r.say("waiting for a %s place: load %.1f now, %g cores held by wk runs, %g more for this run would pass max_load %g (%s)",
-			q.class, st.loadNow, st.coresHeld, st.coresOwn, st.maxLoad, cpuFile)
+	if st.pressureHigh {
+		r.say("waiting for a %s place: the kernel reports memory pressure and other wk runs hold places (%s)", q.class, cpuFile)
+		return
+	}
+	if st.maxBusy > 0 {
+		r.say("waiting for a %s place: %.1f cores busy now, %g held by wk runs, %g more for this run would pass max_busy_cores %g (%s)",
+			q.class, st.busyNow, st.coresHeld, st.coresOwn, st.maxBusy, cpuFile)
 		return
 	}
 	if st.ahead > 0 && st.free > 0 {

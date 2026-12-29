@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,16 @@ type Status struct {
 	Classes     []ClassStatus `json:"classes"`
 	Missed      LogSummary    `json:"missed"`
 	Errors      LogSummary    `json:"errors"`
+	Machine     MachineNow    `json:"machine"`
+}
+
+// MachineNow is what the whole Mac does at this moment, whoever started it. A reading that
+// failed is null.
+type MachineNow struct {
+	Cores          int      `json:"cores"`
+	BusyCores      *float64 `json:"busy_cores"`
+	MemoryPressure *int     `json:"memory_pressure"` // 1 normal, 2 warning, 4 critical
+	FreeMB         *int     `json:"free_mb"`
 }
 
 type ClassStatus struct {
@@ -79,7 +90,8 @@ type LogSummary struct {
 const lastRunsShown = 5
 
 func ReadStatus(home string) (Status, error) {
-	return readStatus(home, probes{memFree: vmStatFreeMB, cpu: cpuGate{load: loadAverage, now: time.Now}})
+	return readStatus(home, probes{memFree: vmStatFreeMB,
+		cpu: cpuGate{busy: iostatBusy, pressure: memoryPressure, now: time.Now}})
 }
 
 func readStatus(home string, p probes) (Status, error) {
@@ -95,6 +107,7 @@ func readStatus(home string, p probes) (Status, error) {
 		s.CPUError = err.Error()
 	}
 	p.cpu.home, p.cpu.machine = home, m
+	s.Machine = p.machineNow()
 	disk := diskRefuses(home, p.diskFree)
 	runs, err := readRuns(filepath.Join(m.Dir, runsLog))
 	if err != nil {
@@ -113,6 +126,34 @@ func readStatus(home string, p probes) (Status, error) {
 	}
 	s.Errors, err = summarizeLog(filepath.Join(m.Dir, errorsLog), s.Now)
 	return s, err
+}
+
+func (p probes) machineNow() MachineNow {
+	now := MachineNow{Cores: runtime.NumCPU()}
+	if busy, err := p.cpu.busyNow(); err == nil {
+		now.BusyCores = &busy
+	}
+	if level, err := p.cpu.pressure(); err == nil {
+		now.MemoryPressure = &level
+	}
+	if mb, err := p.memFree(); err == nil {
+		now.FreeMB = &mb
+	}
+	return now
+}
+
+func (n MachineNow) text() string {
+	busy, free, pressure := "not read", "not read", "not read"
+	if n.BusyCores != nil {
+		busy = fmt.Sprintf("%.1f of %d", *n.BusyCores, n.Cores)
+	}
+	if n.FreeMB != nil {
+		free = fmt.Sprintf("%d MB", *n.FreeMB)
+	}
+	if n.MemoryPressure != nil {
+		pressure = strconv.Itoa(*n.MemoryPressure)
+	}
+	return fmt.Sprintf("cores busy %s, memory free %s, pressure level %s", busy, free, pressure)
 }
 
 func readClass(m Machine, name string, now time.Time, p probes, disk func(string) bool) (ClassStatus, error) {
@@ -340,6 +381,7 @@ func (s Status) Text() string {
 	if s.CPUError != "" {
 		fmt.Fprintf(&b, "cpu rule not applied: %s\n", s.CPUError)
 	}
+	fmt.Fprintf(&b, "%s\n", s.Machine.text())
 	for _, cs := range s.Classes {
 		cs.text(&b)
 	}

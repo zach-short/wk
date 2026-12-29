@@ -21,8 +21,11 @@ const cpuFile = "cpu.conf"
 
 const maxNiceness = 19
 
+// normalPressure is the highest memory pressure level at which wk still starts runs.
+const normalPressure = 1
+
 type cpuRule struct {
-	maxLoad  float64
+	maxBusy  float64
 	niceness int
 	cores    map[string]float64
 }
@@ -39,7 +42,7 @@ func (r *cpuRule) coresOf(class string) float64 {
 func loadCPURule(home string, m Machine) (*cpuRule, error) {
 	path := filepath.Join(home, cpuFile)
 	var raw struct {
-		MaxLoad  float64 `toml:"max_load"`
+		MaxBusy  float64 `toml:"max_busy_cores"`
 		Niceness int     `toml:"niceness"`
 		Slots    map[string]struct {
 			Cores *float64 `toml:"cores"`
@@ -58,7 +61,7 @@ func loadCPURule(home string, m Machine) (*cpuRule, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	rule := &cpuRule{maxLoad: raw.MaxLoad, niceness: raw.Niceness, cores: map[string]float64{}}
+	rule := &cpuRule{maxBusy: raw.MaxBusy, niceness: raw.Niceness, cores: map[string]float64{}}
 	for name, class := range raw.Slots {
 		if _, ok := m.Classes[name]; !ok {
 			return nil, fmt.Errorf("%s: slots.%s: no such class in %s", path, name, machineFile)
@@ -74,8 +77,8 @@ func loadCPURule(home string, m Machine) (*cpuRule, error) {
 }
 
 func (r *cpuRule) validate() error {
-	if !positive(r.maxLoad) {
-		return errors.New("max_load must be a number above 0")
+	if !positive(r.maxBusy) {
+		return errors.New("max_busy_cores must be a number above 0")
 	}
 	if r.niceness < 0 || r.niceness > maxNiceness {
 		return fmt.Errorf("niceness %d must be 0 to %d", r.niceness, maxNiceness)
@@ -91,31 +94,34 @@ func (r *cpuRule) validate() error {
 func positive(f float64) bool { return f > 0 && !math.IsInf(f, 1) }
 
 type cpuGate struct {
-	home    string
-	machine Machine
-	load    func() (float64, error)
-	now     func() time.Time
-	// record keeps this load reading for the next estimate. A query leaves it unset.
+	home     string
+	machine  Machine
+	busy     func() (float64, error)
+	pressure func() (int, error)
+	now      func() time.Time
+	// record shares a reading with later passes. A query leaves it unset.
 	record bool
 }
 
-// loadSeen is the load one pass read. Every pass reads it, so that a reading old enough to
-// estimate from is there when a place comes free. The rest of the rule is read only by a pass that
-// has a place free for it: it costs too much for every waiter on every pass.
-type loadSeen struct {
-	read bool
-	now  float64
-	err  error
+// machineSeen is what one pass read of the whole Mac. It is read before the class's lock is taken,
+// because the CPU reading can take a second.
+type machineSeen struct {
+	read        bool
+	busy        float64
+	busyErr     error
+	pressure    int
+	pressureErr error
 }
 
-func (g *cpuGate) observe() loadSeen {
-	var seen loadSeen
+func (g *cpuGate) observe() machineSeen {
+	var seen machineSeen
 	if g == nil {
 		return seen
 	}
 	if _, err := os.Lstat(filepath.Join(g.home, cpuFile)); err == nil {
 		seen.read = true
-		seen.now, seen.err = g.loadNow()
+		seen.busy, seen.busyErr = g.busyNow()
+		seen.pressure, seen.pressureErr = g.pressure()
 	}
 	return seen
 }
@@ -168,16 +174,18 @@ func (rec record) writerAlive() bool {
 
 // cpuState is what a waiter prints when the CPU rule holds it back.
 type cpuState struct {
-	cpuLow    bool
-	loadNow   float64
-	coresHeld float64
-	coresOwn  float64
-	maxLoad   float64
+	cpuLow       bool
+	busyNow      float64
+	coresHeld    float64
+	coresOwn     float64
+	maxBusy      float64
+	pressureHigh bool
 }
 
-// cpuBlocker lets a class with nothing running start a run whatever the load, so work outside wk
-// cannot stop every run. The class's admit lock lets only one pass at a time take that exception.
-func (q queue) cpuBlocker(load loadSeen, st *waitState) blocker {
+// cpuBlocker lets a class with nothing running start a run whatever the CPU does, so work outside
+// wk cannot stop every run. The class's admit lock lets only one pass at a time take that
+// exception. Under memory pressure only a Mac on which wk runs nothing gets one.
+func (q queue) cpuBlocker(seen machineSeen, st *waitState) blocker {
 	if q.cpu == nil {
 		return ""
 	}
@@ -187,28 +195,29 @@ func (q queue) cpuBlocker(load loadSeen, st *waitState) blocker {
 		return ""
 	}
 	st.niceness = rule.niceness
-	// The file can appear after this pass looked at the load.
-	if !load.read {
-		load = q.cpu.observe()
+	// The file can appear after this pass looked at the machine.
+	if !seen.read {
+		seen = q.cpu.observe()
 	}
-	if load.err != nil {
-		st.cpuErr = load.err
-		return ""
-	}
-	if len(st.holders) == 0 {
-		return ""
-	}
+	st.cpuErr = errors.Join(seen.busyErr, seen.pressureErr)
 	others, err := q.cpu.coresHeldOutside(q.class, rule)
 	if err != nil {
 		st.cpuErr = err
 		return ""
 	}
-	own := rule.coresOf(q.class)
-	held := others + float64(len(st.holders))*own
-	if max(load.now, held)+own <= rule.maxLoad {
+	if seen.pressure > normalPressure && (len(st.holders) > 0 || others > 0) {
+		st.cpuState = cpuState{pressureHigh: true}
+		return blockedByMemory
+	}
+	if len(st.holders) == 0 || seen.busyErr != nil {
 		return ""
 	}
-	st.cpuState = cpuState{cpuLow: true, loadNow: load.now, coresHeld: held, coresOwn: own, maxLoad: rule.maxLoad}
+	own := rule.coresOf(q.class)
+	held := others + float64(len(st.holders))*own
+	if max(seen.busy, held)+own <= rule.maxBusy {
+		return ""
+	}
+	st.cpuState = cpuState{cpuLow: true, busyNow: seen.busy, coresHeld: held, coresOwn: own, maxBusy: rule.maxBusy}
 	return blockedByCPU
 }
 

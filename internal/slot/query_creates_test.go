@@ -25,7 +25,7 @@ func TestStatusCreatesNothing(t *testing.T) {
 	for name, prepared := range map[string]bool{"fresh home": false, "class folder without admit.lock": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newCPUFixture(t, checkAndHeavy, "max_load = 2\n", "0")
+			f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 2\n", "0")
 			writeFile(t, filepath.Join(f.home, "disk.toml"), spaceConfig)
 			if prepared {
 				testQueue(t, f.fixture, "check")

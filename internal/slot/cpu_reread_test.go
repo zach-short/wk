@@ -13,16 +13,16 @@ import (
 func TestCPUFileChangedDuringAWaitApplies(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(t *testing.T, path string){
-		"raised":  func(t *testing.T, path string) { writeFile(t, path, "max_load = 1000\n") },
-		"broken":  func(t *testing.T, path string) { writeFile(t, path, "max_load = 2\ncolour = 1\n") },
+		"raised":  func(t *testing.T, path string) { writeFile(t, path, "max_busy_cores = 1000\n") },
+		"broken":  func(t *testing.T, path string) { writeFile(t, path, "max_busy_cores = 2\ncolour = 1\n") },
 		"removed": func(t *testing.T, path string) { removeFile(t, path) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newCPUFixture(t, checkAndHeavy, "max_load = 2\n", "99")
+			f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 2\n", "99")
 			holder, release := f.hold("check", "h")
 			waiter := start(t, f.spec("check"), "true")
-			wantStderr(t, waiter, "load 99.0 now")
+			wantStderr(t, waiter, "99.0 cores busy now")
 			change(t, filepath.Join(f.home, cpuFile))
 			waiter.waitCode(0)
 			if said := strings.Contains(waiter.stderrText(), "cpu rule not applied: "); said != (name == "broken") {
@@ -36,7 +36,7 @@ func TestCPUFileChangedDuringAWaitApplies(t *testing.T) {
 
 func TestCPUFileAddedDuringAWaitApplies(t *testing.T) {
 	t.Parallel()
-	f := newCPUFixture(t, "[slots]\nmin_free_mb = 100\n"+checkAndHeavy, "max_load = 2\n", "99")
+	f := newCPUFixture(t, "[slots]\nmin_free_mb = 100\n"+checkAndHeavy, "max_busy_cores = 2\n", "99")
 	rule := filepath.Join(f.home, cpuFile)
 	removeFile(t, rule)
 	writeFile(t, f.path("mem"), "500")
@@ -47,7 +47,7 @@ func TestCPUFileAddedDuringAWaitApplies(t *testing.T) {
 	writeFile(t, f.path("mem"), "50")
 	waiter := start(t, s, holdCmd(f.path("w.started"), f.path("release"))...)
 	wantStderr(t, waiter, "50 MB free")
-	writeFile(t, rule, "max_load = 2\n")
+	writeFile(t, rule, "max_busy_cores = 2\n")
 	writeFile(t, f.path("mem"), "500")
 	f.staysAt(1)
 	removeFile(t, rule)
@@ -65,7 +65,7 @@ func TestCPUACallerWithAHigherNicenessIsLeftAlone(t *testing.T) {
 	t.Parallel()
 	nicer := []string{"-n", "19", "sh", "-c", "ps -o nice= -p $$"}
 	want := niceOf(t, exec.Command("nice", nicer...))
-	f := newCPUFixture(t, capacityOne, "max_load = 1000\nniceness = 1\n", "0")
+	f := newCPUFixture(t, capacityOne, "max_busy_cores = 1000\nniceness = 1\n", "0")
 	cmd := exec.Command("nice", "-n", "19", os.Args[0], "sh", "-c", "ps -o nice= -p $$")
 	cmd.Env = append(os.Environ(), runAsEnv+"="+mustJSON(t, f.spec("heavy")))
 	cmd.Dir = f.work
@@ -82,9 +82,9 @@ func TestCPUACallerWithAHigherNicenessIsLeftAlone(t *testing.T) {
 
 func TestBlockedByNamesTheFirstRuleThatRefuses(t *testing.T) {
 	t.Parallel()
-	f := newCPUFixture(t, checkAndHeavy, "max_load = 1\n", "99")
+	f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 1\n", "99")
 	q := testQueue(t, f.fixture, "check")
-	q.cpu = &cpuGate{home: f.home, machine: mustMachine(t, f.home), load: readsLoad(f.path("load")), now: time.Now}
+	q.cpu = &cpuGate{home: f.home, machine: mustMachine(t, f.home), busy: readsBusy(f.path("load")), pressure: pressureOf(normalPressure), now: time.Now}
 	q.minFreeMB, q.memFree = 100, func() (int, error) { return 50, nil }
 	busy := []record{{PID: 1}}
 	for _, tc := range []struct {
@@ -107,13 +107,13 @@ func TestBlockedByNamesTheFirstRuleThatRefuses(t *testing.T) {
 
 func TestCPUFileThatAppearsAfterTheLoadWasReadStillSeesTheLoad(t *testing.T) {
 	t.Parallel()
-	f := newCPUFixture(t, checkAndHeavy, "max_load = 5\n", "99")
+	f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 5\n", "99")
 	rule := filepath.Join(f.home, cpuFile)
 	removeFile(t, rule)
 	q := testQueue(t, f.fixture, "check")
-	q.cpu = &cpuGate{home: f.home, machine: mustMachine(t, f.home), load: readsLoad(f.path("load")), now: time.Now}
+	q.cpu = &cpuGate{home: f.home, machine: mustMachine(t, f.home), busy: readsBusy(f.path("load")), pressure: pressureOf(normalPressure), now: time.Now}
 	before := q.cpu.observe()
-	writeFile(t, rule, "max_load = 5\n")
+	writeFile(t, rule, "max_busy_cores = 5\n")
 	if got := q.blockedBy(before, 1, &waitState{holders: []record{{PID: 1}}}); got != blockedByCPU {
 		t.Fatalf("%q, want %q", got, blockedByCPU)
 	}
@@ -121,10 +121,10 @@ func TestCPUFileThatAppearsAfterTheLoadWasReadStillSeesTheLoad(t *testing.T) {
 
 func TestCPUAWaiterItBlocksPollsOnceASecond(t *testing.T) {
 	t.Parallel()
-	f := newCPUFixture(t, checkAndHeavy, "max_load = 1\n", "99")
+	f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 1\n", "99")
 	holder, release := f.hold("check", "h")
 	q := testQueue(t, f.fixture, "check")
-	q.cpu = &cpuGate{home: f.home, machine: mustMachine(t, f.home), load: readsLoad(f.path("load")), now: time.Now}
+	q.cpu = &cpuGate{home: f.home, machine: mustMachine(t, f.home), busy: readsBusy(f.path("load")), pressure: pressureOf(normalPressure), now: time.Now}
 	p, st, err := q.tryAdmit(nil, record{PID: 1})
 	if err != nil || p != nil || !st.cpuLow {
 		t.Fatalf("place %v, %v; want a wait for the CPU", p, err)

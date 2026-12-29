@@ -15,7 +15,7 @@ import (
 func TestCPUAnotherClassesLockHoldsNothingUp(t *testing.T) {
 	t.Parallel()
 	machine := "[slots]\nmax_wait_seconds = 2\n" + checkAndHeavy
-	f := newCPUFixture(t, machine, "max_load = 2\n", "99")
+	f := newCPUFixture(t, machine, "max_busy_cores = 2\n", "99")
 	if err := testQueue(t, f.fixture, "heavy").prepare(); err != nil {
 		t.Fatal(err)
 	}

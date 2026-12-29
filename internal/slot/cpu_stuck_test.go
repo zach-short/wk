@@ -10,7 +10,7 @@ func TestCPUAStuckFirstWaiterDoesNotBlockAnIdleClass(t *testing.T) {
 	t.Parallel()
 	t.Run("impossible disk claim", func(t *testing.T) {
 		t.Parallel()
-		f := newCPUFixture(t, checkAndHeavy, "max_load = 2\n", "99")
+		f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 2\n", "99")
 		writeFile(t, filepath.Join(f.home, "disk.toml"), spaceConfig)
 		writeFile(t, f.path("free"), "20000")
 		s := f.spec("heavy")
@@ -24,10 +24,10 @@ func TestCPUAStuckFirstWaiterDoesNotBlockAnIdleClass(t *testing.T) {
 	})
 	t.Run("stopped process", func(t *testing.T) {
 		t.Parallel()
-		f := newCPUFixture(t, checkAndHeavy, "max_load = 2\n", "99")
+		f := newCPUFixture(t, checkAndHeavy, "max_busy_cores = 2\n", "99")
 		_, release := f.hold("check", "h")
 		first := start(t, f.spec("check"), "true")
-		wantStderr(t, first, "waiting for a check place: load 99.0")
+		wantStderr(t, first, "waiting for a check place: 99.0 cores busy now")
 		if err := syscall.Kill(first.pid(), syscall.SIGSTOP); err != nil {
 			t.Fatal(err)
 		}

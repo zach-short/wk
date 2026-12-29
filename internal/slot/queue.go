@@ -132,7 +132,7 @@ func (p *place) noteCommand(pid int, mark string) error {
 
 func (rec record) commandAlive() bool { return rec.Child != nil && rec.Child.Alive() }
 func (st waitState) withinReach(c int) bool {
-	return !st.memLow && !st.diskLow && !st.cpuLow && st.ahead < c
+	return !st.memLow && !st.diskLow && !st.cpuLow && !st.pressureHigh && st.ahead < c
 }
 
 func (q queue) prepare() error {
@@ -233,10 +233,10 @@ func (t *ticket) cancel() {
 func (q *queue) tryAdmit(t *ticket, rec record) (*place, waitState, error) {
 	var p *place
 	var st waitState
-	load := q.cpu.observe()
+	seen := q.cpu.observe()
 	err := q.withAdmit(func() (err error) {
 		q.applyReload(&st)
-		p, err = q.pass(t, rec, load, &st)
+		p, err = q.pass(t, rec, seen, &st)
 		return err
 	})
 	if err != nil {
@@ -257,7 +257,7 @@ func (q *queue) applyReload(st *waitState) {
 	}
 }
 
-func (q queue) pass(t *ticket, rec record, load loadSeen, st *waitState) (*place, error) {
+func (q queue) pass(t *ticket, rec record, seen machineSeen, st *waitState) (*place, error) {
 	earlier, err := q.liveEarlier(t)
 	if err != nil {
 		return nil, err
@@ -271,7 +271,7 @@ func (q queue) pass(t *ticket, rec record, load loadSeen, st *waitState) (*place
 	// The disk comes last, so a run that lacks a place or memory never holds space it cannot use.
 	// admit.lock is held here and the ledger's lock is taken inside it, never the other way round.
 	st.free = min(len(free), q.capacity-len(holders))
-	if q.blockedBy(load, st.free, st) != "" || !q.space.take(rec, st) {
+	if q.blockedBy(seen, st.free, st) != "" || !q.space.take(rec, st) {
 		releaseAll(free)
 		return nil, nil
 	}
@@ -283,14 +283,14 @@ func (q queue) pass(t *ticket, rec record, load loadSeen, st *waitState) (*place
 }
 
 // blockedBy is every admission rule but the disk's, for a run and for the query alike.
-func (q queue) blockedBy(load loadSeen, free int, st *waitState) blocker {
+func (q queue) blockedBy(seen machineSeen, free int, st *waitState) blocker {
 	switch {
 	case st.ownHolder != nil || free <= 0:
 		return blockedByPlace
 	case st.ownWaiting || st.ahead >= free:
 		return blockedByQueue
 	}
-	if b := q.cpuBlocker(load, st); b != "" {
+	if b := q.cpuBlocker(seen, st); b != "" {
 		return b
 	}
 	if !q.memoryAdmits(st) {

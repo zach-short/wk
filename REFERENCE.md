@@ -189,7 +189,7 @@ A relative `<file>` is relative to the working directory. A regular file already
 
 `wk slots` lists each class with its capacity, the holder of each place, the waiters in queue order and the last five runs, then the count and the newest line of `missed.log` and `errors.log` from the last 24 hours. `wk slots --json` prints the same as one JSON document. It reads the places without taking one.
 
-Each class in that document also has `new_run`, which answers for a new run from a checkout that holds no place: `{"starts_now": true}`, or `{"starts_now": false, "blocked_by": "cpu"}`. `blocked_by` is `place` (every place is held), `queue` (earlier waiters come first), `cpu` (see "The CPU rule"), `memory` (`slots.min_free_mb`) or `disk` (`disk.toml`), and names the first rule in admission order that refuses. It is the same code that admits a run. It claims no place, ticket or disk space, keeps no load reading and creates no file; its disk reading drops the claims of dead runs, as `wk disk status` does. `wk slots` waits for the lock of each class and of the disk ledger, which a run holds for one pass, so a stopped process that holds one also stops the query. The answer is true for the instant it was read.
+Each class in that document also has `new_run`, which answers for a new run from a checkout that holds no place: `{"starts_now": true}`, or `{"starts_now": false, "blocked_by": "cpu"}`. `blocked_by` is `place` (every place is held), `queue` (earlier waiters come first), `cpu` (see "The CPU rule"), `memory` (`slots.min_free_mb`, or memory pressure under `cpu.conf`) or `disk` (`disk.toml`), and names the first rule in admission order that refuses. It is the same code that admits a run. It claims no place, ticket or disk space, keeps no CPU reading and creates no file; its disk reading drops the claims of dead runs, as `wk disk status` does. A CPU reading takes `wk slots` one second when no fresh one is kept. `wk slots` waits for the lock of each class and of the disk ledger, which a run holds for one pass, so a stopped process that holds one also stops the query. The answer is true for the instant it was read.
 
 ### How the places performed
 
@@ -318,30 +318,50 @@ A wk older than this key refuses the whole `machine.toml` when it meets `reserve
 
 ### The CPU rule
 
-Places limit each class alone. `$WK_HOME/cpu.conf` adds one limit across all classes, on the threads the machine has ready to run, so that it also counts work outside wk. It is TOML, under this extension for the same reason as `checkout-limits.conf`. With no file there is no rule.
+Places limit each class alone. `$WK_HOME/cpu.conf` adds one limit across all classes, on the cores that are busy on the whole Mac, so that it also counts work outside wk. It is TOML, under this extension for the same reason as `checkout-limits.conf`. With no file there is no rule.
 
 ```toml
-max_load = 20      # required, above 0: runnable threads the machine may have, this run included
-niceness = 10      # optional, 0 to 19: the priority the command starts at
+max_busy_cores = 13   # required, above 0: cores that may be busy, this run included
+niceness = 10         # optional, 0 to 19: the priority the command starts at
 
 [slots.check]
-cores = 2          # optional per class, above 0: cores one run is expected to use; 1 when absent
+cores = 2             # optional per class, above 0: cores one run is expected to use; 1 when absent
 ```
 
-A waiter takes a place only when `max(load now, cores held by every class) + its own cores` is at or under `max_load`. Cores held is the sum of `cores` over every place held in any class. Other classes are read from their place files without a lock: a record counts while the process that wrote it is alive. The CPU rule never refuses a run of a class with no place held, so work outside wk cannot stop every run. The arrival order still applies: a class with `n` free places looks at its first `n` waiters only, with this rule or without it, so `n` waiters that cannot start for their own reasons hold up the ones behind them. Waiters among those `n` may start out of arrival order, as under `slots.min_free_mb`: each needs room for its own cores only. The rule is read after the place and order checks and before memory and disk.
+A waiter takes a place only when `max(cores busy now, cores held by every class) + its own cores` is at or under `max_busy_cores`. Cores held is the sum of `cores` over every place held in any class, so a run that started a moment ago counts before it is busy. Other classes are read from their place files without a lock: a record counts while its `wk run` or its command is alive. The CPU rule never refuses a run of a class with no place held, so work outside wk cannot stop every run. The arrival order still applies: a class with `n` free places looks at its first `n` waiters only, with this rule or without it, so `n` waiters that cannot start for their own reasons hold up the ones behind them. Waiters among those `n` may start out of arrival order, as under `slots.min_free_mb`: each needs room for its own cores only. The rule is read after the place and order checks and before memory and disk.
 
-`load now` comes from the 1-minute load average, which lags by about a minute. wk keeps two readings in `load.last` in the slots directory and works out the current value from one that is 15 to 60 s old: `(L2 - L1*e^(-dt/60)) / (1 - e^(-dt/60))`, never under 0. With no such reading it uses the plain average. It is an estimate: the kernel counts the threads only every 5 s, so wk averages over at least 15 s.
+`cores busy now` is the share of time the processors were not idle, times their number. `iostat` measures it over one second. One reading serves every waiting run: a new one is taken when the newest is 2 s old, and a pass goes by the mean of those of the last 5 s. The load average is not used. It counts threads that are ready to run, and on a Mac with 15 cores it has read above 100 while about 10 cores were busy.
 
-The limit is not exact. Runs of two classes are admitted under different locks, so two can pass at the same instant and go over `max_load` together. A class with nothing running starts one run at any load.
+The same file makes wk hold new runs while the kernel reports memory pressure (`kern.memorystatus_vm_pressure_level` above 1). A run still starts when no wk run holds a place in any class.
+
+The limit is not exact. Runs of two classes are admitted under different locks, so two can pass at the same instant and go over `max_busy_cores` together. A class with nothing running starts one run whatever the CPU does.
 
 ```
-wk run: waiting for a check place: load 22.4 now, 12 cores held by wk runs, 2 more for this run would pass max_load 20 (cpu.conf)
+wk run: waiting for a check place: 13.6 cores busy now, 12 held by wk runs, 2 more for this run would pass max_busy_cores 13 (cpu.conf)
 wk run: waiting for a check place: places are free; 2 earlier runs ahead of this run
 ```
 
 `niceness` applies to a run that holds a place. The command and everything it starts have it from the first instruction. wk never raises a priority.
 
-A waiting run reads `cpu.conf` again on each pass in which a place is free for it. If the file has an unknown key, names a class that `machine.toml` lacks or has a bad value, no part of it applies: `wk run` says so once and writes a line to `errors.log`, and `wk slots` shows it (`cpu_error` in JSON). If the load or the places of another class cannot be read, the run is admitted.
+A waiting run reads `cpu.conf` again on each pass in which a place is free for it. If the file has an unknown key, names a class that `machine.toml` lacks or has a bad value, no part of it applies: `wk run` says so once and writes a line to `errors.log`, and `wk slots` shows it (`cpu_error` in JSON). If the CPU reading fails, only the CPU limit is off. If the places of another class cannot be read, the run is admitted.
+
+`wk slots` shows the whole Mac at that moment, and `wk slots --json` gives it as `machine`: `cores`, `busy_cores`, `memory_pressure` and `free_mb`, each `null` when the reading failed. A program that places work, such as an assignment harness, can read this and each class's `new_run` instead of the load average.
+
+### What a run owns
+
+`wk run` follows the processes its command starts. One belongs to the run when it was seen as a child of one that already did, or when it carries the run's mark in `WK_RUN_TREE` and lost its parent. macOS hides the environment of its own programs, so those are found by the first way only, which looks 0.1 s after the start and then each second.
+
+| The run | What wk does with processes still there |
+|---|---|
+| Cancelled: `wk run` got `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`, and the command did not exit 0 | Sends each `SIGTERM`, then `SIGKILL` after 3 s or on a second signal. A process in a session of its own is left and named: a daemon opens one, and others can use it |
+| Run with `--reap` | The same after any end, sessions of their own included |
+| Any other | Nothing. It names them on stderr |
+
+wk signals no other process. Each signal follows a reading that shows the same process number with the same start time. `runs.log` gets `ended=<n>` and `left=<n>`, and the receipt `processes_ended` and `processes_left`.
+
+A slot place stays taken while its command runs, also when its `wk run` was killed and could not end it. `wk slots` says so for that place.
+
+`wk stop <pid>` ends one run, named by the pid that `wk slots` shows. It works for a run that holds a place or waits for one. It refuses a run of another checkout unless `--any-checkout` is given. When the `wk run` is gone and only its command runs, `wk stop` ends the command and what it started. A run with no slot class has no record, so `wk stop` does not know it.
 
 ### Skip a gate that already passed
 

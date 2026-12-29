@@ -180,8 +180,9 @@ template or a pool slot. A gate whose slots-file entry sets cache = true is skip
 when it already passed on the same tree; WK_RUN_NO_CACHE=1 runs it anyway.
 With $WK_HOME/disk.toml, wk run also claims disk space before the command starts, and waits while
 the volume cannot hold every claim above floor_mb. --disk names the size in MB instead of the
-class's reserve_mb. With $WK_HOME/cpu.conf, it also waits while one more run would take the load of
-the machine past max_load, and starts the command at the niceness that file names.
+class's reserve_mb. With $WK_HOME/cpu.conf, it also waits while one more run would take the busy cores of
+the machine past max_busy_cores or the kernel reports memory pressure, and starts the command at
+the niceness that file names.
 --scratch gives the command the [scratch] volume as WK_SCRATCH, and exits 75
 without starting it when that volume is not mounted, or is mounted but a test write on it fails
 or does not end. --receipt writes one JSON object to <file> when the run ends, with class, held,

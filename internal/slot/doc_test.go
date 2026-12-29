@@ -25,7 +25,8 @@ type spec struct {
 	Dir         string   `json:"dir"`
 	Home        string   `json:"home"`
 	MemFile     string   `json:"mem_file"`
-	LoadFile    string   `json:"load_file"`
+	BusyFile    string   `json:"busy_file"`
+	Pressure    int      `json:"pressure"` // 0 means the normal level
 	DiskFile    string   `json:"disk_file"`
 	DiskMB      int      `json:"disk_mb"`
 	Scratch     bool     `json:"scratch"`
@@ -73,9 +74,10 @@ func (s spec) options(stdin, stdout, stderr *os.File) RunOptions {
 	if s.MemFile != "" {
 		opts.MemFree = readsMB(s.MemFile)
 	}
-	if s.LoadFile != "" {
-		opts.Load = readsLoad(s.LoadFile)
+	if s.BusyFile != "" {
+		opts.Busy = readsBusy(s.BusyFile)
 	}
+	opts.Pressure = pressureOf(max(s.Pressure, normalPressure))
 	if s.DiskFile != "" {
 		opts.DiskFree = readsMB(s.DiskFile)
 	}
