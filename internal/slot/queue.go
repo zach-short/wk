@@ -27,6 +27,7 @@ type record struct {
 	// Child is the command's own process. A place stays taken while it lives, also when the
 	// wk run that held the lock is gone.
 	Child *disk.Owner `json:"child,omitempty"`
+	Mark  string      `json:"mark,omitempty"`
 }
 
 type queue struct {
@@ -115,13 +116,13 @@ func ticketName(seq int64) string      { return fmt.Sprintf("%016d%s", seq, tick
 func (p *place) release() error        { return p.lock.Release() }
 
 // noteCommand writes into the held place in the same file, which the lock belongs to.
-func (p *place) noteCommand(pid int) error {
+func (p *place) noteCommand(pid int, mark string) error {
 	child, ok := disk.OwnerOf(pid)
 	if !ok {
 		return nil
 	}
 	rec := readRecord(p.path)
-	rec.Child = &child
+	rec.Child, rec.Mark = &child, mark
 	data, err := json.Marshal(rec)
 	if err != nil {
 		return err

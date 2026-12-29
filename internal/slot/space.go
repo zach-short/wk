@@ -143,7 +143,7 @@ func (s *space) release() error {
 // killed alone.
 func (r *runner) started(p *os.Process) {
 	if r.held != nil {
-		if err := r.held.noteCommand(p.Pid); err != nil {
+		if err := r.held.noteCommand(p.Pid, r.own.mark); err != nil {
 			r.warn("slot place not tied to the command: " + err.Error())
 		}
 	}

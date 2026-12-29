@@ -61,6 +61,7 @@ const usage = `usage:
   wk hook lease --repo <absolute main checkout> < <Claude Code hook input>
   wk run [--slot <class>] [--disk <MB>] [--scratch] [--reap] [--keep] [--trim <path>]... [--receipt <file>] -- <command> [args...]
   wk slots [--json]
+  wk stop [--any-checkout] <pid>
   wk disk [--json]
   wk disk plan [--json] [<dir>...]
   wk disk apply <plan> [--only <n>[,<n>]...]
@@ -198,6 +199,10 @@ not. wk disk hold claims space for a process that wk did not start, until that p
 wk disk drop is called. wk disk size prints a folder's logical, allocated and private bytes, and
 wk disk volume prints the value for scratch.volume_uuid.
 
+wk stop ends one run that holds a place or waits for one, named by the pid wk slots shows. It
+refuses a run of another checkout without --any-checkout. When the wk run itself is gone and its
+command still runs, wk stop ends the command and what it started.
+
 wk slots lists each class's places, waiters and last runs, and the last day of missed.log and
 errors.log; --json prints the same as one JSON document, and says for each class whether a new
 run would start now and which rule holds it back (new_run).
@@ -292,6 +297,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runHooks(home, repoDir, rest[1], stdout, stderr)
 	case rest[0] == "slots":
 		return runSlots(home, rest[1:], stdout, stderr)
+	case rest[0] == "stop":
+		return runStop(home, rest[1:], stdout, stderr)
 	case rest[0] == "stats":
 		return runStats(home, rest[1:], stdout, stderr)
 	case len(rest) == 2 && rest[0] == "status" && rest[1] == "--json":
@@ -609,6 +616,41 @@ func (ra runArgs) checkCommand() error {
 		return errors.New("wk run needs a command after --")
 	}
 	return nil
+}
+
+func runStop(home string, args []string, stdout, stderr io.Writer) int {
+	o, err := parseStop(args)
+	if err != nil {
+		return fail(stderr, err, exitUsage)
+	}
+	o.Home = home
+	if o.Dir, err = os.Getwd(); err != nil {
+		return fail(stderr, err, exitError)
+	}
+	said, err := slot.Stop(o)
+	if err != nil {
+		return fail(stderr, err, exitError)
+	}
+	_, _ = fmt.Fprintln(stdout, said)
+	return exitOK
+}
+
+func parseStop(args []string) (o slot.StopOptions, err error) {
+	for _, a := range args {
+		pid, numberErr := strconv.Atoi(a)
+		switch {
+		case a == "--any-checkout":
+			o.AnyCheckout = true
+		case numberErr == nil && pid > 1 && o.PID == 0:
+			o.PID = pid
+		default:
+			return o, fmt.Errorf("unexpected argument to wk stop: %q", a)
+		}
+	}
+	if o.PID == 0 {
+		return o, errors.New("wk stop needs the pid of a run, as wk slots shows it")
+	}
+	return o, nil
 }
 
 func runSlots(home string, args []string, stdout, stderr io.Writer) int {
