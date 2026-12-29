@@ -440,6 +440,7 @@ set_aside = true                   # kept free for this class while none of its 
 
 [go_cache]
 max_mb = 2048                      # trim each private GOCACHE to this after the job
+default_max_mb = 30000             # optional: trim the cache no job names to this, on the gc schedule
 
 [scratch]                          # optional: an external drive for output that can be made again
 path = "/Volumes/scratch"
@@ -453,6 +454,8 @@ The space left for a new job is the free space, less every live claim, `outside_
 A claim counts in full until its job ends, because wk cannot tell how much of it the job has written. It ends when the job ends. If `wk run` is killed and its command lives on, the claim stays until the command ends too. Both are matched by process id and start time, so a new process with an old id keeps nothing alive. A process that outlives both is not counted. wk never pauses or stops a running job: a job that writes more than it claimed is held only by `outside_mb` and the floor. On a disk with no space left to write a claim, jobs wait.
 
 A `wk run` inside another one draws on the outer claim first and asks the gate for the rest. The only inner job of an outer one starts even when the gate refuses, because the outer job waits for it.
+
+`go_cache.max_mb` acts on a cache that a job names. `go_cache.default_max_mb` acts on the cache Go uses when nothing names one: `$GOCACHE` of the gc job, else `~/Library/Caches/go-build`. A place set with `go env -w` is not read. `wk gc scheduled` trims it, so it needs `wk gc schedule install` or `wk init` once. Entries used in the last 4 hours stay, so the cache can be larger than the limit after a busy day. wk 0.8.0 and older refuse a file with this key and then run without any claim, so add it after every wk on the machine is new.
 
 Two things can make a job wait long. A large job can be passed by smaller ones: a waiting job holds no disk space, so as long as running jobs keep the space under its claim, it waits, with no time limit unless `slots.max_wait_seconds` is set. wk does not stop the small jobs to make room for it. In the default `fifo` order, a waiting job also keeps one place of its class, so later jobs of the class wait behind it unless another place is free. A job with a `--disk` size larger than the volume is refused with exit 75.
 

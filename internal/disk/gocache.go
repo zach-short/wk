@@ -78,7 +78,29 @@ func goCacheFiles(dir string) (files []cacheFile, total int64) {
 
 // BoundGoCache trims the cache at dir unless another live job names it.
 func (l *Ledger) BoundGoCache(dir string, now time.Time) (freed int64, err error) {
-	if dir == "" || l.cfg.GoCache.MaxMB == 0 {
+	return l.boundGoCache(dir, l.cfg.GoCache.MaxMB, now)
+}
+
+// BoundDefaultGoCache is BoundGoCache under the limit of the cache that jobs do not name.
+func (l *Ledger) BoundDefaultGoCache(dir string, now time.Time) (freed int64, err error) {
+	return l.boundGoCache(dir, l.cfg.GoCache.DefaultMaxMB, now)
+}
+
+// DefaultGoCache is where the go command keeps its cache when nothing names another place. A
+// place set with go env -w is not read.
+func DefaultGoCache() (string, error) {
+	if dir := os.Getenv("GOCACHE"); filepath.IsAbs(dir) {
+		return dir, nil
+	}
+	caches, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(caches, "go-build"), nil
+}
+
+func (l *Ledger) boundGoCache(dir string, maxMB int, now time.Time) (freed int64, err error) {
+	if dir == "" || maxMB == 0 {
 		return 0, nil
 	}
 	dir = physical(dir)
@@ -91,7 +113,7 @@ func (l *Ledger) BoundGoCache(dir string, now time.Time) (freed int64, err error
 			return 0, nil
 		}
 	}
-	return trimGoCache(dir, l.cfg.GoCache.MaxMB, now)
+	return trimGoCache(dir, maxMB, now)
 }
 
 // GoCacheOf finds the cache a command will use. A job started through env -i names it among the

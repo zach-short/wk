@@ -47,9 +47,11 @@ type Scratch struct {
 	VolumeUUID string `toml:"volume_uuid"`
 }
 
-// GoCache bounds each private GOCACHE a job names. Zero leaves the caches alone.
+// GoCache bounds each private GOCACHE a job names, and apart from that the one Go uses when no
+// job names one. Zero leaves a cache alone.
 type GoCache struct {
-	MaxMB int `toml:"max_mb"`
+	MaxMB        int `toml:"max_mb"`
+	DefaultMaxMB int `toml:"default_max_mb"`
 }
 
 const defaultQuietMin = 60
@@ -97,7 +99,7 @@ func unknownKeys(md toml.MetaData) error {
 // file and then run without any claim, and one of them may share this folder.
 func (c Config) validate() error {
 	for name, mb := range map[string]int{"floor_mb": c.FloorMB, "outside_mb": c.OutsideMB, "default_mb": c.DefaultMB,
-		"quiet_minutes": c.QuietMin, "go_cache.max_mb": c.GoCache.MaxMB} {
+		"quiet_minutes": c.QuietMin, "go_cache.max_mb": c.GoCache.MaxMB, "go_cache.default_max_mb": c.GoCache.DefaultMaxMB} {
 		if mb < 0 {
 			return fmt.Errorf("%s %d must be 0 or more", name, mb)
 		}
