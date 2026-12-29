@@ -60,8 +60,9 @@ func trimGoCache(dir string, maxMB int, now time.Time) (freed int64, err error) 
 
 // goCacheFiles lists only the files go itself trims: <2 hex digits>/<hash>-a and -d.
 func goCacheFiles(dir string) (files []cacheFile, total int64) {
-	for name := range readNames(dir) {
-		if len(name) != 2 || !goCacheNames.MatchString(name) {
+	for name, bucket := range readNames(dir) {
+		// go makes no link here, and what a link points at is not this cache.
+		if len(name) != 2 || !goCacheNames.MatchString(name) || !bucket.IsDir() {
 			continue
 		}
 		for _, e := range readNames(filepath.Join(dir, name)) {

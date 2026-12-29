@@ -351,7 +351,7 @@ A waiting run reads `cpu.conf` again on each pass in which a place is free for i
 
 ### What a run owns
 
-`wk run` follows the processes its command starts. One belongs to the run when it was seen as a child of one that already did, or when it carries the run's mark in `WK_RUN_TREE` and either lost its parent or is still in the session of `wk run`. The first way looks 0.1 s after the start and then each second. macOS hides the environment of its own programs, such as `sh` and `sleep`, so such a program that loses its parent between two looks is missed: it keeps running, `--reap` does not end it and nothing names it. A process that a debugger has attached to is not taken as a child, because macOS shows the debugger as its parent.
+`wk run` follows the processes its command starts. One belongs to the run when it was seen as a child of one that already did, or when it carries the run's mark in `WK_RUN_TREE` and either lost its parent or sits in the session of `wk run` under no process that is older than the run or shows no mark. So a worker that a server started for the run stays the server's, unless the server also gave it up to macOS as an orphan with the run's environment. The first way looks 0.1 s after the start and then each second. macOS hides the environment of its own programs, such as `sh` and `sleep`, so such a program that loses its parent between two looks is missed: it keeps running, `--reap` does not end it and nothing names it. A process that a debugger has attached to is not taken as a child, because macOS shows the debugger as its parent.
 
 | The run | What wk does with processes still there |
 |---|---|

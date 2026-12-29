@@ -175,6 +175,11 @@ type proc struct {
 
 func start(t *testing.T, s spec, argv ...string) *proc {
 	t.Helper()
+	return startWith(t, &syscall.SysProcAttr{Setpgid: true}, s, argv...)
+}
+
+func startWith(t *testing.T, attr *syscall.SysProcAttr, s spec, argv ...string) *proc {
+	t.Helper()
 	encoded, err := json.Marshal(s)
 	if err != nil {
 		t.Fatal(err)
@@ -184,7 +189,7 @@ func start(t *testing.T, s spec, argv ...string) *proc {
 	p.cmd = exec.Command(os.Args[0], argv...)
 	p.cmd.Env = append(os.Environ(), runAsEnv+"="+string(encoded), "PWD="+s.Dir)
 	p.cmd.Dir = s.Dir
-	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	p.cmd.SysProcAttr = attr
 	p.cmd.Stdout, p.cmd.Stderr = createFile(t, p.stdout), createFile(t, p.stderr)
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)

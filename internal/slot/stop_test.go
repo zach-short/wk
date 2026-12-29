@@ -73,6 +73,27 @@ func TestStopEndsTheCommandOfAGoneRun(t *testing.T) {
 	gone(t, command)
 }
 
+// An agent harness runs wk run in a session of its own, and wk stop is typed in another.
+func TestStopEndsAGoneRunOfAnotherSession(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, capacityOne)
+	pidFile := f.path("child.pid")
+	run := startWith(t, &syscall.SysProcAttr{Setsid: true}, f.spec("heavy"), shell(leaves("sleep", pidFile), "wait")...)
+	child := f.started(pidFile)
+	eventually(t, "the command in the place", func() bool { return readRecord(f.placePath("heavy", 0)).Child != nil })
+	command := *readRecord(f.placePath("heavy", 0)).Child
+	t.Cleanup(func() { endOwn(command) })
+	if err := syscall.Kill(run.pid(), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	<-run.done
+	if _, err := f.stop(f.work, run.pid(), false); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, child)
+	gone(t, command)
+}
+
 func TestStopSignalsNothingItDidNotRecord(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, capacityOne)

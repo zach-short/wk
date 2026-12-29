@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/zach-short/wk/internal/flock"
 )
 
 func TestParseIostatReadsTheLastSecond(t *testing.T) {
@@ -56,6 +58,38 @@ func TestAPressedMacStartsOnlyWhenWkRunsNothing(t *testing.T) {
 	release()
 	holder.waitCode(0)
 	waiter.waitCode(0)
+}
+
+func TestAReadingDoesNotWaitForATurnThatIsNeverGivenBack(t *testing.T) {
+	dir := t.TempDir()
+	held, ok, err := flock.TryTake(filepath.Join(dir, busyLock), true)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	defer func() { _ = held.Release() }()
+	g := cpuGate{machine: Machine{Dir: dir}, record: true, now: time.Now,
+		busy: func() (float64, error) { return 4, nil }}
+	began := time.Now()
+	cores, err := g.busyNow()
+	if took := time.Since(began); err != nil || cores != 4 || took < busyTurnWait || took > 3*busyTurnWait {
+		t.Fatalf("cores %v, %v after %v", cores, err, took)
+	}
+}
+
+func TestParseIostatRefusesAShortHeader(t *testing.T) {
+	t.Parallel()
+	if _, err := parseIostat("x\ny\n1 1 1\n1 1 1\n", 8); err == nil {
+		t.Fatal("no error")
+	}
+}
+
+func TestARecordReadAcrossItsRewriteIsTheOldOne(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "place")
+	writeFile(t, path, `{"pid":7,"checkout":"/c"}"child":{"pid":8}}`)
+	if rec := readRecord(path); rec.PID != 7 || rec.Checkout != "/c" || rec.Child != nil {
+		t.Fatalf("read %+v", rec)
+	}
 }
 
 func TestAStatusTakesOneReadingAndOnlyForTheRule(t *testing.T) {

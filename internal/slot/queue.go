@@ -1,6 +1,7 @@
 package slot
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -131,7 +132,7 @@ func (p *place) noteCommand(pid int, mark string) error {
 }
 
 // overwrite replaces content that data extends, in the same file and without cutting it first, so
-// that a reader without the lock never finds it empty.
+// that a reader without the lock finds the old record or the new one.
 func overwrite(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY, 0o644)
 	if err != nil {
@@ -500,9 +501,15 @@ func releaseAll(places []*place) {
 func readRecord(path string) record {
 	var rec record
 	if data, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(data, &rec)
+		_ = decodeRecord(data, &rec)
 	}
 	return rec
+}
+
+// decodeRecord takes the first value of the file. A reader without the lock can see a record as it
+// was and then the end of the longer one that noteCommand writes over it.
+func decodeRecord(data []byte, rec *record) error {
+	return json.NewDecoder(bytes.NewReader(data)).Decode(rec)
 }
 
 func (st waitState) interval(capacity int) time.Duration {

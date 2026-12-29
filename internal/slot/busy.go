@@ -22,6 +22,9 @@ const (
 	// An older reading still counts the runs that have ended since, which leaves places empty.
 	busyFresh  = 2 * time.Second
 	iostatWait = 5 * time.Second
+	// A reading takes one second, so a turn not free after this long belongs to a wk run that
+	// does not run, such as a suspended one.
+	busyTurnWait = 2 * time.Second
 )
 
 type busyReading struct {
@@ -37,10 +40,7 @@ func (g *cpuGate) busyNow() (float64, error) {
 		return r.Cores, nil
 	}
 	if g.record {
-		lock, err := flock.Take(filepath.Join(g.machine.Dir, busyLock), true, nil)
-		if err == nil {
-			defer func() { _ = lock.Release() }()
-		}
+		defer takeTurn(filepath.Join(g.machine.Dir, busyLock))()
 	}
 	// Another waiter can have read while this one waited for the lock.
 	if r, ok := g.freshReading(path); ok {
@@ -57,6 +57,20 @@ func (g *cpuGate) busyNow() (float64, error) {
 		}
 	}
 	return cores, nil
+}
+
+// takeTurn waits for the turn to read, for busyTurnWait at most. It gives what ends the turn.
+func takeTurn(path string) (release func()) {
+	for deadline := time.Now().Add(busyTurnWait); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		lock, ok, err := flock.TryTake(path, true)
+		if err != nil {
+			break
+		}
+		if ok {
+			return func() { _ = lock.Release() }
+		}
+	}
+	return func() {}
 }
 
 // shownBusy is the reading a status gives. A new one takes a second, so without cpu.conf a
@@ -98,8 +112,12 @@ func iostatBusy() (float64, error) {
 // line before it covers the time since the Mac started.
 func parseIostat(out string, cores int) (float64, error) {
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) < 4 || strings.Fields(lines[1])[2] != "id" {
-		return 0, errors.New("iostat: not the output wk knows")
+	unknown := errors.New("iostat: not the output wk knows")
+	if len(lines) < 4 {
+		return 0, unknown
+	}
+	if header := strings.Fields(lines[1]); len(header) < 3 || header[2] != "id" {
+		return 0, unknown
 	}
 	fields := strings.Fields(lines[len(lines)-1])
 	if len(fields) < 3 {

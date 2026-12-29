@@ -186,6 +186,37 @@ func TestAMarkedProcessUnderAMissedOneIsAdopted(t *testing.T) {
 	}
 }
 
+func TestAServersWorkerForTheRunIsNotAdopted(t *testing.T) {
+	server, worker := proc(30, 2, 1), proc(31, 30, 7)
+	late, lateWorker := proc(40, 2, 6), proc(41, 40, 7)
+	h := newHost(proc(root, 2, 5))
+	tree := observed(t, h)
+	h.table = []Process{server, worker, late, lateWorker, proc(2, 1, 0)}
+	marked := []string{MarkEnv + "=m1"}
+	h.env = map[int][]string{31: marked, 41: marked, 40: {"PATH=/bin"}}
+	if err := tree.Adopt(); err != nil {
+		t.Fatal(err)
+	}
+	if got := survivors(t, tree); len(got) != 0 {
+		t.Fatalf("owned %v", got)
+	}
+}
+
+func TestTheRootsSessionCountsForACallerOutsideTheRun(t *testing.T) {
+	h := newHost(proc(root, 1, 0), proc(11, root, 1), proc(12, root, 1))
+	h.sessions = map[int]int{0: 9, root: 5, 11: 5, 12: 12}
+	tree := observed(t, h)
+	if err := tree.UseRootSession(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tree.End(Choice{Root: true}, time.Second, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.signals[root]) != 1 || len(h.signals[11]) != 1 || len(h.signals[12]) != 0 {
+		t.Fatalf("signals %v", h.signals)
+	}
+}
+
 type failsOnce struct {
 	*fakeHost
 	failed bool

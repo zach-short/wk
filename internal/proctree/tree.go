@@ -44,6 +44,8 @@ type Tree struct {
 	uid     int
 	members map[int]Process
 	looked  bool
+	// session is the session of the run, or 0 where the caller's own session is it.
+	session int
 	// unmarked holds the processes whose environment was read and had no mark of this run.
 	unmarked map[int]time.Time
 }
@@ -70,6 +72,16 @@ func (t *Tree) Observe() error {
 		t.members[t.root] = root
 	}
 	t.addChildren(table, live)
+	return nil
+}
+
+// UseRootSession makes the root's session the run's, for a caller that is not inside the run.
+func (t *Tree) UseRootSession() error {
+	session, err := t.host.Session(t.root)
+	if err != nil {
+		return err
+	}
+	t.session = session
 	return nil
 }
 
@@ -112,19 +124,19 @@ func (t *Tree) Adopt() error {
 	if err != nil {
 		return err
 	}
+	live := byPID(table)
 	for _, p := range table {
-		if t.markedByThisRun(p) {
+		if t.markedByThisRun(p, live) {
 			t.members[p.PID] = p
 		}
 	}
-	t.addChildren(table, byPID(table))
+	t.addChildren(table, live)
 	return nil
 }
 
-// markedByThisRun takes a marked process that has no parent left, or that is still in the
-// caller's session. A marked process under a daemon of another session is one the daemon started
-// for this run's request, and it stays the daemon's.
-func (t *Tree) markedByThisRun(p Process) bool {
+// markedByThisRun takes a marked process that has no parent left, or that is in the run's session
+// with no stranger above it.
+func (t *Tree) markedByThisRun(p Process, live map[int]Process) bool {
 	if p.UID != t.uid || t.since.IsZero() || p.Start.Before(t.since) || t.owns(p) {
 		return false
 	}
@@ -139,7 +151,34 @@ func (t *Tree) markedByThisRun(p Process) bool {
 		t.unmarked[p.PID] = p.Start
 		return false
 	}
-	return p.PPID == 1 || !t.Detached(p)
+	return p.PPID == 1 || !t.Detached(p) && t.noStrangerAbove(p, live)
+}
+
+// noStrangerAbove walks up from p to an owned process, or to one that lost its parent. A process
+// on that way that ran before the run, or that shows an environment without the mark, is not the
+// run's: p is then something it made, such as a server's worker for a request of this run.
+func (t *Tree) noStrangerAbove(p Process, live map[int]Process) bool {
+	for range live {
+		if p.PPID == 1 {
+			return true
+		}
+		parent, ok := live[p.PPID]
+		if !ok {
+			return false
+		}
+		if t.owns(parent) {
+			return true
+		}
+		if parent.Start.Before(t.since) {
+			return false
+		}
+		// An empty environment is one that macOS hides.
+		if env, err := t.host.Environ(parent.PID); err == nil && len(env) > 0 && !HasMark(env, t.mark) {
+			return false
+		}
+		p = parent
+	}
+	return false
 }
 
 // Survivors is every owned process that still runs, apart from the root, oldest first.
@@ -170,12 +209,16 @@ func (t *Tree) living(withRoot bool) ([]Process, error) {
 // Detached reports whether p started a session of its own, as a daemon does to outlive the
 // command that started it. Such a process can serve other runs.
 func (t *Tree) Detached(p Process) bool {
-	own, err := t.host.Session(0)
-	if err != nil {
-		return true
+	run := t.session
+	if run == 0 {
+		own, err := t.host.Session(0)
+		if err != nil {
+			return true
+		}
+		run = own
 	}
 	theirs, err := t.host.Session(p.PID)
-	return err != nil || theirs != own
+	return err != nil || theirs != run
 }
 
 // HasMark reports whether env places a process inside the run that owns mark.

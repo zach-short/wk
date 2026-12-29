@@ -413,6 +413,22 @@ func TestSharedGoCacheIsNotTrimmedUnderAnotherJob(t *testing.T) {
 	}
 }
 
+func TestGoCacheTrimDoesNotFollowALinkedFolder(t *testing.T) {
+	t.Parallel()
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	entry := makeGoCache(t, dir, 2<<20, 9*time.Hour)
+	outside := makeGoCache(t, elsewhere, 2<<20, 9*time.Hour)
+	if err := os.Symlink(filepath.Dir(outside), filepath.Join(dir, "ab")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := trimGoCache(dir, 1, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if exists(entry) || !exists(outside) {
+		t.Fatalf("the entry of the cache is there: %v, the one behind the link: %v", exists(entry), exists(outside))
+	}
+}
+
 func makeGoCache(t *testing.T, dir string, size int, age time.Duration) (entry string) {
 	t.Helper()
 	for _, d := range []string{"00", "ff"} {
