@@ -22,6 +22,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/zach-short/wk/internal/config"
 	"github.com/zach-short/wk/internal/daemon"
+	"github.com/zach-short/wk/internal/gate"
 	"github.com/zach-short/wk/internal/gitx"
 	"github.com/zach-short/wk/internal/hive"
 	"github.com/zach-short/wk/internal/setup"
@@ -212,6 +213,8 @@ const (
 	exitOK    = 0
 	exitError = 1
 	exitUsage = 2
+
+	exitSignalBase = 128
 )
 
 func main() {
@@ -409,7 +412,16 @@ func runLanding(home, repoDir string, stderr io.Writer, cmd func(*wk.Env) error)
 	if err != nil {
 		return fail(stderr, err, exitError)
 	}
-	return fail(stderr, cmd(env), exitError)
+	err = cmd(env)
+	return fail(stderr, err, landingExit(err))
+}
+
+func landingExit(err error) int {
+	var interrupted *gate.InterruptError
+	if errors.As(err, &interrupted) {
+		return exitSignalBase + int(interrupted.Signal)
+	}
+	return exitError
 }
 
 func runSubmit(home, repoDir string, args []string, stdout, stderr io.Writer) int {

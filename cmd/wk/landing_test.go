@@ -54,3 +54,43 @@ func TestSubmitPrintsOnlyTheIDAndLandParsesItsFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestLandEndsWithTheStatusOfTheSignalThatStoppedAGate(t *testing.T) {
+	for name, want := range map[string]int{"INT": 130, "TERM": 143} {
+		t.Run(name, func(t *testing.T) {
+			f := testrepo.New(t)
+			t.Setenv("WK_HOME", f.Home)
+			cfg := filepath.Join(f.Home, "demo.toml")
+			data, err := os.ReadFile(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gates := "\n[landing]\nenabled = true\n\n[[gates.run]]\nname = \"unit\"\nrun = [\"sh\", \"-c\", \"kill -" + name + " $PPID; exec sleep 20\"]\n"
+			if err := os.WriteFile(cfg, append(data, gates...), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			ws := filepath.Join(f.Root, "ws")
+			f.Git(t, "worktree", "add", "--quiet", "-b", "ws", ws)
+			if err := os.WriteFile(filepath.Join(ws, "README.md"), []byte("changed\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"--repo", ws, "submit", "-m", "change the readme", "--row", "7"}, &stdout, &stderr); code != exitOK {
+				t.Fatalf("submit: exit %d\n%s", code, stderr.String())
+			}
+			id := strings.TrimSpace(stdout.String())
+
+			if code := run([]string{"--repo", f.Repo, "land", "--loop"}, &stdout, &stderr); code != want {
+				t.Errorf("land --loop: exit %d; want %d\n%s", code, want, stderr.String())
+			}
+
+			stdout.Reset()
+			if code := run([]string{"--repo", f.Repo, "status"}, &stdout, &stderr); code != exitOK {
+				t.Fatalf("status: exit %d\n%s", code, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), id+"  submitted") {
+				t.Errorf("the changeset does not wait for the next pass:\n%s", stdout.String())
+			}
+		})
+	}
+}
