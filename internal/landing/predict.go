@@ -11,12 +11,12 @@ import (
 )
 
 func Predict(repo, base, tip, tree string) (result string, conflicts []string, err error) {
-	out, code, err := run(repo, nil, "-c", "core.quotePath=false", "merge-tree", "--write-tree",
-		"--name-only", "--merge-base="+base, tip, tree)
+	out, code, err := run(repo, nil, "merge-tree", "--write-tree", "--name-only", "-z",
+		"--merge-base="+base, tip, tree)
 	if err != nil && code != 1 {
 		return "", nil, err
 	}
-	first, rest, _ := strings.Cut(out, "\n")
+	first, rest, _ := strings.Cut(out, "\x00")
 	if first == "" {
 		return "", nil, errors.New("git merge-tree printed no tree")
 	}
@@ -28,11 +28,11 @@ func Predict(repo, base, tip, tree string) (result string, conflicts []string, e
 
 func conflictPaths(section string) []string {
 	var paths []string
-	for _, line := range strings.Split(section, "\n") {
-		if line == "" {
+	for _, name := range strings.Split(section, "\x00") {
+		if name == "" {
 			break
 		}
-		paths = append(paths, line)
+		paths = append(paths, name)
 	}
 	sort.Strings(paths)
 	return paths
