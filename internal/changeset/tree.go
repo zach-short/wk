@@ -62,10 +62,35 @@ func indexWork(root, index string) error {
 			return err
 		}
 	}
-	if _, err := runIndexed(root, index, "add", "-A"); err != nil {
+	if err := addWork(root, index, sparse); err != nil {
 		return err
 	}
 	return dropUntracked(root, index, inHead, tracked)
+}
+
+// addWork names each file in a sparse checkout, because git add passes over an edit outside the
+// sparse paths and stops at a new file there. An excluded file that is not on disk stays as in HEAD.
+func addWork(root, index string, sparse bool) error {
+	if !sparse {
+		_, err := runIndexed(root, index, "add", "-A")
+		return err
+	}
+	if _, err := runIndexed(root, index, "add", "-u"); err != nil {
+		return err
+	}
+	edited, err := runIndexed(root, index, "diff", "--name-only", "-z", "--diff-filter=d", "--no-ext-diff", "--no-renames", "--ignore-submodules=dirty")
+	if err != nil {
+		return err
+	}
+	created, err := runIndexed(root, index, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return err
+	}
+	paths := splitNul(edited)
+	for _, p := range splitNul(created) {
+		paths = append(paths, strings.TrimSuffix(p, "/"))
+	}
+	return updatePaths(root, index, "--add", paths)
 }
 
 type entry struct {
