@@ -27,10 +27,8 @@ type lsofRules struct {
 func (rules lsofRules) print(name string) string {
 	var out strings.Builder
 	for len(name) > 0 {
-		size := 1
 		if rules.utf8Locale {
-			var r rune
-			r, size = utf8.DecodeRuneInString(name)
+			r, size := utf8.DecodeRuneInString(name)
 			if size > 1 {
 				if unicode.IsPrint(r) || r == '\u00a0' {
 					out.WriteString(name[:size])
