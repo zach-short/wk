@@ -230,8 +230,12 @@ func refuseLoss(top, tree, result string) error {
 
 func lostFiles(top string, changes []change) ([]string, error) {
 	held := map[string]bool{}
+	removed := map[string]string{}
 	for _, c := range changes {
 		held[c.path] = c.oldMode != noMode
+		if c.newMode == noMode {
+			removed[strings.ToLower(c.path)] = c.path
+		}
 	}
 	var lost []string
 	for _, c := range changes {
@@ -243,13 +247,27 @@ func lostFiles(top string, changes []change) ([]string, error) {
 			return nil, err
 		}
 		for _, p := range displaced {
-			if !held[p] {
+			if !held[p] && !sameFile(top, p, removed[strings.ToLower(p)]) {
 				lost = append(lost, p)
 			}
 		}
 	}
 	slices.Sort(lost)
 	return slices.Compact(lost), nil
+}
+
+// sameFile says whether a and b name one file on disk, as README.md and Readme.md do where the
+// file system ignores case.
+func sameFile(top, a, b string) bool {
+	if b == "" {
+		return false
+	}
+	first, err := os.Lstat(onDisk(top, a))
+	if err != nil {
+		return false
+	}
+	second, err := os.Lstat(onDisk(top, b))
+	return err == nil && os.SameFile(first, second)
 }
 
 func displacedFiles(top string, c change) ([]string, error) {
