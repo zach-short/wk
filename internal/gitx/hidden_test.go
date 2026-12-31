@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zach-short/wk/internal/testrepo"
 )
@@ -217,11 +218,27 @@ func TestHiddenEditsReadsAttributesASparseCheckoutLeftOut(t *testing.T) {
 	wantHidden(t, dir, "c.up")
 }
 
+// macOS refuses a file name that is not valid UTF-8. Linux takes it.
+func namesTheDiskTakes(t *testing.T, names ...string) []string {
+	t.Helper()
+	probe := t.TempDir()
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool {
+		if utf8.ValidString(name) {
+			return false
+		}
+		err := os.WriteFile(filepath.Join(probe, name), nil, 0o644)
+		if err != nil && !errors.Is(err, syscall.EILSEQ) {
+			t.Fatal(err)
+		}
+		return err != nil
+	})
+}
+
 func TestHiddenEditsReadsOddPaths(t *testing.T) {
-	odd := []string{
+	odd := namesTheDiskTakes(t,
 		"-dash", "--stdin", "a b", " lead", "trail ", "new\nline", "end\n", "tab\there", `"quoted"`, "it's",
 		`back\slash`, "glob*[a]?", ":(top)x", "bytes\xff\xfe", "ünï", "d d/\n/-x",
-	}
+	)
 	f := testrepo.New(t)
 	for _, p := range odd {
 		put(t, f.Repo, p, "one\n", 0o644)
@@ -752,6 +769,7 @@ func pick[T any](rng *rand.Rand, from []T) T { return from[rng.IntN(len(from))] 
 
 func randomRepository(t *testing.T, rng *rand.Rand) string {
 	t.Helper()
+	names := namesTheDiskTakes(t, randomPaths...)
 	f := testrepo.New(t)
 	dir := f.Repo
 	unborn := rng.IntN(8) == 0
@@ -770,7 +788,7 @@ func randomRepository(t *testing.T, rng *rand.Rand) string {
 	if rng.IntN(4) == 0 {
 		put(t, dir, "dir/.gitattributes", "*.txt -text\n*.up filter=up\n", 0o644)
 	}
-	for _, p := range randomPaths {
+	for _, p := range names {
 		if rng.IntN(5) == 0 {
 			symlink(t, dir, pick(rng, []string{"plain", "gone"}), mkParent(t, dir, p))
 			continue
@@ -802,7 +820,7 @@ func randomRepository(t *testing.T, rng *rand.Rand) string {
 	// Both lists go through one command each, assume-unchanged first: a git that reads the index
 	// in a sparse checkout drops skip-worktree from files on disk.
 	var assume, skip []string
-	for _, p := range append([]string{"ita", ".gitattributes"}, randomPaths...) {
+	for _, p := range append([]string{"ita", ".gitattributes"}, names...) {
 		if _, err := os.Lstat(filepath.Join(dir, p)); err != nil {
 			continue
 		}
@@ -819,7 +837,7 @@ func randomRepository(t *testing.T, rng *rand.Rand) string {
 	if len(skip) > 0 {
 		setFlags(t, dir, []string{"--skip-worktree"}, skip...)
 	}
-	for _, p := range append([]string{"ita", ".gitattributes"}, randomPaths...) {
+	for _, p := range append([]string{"ita", ".gitattributes"}, names...) {
 		if rng.IntN(3) == 0 {
 			randomEdit(t, rng, dir, p)
 		}
@@ -872,7 +890,9 @@ func randomEdit(t *testing.T, rng *rand.Rand, dir, p string) {
 // git diff drops those, so an edit is a path that both list.
 func slowHiddenEdits(t *testing.T, dir string) []string {
 	t.Helper()
-	copied := filepath.Join(t.TempDir(), "copy")
+	temp, err := filepath.EvalSymlinks(t.TempDir())
+	must(t, err)
+	copied := filepath.Join(temp, "copy")
 	if out, err := exec.Command("cp", "-a", dir, copied).CombinedOutput(); err != nil {
 		t.Fatalf("cp: %v\n%s", err, out)
 	}
