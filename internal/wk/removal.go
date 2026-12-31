@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -146,9 +147,15 @@ func refuseChanges(wt string) error {
 	if err != nil {
 		return fmt.Errorf("git could not list its changes: %w", err)
 	}
+	hidden, err := gitx.HiddenEdits(wt)
+	if err != nil {
+		return fmt.Errorf("git could not list its hidden changes: %w", err)
+	}
+	changed := slices.Concat(dirty, hidden)
+	slices.Sort(changed)
 	copied := readCopied(wt)
 	work := 0
-	for _, rel := range dirty {
+	for _, rel := range slices.Compact(changed) {
 		file := filepath.Join(wt, filepath.FromSlash(rel))
 		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
 			continue

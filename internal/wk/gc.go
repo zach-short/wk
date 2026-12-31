@@ -167,7 +167,7 @@ func (e *Env) judgeFromReads(s survey, w gitx.Worktree) Judgment {
 	if live := procs.In(s.procs, dir); len(live) > 0 {
 		keep("a process is working in it: %s", procList(live))
 	}
-	dirty, dirtyErr := changedOrStaged(e.git, w.Path)
+	dirty, dirtyErr := uncommittedPaths(e.git, w.Path)
 	j.Dirty = len(dirty)
 	if dirtyErr == nil {
 		j.held, j.base = heldByBase(e.git, w.Path, s.base, dirty), s.base
@@ -223,9 +223,10 @@ func (e *Env) judgeFromReads(s survey, w gitx.Worktree) Judgment {
 	return j
 }
 
-// changedOrStaged adds the staged paths, because git worktree remove refuses them and DirtyPaths
-// does not show one such as a staged pointer of a submodule set to ignore = all.
-func changedOrStaged(git *gitx.Reader, wt string) ([]string, error) {
+// uncommittedPaths adds what DirtyPaths does not show: a staged path such as the pointer of a
+// submodule set to ignore = all, which git worktree remove refuses, and an edit that an index flag
+// hides, which git worktree remove deletes.
+func uncommittedPaths(git *gitx.Reader, wt string) ([]string, error) {
 	dirty, err := git.DirtyPaths(wt)
 	if err != nil {
 		return nil, err
@@ -234,7 +235,11 @@ func changedOrStaged(git *gitx.Reader, wt string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	all := append(dirty, staged...)
+	hidden, err := git.HiddenEdits(wt)
+	if err != nil {
+		return nil, err
+	}
+	all := slices.Concat(dirty, staged, hidden)
 	slices.Sort(all)
 	return slices.Compact(all), nil
 }

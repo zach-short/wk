@@ -151,6 +151,14 @@ func foldersBeforeHookRemoval(env *Env, envErr error, wt string) ([]string, erro
 	if err != nil {
 		return nil, fmt.Errorf("%s is kept: git could not list its changes: %w", wt, err)
 	}
+	hidden, err := gitx.HiddenEdits(wt)
+	if err != nil {
+		return nil, fmt.Errorf("%s is kept: git could not list its hidden changes: %w", wt, err)
+	}
+	if len(hidden) > 0 {
+		return nil, fmt.Errorf("%s is kept: it has %s that git status does not show, such as %s", wt,
+			count(len(hidden), "changed path", "changed paths"), printable(hidden[0]))
+	}
 	if len(dirty) > 0 {
 		folders, err := env.foldersToSetAside(wt)
 		if err != nil {
