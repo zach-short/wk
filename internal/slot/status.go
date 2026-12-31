@@ -62,6 +62,8 @@ type RunRecord struct {
 	Command      string    `json:"command"`
 	Cached       bool      `json:"cached,omitempty"`
 	SavedSeconds float64   `json:"saved_seconds,omitempty"`
+
+	Blocked map[blockReason]float64 `json:"blocked_seconds,omitempty"`
 }
 
 type LogSummary struct {
@@ -234,6 +236,8 @@ func (rr *RunRecord) set(key, value string) {
 		rr.Workspace = value
 	case "cmd":
 		rr.Command = value
+	case "blocked":
+		rr.Blocked = parseBlocked(value)
 	case "cached":
 		rr.Cached = value == "1"
 	case "saved":

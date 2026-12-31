@@ -194,7 +194,7 @@ func (c *gateCache) prune(now time.Time) {
 	}
 	for _, e := range entries {
 		info, err := e.Info()
-		if err == nil && strings.HasSuffix(e.Name(), ".json") && now.Sub(info.ModTime()) > c.ttl {
+		if err == nil && (strings.HasSuffix(e.Name(), ".json") || strings.HasSuffix(e.Name(), ".lock")) && now.Sub(info.ModTime()) > c.ttl {
 			_ = os.Remove(filepath.Join(c.dir, e.Name()))
 		}
 	}
@@ -223,15 +223,19 @@ func writeAtomic(path string, data []byte, mode fs.FileMode) error {
 	return err
 }
 
+func (r *runner) logDir() string {
+	if m, found, err := LoadMachine(r.opts.Home); err == nil && found {
+		return m.Dir
+	}
+	return defaultSlotsDir(r.opts.Home)
+}
+
 func (r *runner) cachedPass(e *cacheEntry) int {
 	r.cachedHit = true
 	r.say("cached pass from %s (ran %.1fs); set %s=1 to run it", e.Time.Format(logTimeLayout), e.RunSeconds, NoCacheEnv)
-	dir := defaultSlotsDir(r.opts.Home)
-	if m, found, err := LoadMachine(r.opts.Home); err == nil && found {
-		dir = m.Dir
-	}
-	line := fmt.Sprintf("class=%s\tpid=%d\texit=0\twait=0.0s\trun=0.0s\tdir=%s\tcmd=%s\tcached=1\tsaved=%.1fs",
-		r.opts.Class, os.Getpid(), noTabs(r.dir), noTabs(formatCommand(r.argv)), e.RunSeconds)
+	dir := r.logDir()
+	line := fmt.Sprintf("class=%s\tpid=%d\texit=0\twait=%.1fs\trun=0.0s%s\tdir=%s\tcmd=%s\tcached=1\tsaved=%.1fs",
+		r.opts.Class, os.Getpid(), r.totalWait().Seconds(), r.clock.logField(), noTabs(r.dir), noTabs(formatCommand(r.argv)), e.RunSeconds)
 	if err := appendLog(dir, runsLog, line); err != nil {
 		r.say("cannot write %s: %v", filepath.Join(dir, runsLog), err)
 	}

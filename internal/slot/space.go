@@ -114,6 +114,7 @@ func (r *runner) spaceOnly(maxWait time.Duration, sigs <-chan os.Signal) (int, b
 		var st waitState
 		ok := r.space.take(rec, &st)
 		r.waited = time.Since(start)
+		r.noteBlocked(st, ok)
 		r.notePass(q, st, pass, ok)
 		if ok {
 			return 0, false

@@ -11,14 +11,15 @@ import (
 const receiptMode fs.FileMode = 0o644
 
 type receipt struct {
-	Class       string  `json:"class"`
-	Held        bool    `json:"held"`
-	Started     bool    `json:"started"`
-	Cached      bool    `json:"cached"`
-	WaitSeconds float64 `json:"wait_seconds"`
-	RunSeconds  float64 `json:"run_seconds"`
-	Exit        int     `json:"exit"`
-	Signal      *string `json:"signal"`
+	Class       string                  `json:"class"`
+	Held        bool                    `json:"held"`
+	Started     bool                    `json:"started"`
+	Cached      bool                    `json:"cached"`
+	WaitSeconds float64                 `json:"wait_seconds"`
+	Blocked     map[blockReason]float64 `json:"blocked_seconds"`
+	RunSeconds  float64                 `json:"run_seconds"`
+	Exit        int                     `json:"exit"`
+	Signal      *string                 `json:"signal"`
 }
 
 func (r *runner) receiptPath() string {
@@ -42,7 +43,7 @@ func (r *runner) removeReceipt() {
 func (r *runner) receipt(o outcome) receipt {
 	rc := receipt{
 		Class: r.opts.Class, Held: r.heldAPlace, Started: r.startedChild, Cached: r.cachedHit,
-		WaitSeconds: max(r.waited, r.waitedAtEnd).Seconds(), RunSeconds: r.ran.Seconds(), Exit: o.code,
+		WaitSeconds: r.totalWait().Seconds(), Blocked: r.clock.seconds(), RunSeconds: r.ran.Seconds(), Exit: o.code,
 	}
 	if o.signal != 0 {
 		name := o.String()
