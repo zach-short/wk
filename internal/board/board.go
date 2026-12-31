@@ -51,12 +51,43 @@ func index(cells []string, header string) int {
 }
 
 func tableCells(line string) ([]string, bool) {
-	line = strings.TrimSpace(line)
-	if !strings.HasPrefix(line, "|") {
+	body, ok := strings.CutPrefix(strings.TrimSpace(line), "|")
+	if !ok {
 		return nil, false
 	}
-	line = strings.TrimSuffix(strings.TrimPrefix(line, "|"), "|")
-	return strings.Split(line, "|"), true
+	return splitAtSeparators(trimClosingBorder(body)), true
+}
+
+func trimClosingBorder(body string) string {
+	last := len(body) - 1
+	if last >= 0 && isSeparator(body, last) {
+		return body[:last]
+	}
+	return body
+}
+
+func splitAtSeparators(body string) []string {
+	var cells []string
+	start := 0
+	for i := range len(body) {
+		if isSeparator(body, i) {
+			cells = append(cells, unescapePipes(body[start:i]))
+			start = i + 1
+		}
+	}
+	return append(cells, unescapePipes(body[start:]))
+}
+
+func isSeparator(s string, i int) bool {
+	return s[i] == '|' && trailingBackslashes(s[:i])%2 == 0
+}
+
+func trailingBackslashes(s string) int {
+	return len(s) - len(strings.TrimRight(s, `\`))
+}
+
+func unescapePipes(cell string) string {
+	return strings.ReplaceAll(cell, `\|`, "|")
 }
 
 func Parse(cell string) (paths, unread []string) {
