@@ -18,6 +18,7 @@ type templateState struct {
 	Commit      string    `json:"commit"`
 	RefreshBlob string    `json:"refresh_blob"`
 	RefreshedAt time.Time `json:"refreshed_at"`
+	Unfinished  bool      `json:"unfinished,omitempty"`
 }
 
 func (e *Env) TemplateDir() string { return e.inPrimary(e.Cfg.Template.Path) }
@@ -64,6 +65,9 @@ func (e *Env) refreshLocked(full bool) error {
 	}
 	dir := e.TemplateDir()
 	if err := e.placeTemplate(dir, commit); err != nil {
+		return err
+	}
+	if err := e.markUnfinished(); err != nil {
 		return err
 	}
 	if err := e.copyFiles(dir); err != nil {
@@ -200,6 +204,15 @@ func (e *Env) readState() (templateState, bool, error) {
 	return s, true, nil
 }
 
+func (e *Env) markUnfinished() error {
+	s, found, err := e.readState()
+	if err != nil || !found {
+		return err
+	}
+	s.Unfinished = true
+	return e.writeState(s)
+}
+
 func (e *Env) writeState(s templateState) error {
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
@@ -234,6 +247,9 @@ func (e *Env) staleReason(baseCommit string) (why string, full bool, err error) 
 	}
 	if ok, err := hasMarker(dir); err != nil || !ok {
 		return "the template has no marker", true, nil
+	}
+	if s.Unfinished {
+		return "the last template refresh did not finish", true, nil
 	}
 	blob, err := e.refreshBlob(baseCommit)
 	if err != nil {
