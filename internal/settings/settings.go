@@ -2,6 +2,7 @@ package settings
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,11 +66,19 @@ func Command(exe, verb string) string {
 	return quote(exe) + " " + verb
 }
 
-func quote(s string) string {
-	if strings.ContainsAny(s, " '\"\\$`") {
-		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+func quote(word string) string {
+	if word == "" || strings.ContainsFunc(word, needsQuotes) {
+		return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 	}
-	return s
+	return word
+}
+
+func needsQuotes(r rune) bool {
+	switch {
+	case 'a' <= r && r <= 'z', 'A' <= r && r <= 'Z', '0' <= r && r <= '9':
+		return false
+	}
+	return !strings.ContainsRune("-_./:,+@%=", r)
 }
 
 func (en Entry) command(exe string) string {
@@ -138,7 +147,7 @@ func (en Entry) group(exe string) (json.RawMessage, error) {
 }
 
 func Uninstall(path string) (changed bool, err error) {
-	if _, err := os.Stat(path); os.IsNotExist(err) {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
 		return false, nil
 	}
 	return edit(path, func(root *object) error {
@@ -167,7 +176,11 @@ func dropWK(hooks *object) error {
 }
 
 func edit(path string, change func(root *object) error) (bool, error) {
-	before, err := os.ReadFile(path)
+	target, err := linkTarget(path)
+	if err != nil {
+		return false, err
+	}
+	before, err := os.ReadFile(target)
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
@@ -185,7 +198,19 @@ func edit(path string, change func(root *object) error) (bool, error) {
 	if sameJSON(before, after) || (len(bytes.TrimSpace(before)) == 0 && len(root) == 0) {
 		return false, nil
 	}
-	return true, writeAtomic(path, after)
+	return true, writeAtomic(target, after)
+}
+
+func linkTarget(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return path, nil
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot follow the link: %w", path, err)
+	}
+	return target, nil
 }
 
 func withoutWK(raw json.RawMessage, event string) ([]json.RawMessage, error) {
@@ -238,10 +263,11 @@ func withoutWK(raw json.RawMessage, event string) ([]json.RawMessage, error) {
 
 // IsWK says whether command runs one of wk's hooks, plain or ending in guard. Leading VAR=value
 // words are skipped, so the fallback proof's WK_HOOK_FAIL=1 prefix is still recognised and
-// removed.
+// removed. The space added for leaseVerb stands in for the one TrimSpace takes from an old lease
+// command whose primary was empty.
 func IsWK(command string) bool {
 	command = strings.TrimSuffix(strings.TrimSpace(command), guard)
-	if rest, _, ok := strings.Cut(command, " "+leaseVerb); ok {
+	if rest, _, ok := strings.Cut(command+" ", " "+leaseVerb); ok {
 		return runsWK(rest)
 	}
 	for _, en := range Entries {
@@ -269,18 +295,45 @@ func sameJSON(a, b []byte) bool {
 }
 
 func writeAtomic(path string, data []byte) error {
-	mode := os.FileMode(0o644)
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".wk.tmp"
-	if err := os.WriteFile(tmp, data, mode); err != nil {
+	tmp, err := createBeside(path)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, writeErr := tmp.Write(data)
+	err = errors.Join(writeErr, tmp.Close())
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(tmp.Name()))
+	}
+	return nil
+}
+
+// createBeside gives the temporary file the permissions of the file at path. The chmod undoes
+// what the umask took from them; a new file has none to restore, so the umask applies to it.
+func createBeside(path string) (*os.File, error) {
+	dir, _ := filepath.Split(path)
+	name := dir + "." + rand.Text() + ".wk.tmp"
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	}
+	if err != nil {
+		return nil, err
+	}
+	mode := info.Mode().Perm()
+	tmp, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return nil, err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		return nil, errors.Join(err, tmp.Close(), os.Remove(name))
+	}
+	return tmp, nil
 }
 
 type object []member
