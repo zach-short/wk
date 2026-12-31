@@ -10,8 +10,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"syscall"
 	"time"
+
+	"github.com/zach-short/wk/internal/flock"
 )
 
 const (
@@ -51,26 +52,25 @@ type Queue struct {
 	Path string
 }
 
-func (q Queue) Append(r Record) error {
+func (q Queue) Append(r Record) (err error) {
 	line, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(q.Path, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o644)
+	lock, err := flock.Take(q.Path, true, nil)
 	if err != nil {
 		return err
 	}
-	err = appendQueueLine(f, append(line, '\n'))
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	defer func() { err = errors.Join(err, lock.Release()) }()
+	f, err := os.OpenFile(q.Path, os.O_RDWR|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
 	}
-	return err
+	defer func() { err = errors.Join(err, f.Close()) }()
+	return appendQueueLine(f, append(line, '\n'))
 }
 
 func appendQueueLine(f *os.File, line []byte) error {
-	if err := lockQueueFile(f); err != nil {
-		return err
-	}
 	if err := settleUnfinishedLine(f); err != nil {
 		return err
 	}
@@ -78,18 +78,6 @@ func appendQueueLine(f *os.File, line []byte) error {
 		return err
 	}
 	return f.Sync()
-}
-
-func lockQueueFile(f *os.File) error {
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, syscall.EINTR) {
-			return &fs.PathError{Op: "flock", Path: f.Name(), Err: err}
-		}
-	}
 }
 
 func settleUnfinishedLine(f *os.File) error {
