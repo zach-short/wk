@@ -128,6 +128,9 @@ func workTree(top, head string) (string, error) {
 	if err := addIgnoredToo(top, env, filepath.Join(dir, "paths"), staged); err != nil {
 		return "", err
 	}
+	if err := refuseSparseEdits(top, env); err != nil {
+		return "", err
+	}
 	tree, _, err := run(top, env, "write-tree")
 	if err != nil {
 		return "", err
@@ -163,6 +166,17 @@ func addIgnoredToo(top string, env []string, list string, paths []string) error 
 	literal := append(slices.Clone(env), "GIT_LITERAL_PATHSPECS=1")
 	_, _, err := run(top, literal, "add", "-f", "--pathspec-from-file="+list, "--pathspec-file-nul")
 	return err
+}
+
+// refuseSparseEdits stops for edits outside a sparse checkout: git add passes over them, and the
+// checkout of the merged tree then takes those files off the disk.
+func refuseSparseEdits(top string, env []string) error {
+	out, _, err := run(top, env, "diff", "--name-only", "-z", "--diff-filter=d", "--no-ext-diff", "--no-renames", "--ignore-submodules=dirty")
+	if err != nil || out == "" {
+		return err
+	}
+	edited := strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+	return fmt.Errorf("%s has edits outside its sparse checkout, and sync would remove them, so it changed nothing: add these paths with git sparse-checkout add and run wk sync again:%s", top, pathLines(edited))
 }
 
 func refuseUncaptured(top, head, tree string, staged []string) error {
