@@ -196,7 +196,7 @@ func (w *walker) end() {
 
 func (w *walker) command(verb string, args []word) {
 	switch verb {
-	case "cd", "pushd", "popd":
+	case "cd", "chdir", "pushd", "popd":
 		w.cd(verb, args)
 	case "case":
 		w.dirs = []string{""}
@@ -645,24 +645,34 @@ func startingPoints(args []word) []word {
 	return args[:end]
 }
 
+var tarPaths = []string{"--directory", "--cd", "--one-top-level", "--file", "--index-file", "--listed-incremental", "--volno-file"}
+
 func tarWrites(args []word) []word {
 	out := operands(args)
 	extract := false
 	for i, a := range args {
-		t := a.text
-		short := strings.HasPrefix(t, "-") != strings.HasPrefix(t, "--") || i == 0 && !strings.HasPrefix(t, "-")
-		extract = extract || t == "--extract" || t == "--get" || short && strings.Contains(t, "x")
-		if v, ok := strings.CutPrefix(t, "--directory="); ok {
-			out = append(out, literal(v))
-		}
-		if j := strings.IndexByte(t, 'C'); short && j >= 0 && j+1 < len(t) {
-			out = append(out, literal(t[j+1:]))
-		}
+		bundled := i == 0 && !strings.HasPrefix(a.text, "-")
+		extract = extract || bundled && strings.Contains(a.text, "x") || hasOption([]word{a}, "x", "--extract", "--get")
+		out = appendValue(out, tarPath(a))
 	}
 	if extract {
 		out = append(out, word{text: "."})
 	}
 	return out
+}
+
+// tarPath is the path joined to an option that names a file or directory tar writes.
+func tarPath(a word) string {
+	if hasOption([]word{a}, "", tarPaths...) {
+		_, value, _ := strings.Cut(a.text, "=")
+		return value
+	}
+	cluster, dashed := strings.CutPrefix(a.text, "-")
+	i := strings.IndexAny(cluster, "CfgbTX")
+	if !dashed || strings.HasPrefix(cluster, "-") || i < 0 || strings.IndexByte("bTX", cluster[i]) >= 0 {
+		return ""
+	}
+	return cluster[i+1:]
 }
 
 func (w *walker) git(args []word) {
