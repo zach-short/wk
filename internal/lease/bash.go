@@ -205,7 +205,9 @@ func (w *walker) command(verb string, args []word) {
 		w.dirs = []string{""}
 	case "trap", "alias":
 		w.deferred(verb, args)
-	case "sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh":
+	case "sh", "bash", "zsh", "dash", "ksh", "mksh":
+		w.optionShell(verb, args)
+	case "fish", "csh", "tcsh":
 		w.shell(args)
 	case "source", ".":
 		if ops := operands(args); len(ops) > 0 && fromStdin(ops) {
@@ -328,18 +330,94 @@ func (w *walker) deferred(verb string, args []word) {
 	}
 }
 
-func (w *walker) shell(args []word) {
+// shellRun is what a shell runs: the program of `-c`, standard input, or, when zero, neither.
+type shellRun struct {
+	program string
+	stdin   bool
+}
+
+func (w *walker) shell(args []word) { w.runShell(anyShellRun(args)) }
+
+// optionShell also walks what anyShellRun finds when the two readings differ, so that a `-c` after
+// a script file, or in a word the shell takes as a value, is still refused.
+func (w *walker) optionShell(verb string, args []word) {
+	run, other := orderedShellRun(verb, args), anyShellRun(args)
+	w.runShell(run)
+	if other != run {
+		w.runShell(other)
+	}
+}
+
+func (w *walker) runShell(run shellRun) {
+	if run.stdin {
+		w.add(w.dirs, unseen("standard input"))
+		return
+	}
+	w.nested(w.dirs, run.program)
+}
+
+// anyShellRun takes the first `-c` in any position, and the first operand after it as the program.
+func anyShellRun(args []word) shellRun {
 	for i, a := range args {
 		if len(a.text) > 1 && a.text[0] == '-' && a.text[1] != '-' && strings.ContainsRune(a.text, 'c') {
 			if ops := operands(args[i+1:]); len(ops) > 0 {
-				w.nested(w.dirs, ops[0].text)
+				return shellRun{program: ops[0].text}
 			}
-			return
+			return shellRun{}
 		}
 	}
-	if fromStdin(operands(args)) {
-		w.add(w.dirs, unseen("standard input"))
+	return shellRun{stdin: fromStdin(operands(args))}
+}
+
+// orderedShellRun reads the options left to right, as the shell does. A `-c` with no program
+// counts as standard input, so that a missing value never reads as a command with no write.
+func orderedShellRun(verb string, args []word) shellRun {
+	letters, ops := shellOptions(verb, args)
+	switch {
+	case len(ops) > 0 && strings.Contains(letters, "c"):
+		return shellRun{program: ops[0].text}
+	case strings.Contains(letters, "s") || fromStdin(ops):
+		return shellRun{stdin: true}
 	}
+	return shellRun{}
+}
+
+func shellOptions(verb string, args []word) (letters string, ops []word) {
+	for len(args) > 0 {
+		option := args[0].text
+		if !strings.HasPrefix(option, "-") && !strings.HasPrefix(option, "+") {
+			break
+		}
+		args = args[1:]
+		if option == "-" || option == "--" {
+			break
+		}
+		group, values := shellOptionGroup(verb, option)
+		letters += group
+		args = args[min(values, len(args)):]
+	}
+	return letters, args
+}
+
+func shellOptionGroup(verb, option string) (letters string, values int) {
+	if strings.HasPrefix(option, "--") {
+		if verb == "bash" && (option == "--rcfile" || option == "--init-file") {
+			return "", 1
+		}
+		return "", 0
+	}
+	letters = option[1:]
+	switch verb {
+	case "bash":
+		return letters, strings.Count(letters, "o") + strings.Count(letters, "O")
+	case "zsh":
+		before, name, named := strings.Cut(letters, "o")
+		if named && name == "" {
+			return before, 1
+		}
+		return before, 0
+	}
+	return letters, strings.Count(letters, "o")
 }
 
 func fromStdin(ops []word) bool {
