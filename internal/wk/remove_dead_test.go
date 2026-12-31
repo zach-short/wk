@@ -87,3 +87,51 @@ func TestRemoveDeadNeverRemovesTheMainCheckout(t *testing.T) {
 	}
 	assertStays(t, f.Repo)
 }
+
+func TestGCCompleted(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	e := idle(t, f)
+	dir := addWorktree(t, f, "done")
+	other := addWorktree(t, f, "other")
+	head := f.Git(t, "rev-parse", "HEAD")
+	for _, args := range [][4]string{{dir, "worktree-other", head, "main"}, {dir, "worktree-done", "old", "main"}, {dir, "worktree-done", head, "other"}, {f.Repo, "main", head, "main"}} {
+		if e.GCCompleted(io.Discard, args[0], args[1], args[2], args[3]) == nil {
+			t.Fatal("accepted a mismatched checkout")
+		}
+	}
+	writeIn(t, other, ".gitignore", ".env\n")
+	f.Git(t, "-C", other, "add", ".gitignore")
+	f.Git(t, "-C", other, "commit", "-m", "ignore")
+	f.Git(t, "merge", "--ff-only", "worktree-other")
+	writeIn(t, other, ".env", "private")
+	if e.GCCompleted(io.Discard, other, "worktree-other", f.Git(t, "rev-parse", "HEAD"), "main") == nil {
+		t.Fatal("removed ignored data")
+	}
+	if err := e.GCCompleted(io.Discard, dir, "worktree-done", head, "main"); err != nil {
+		t.Fatal(err)
+	}
+	assertGone(t, f, dir)
+	assertStays(t, other)
+	if gitx.BranchExists(f.Repo, "worktree-done") {
+		t.Fatal("merged branch left behind")
+	}
+}
+
+func TestGCCompletedDetached(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	e := idle(t, f)
+	dir := filepath.Join(f.Repo, ".claude", "worktrees", "detached")
+	f.Git(t, "worktree", "add", "--detach", dir, "main")
+	head := f.Git(t, "rev-parse", "main")
+	f.Git(t, "worktree", "lock", dir)
+	if e.GCCompleted(io.Discard, dir, "-", head, "main") == nil {
+		t.Fatal("removed locked checkout")
+	}
+	f.Git(t, "worktree", "unlock", dir)
+	if err := e.GCCompleted(io.Discard, dir, "-", head, "main"); err != nil {
+		t.Fatal(err)
+	}
+	assertGone(t, f, dir)
+}

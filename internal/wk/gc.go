@@ -442,7 +442,31 @@ func (e *Env) prune() error {
 	return err
 }
 
+// GCCompleted limits an assignment's cleanup to its recorded checkout and exact merged tip.
+func (e *Env) GCCompleted(out io.Writer, dir, branch, head, base string) error {
+	if !filepath.IsAbs(dir) || physical(dir) != dir || physical(e.Repo.Primary) == dir ||
+		branch == "" || branch == base || base != e.Cfg.Workspace.Base || head == "" {
+		return errors.New("expected a linked checkout, its branch and commit, and the configured base")
+	}
+	if branch == "-" {
+		branch = ""
+	}
+	w := gitx.Worktree{Path: dir, Branch: branch, Head: head, Detached: branch == ""}
+	removed, err := e.removeChecked(out, w, true)
+	if err != nil {
+		return err
+	}
+	if !removed {
+		return errors.New("checkout retained")
+	}
+	return nil
+}
+
 func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
+	return e.removeChecked(out, w, false)
+}
+
+func (e *Env) removeChecked(out io.Writer, w gitx.Worktree, completed bool) (bool, error) {
 	lock, err := takeRemovalLockVia(e.limitingGitReads().git, e.Repo.Primary)
 	if err != nil {
 		e.printLine(out, "kept", w, err.Error())
@@ -460,6 +484,18 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 			return false, e.unreadFailure(j)
 		}
 		return false, nil
+	}
+	if completed {
+		if j.Worktree.Path != w.Path || j.Worktree.Head != w.Head || j.Worktree.Branch != w.Branch ||
+			j.Worktree.Detached != w.Detached || (!w.Detached && !j.DeleteBranch) ||
+			j.Dirty != 0 || len(j.foldersToMove) != 0 ||
+			!e.limitingGitReads().git.IsAncestor(e.Repo.Primary, w.Head, "refs/heads/"+e.Cfg.Workspace.Base) {
+			return false, errors.New("assignment changed, unmerged, or holds local files")
+		}
+		status, err := e.limitingGitReads().git.Run(w.Path, "status", "--porcelain", "--ignored", "--untracked-files=all", "--ignore-submodules=none")
+		if err != nil || status != "" {
+			return false, errors.New("cannot confirm an empty checkout status")
+		}
 	}
 	moved, err := e.setAsideAll(j.Worktree.Path, j.foldersToMove)
 	if err != nil {
@@ -491,6 +527,12 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 		return true, nil
 	}
 	after := e.limitingGitReads()
+	if completed {
+		tip, err := after.git.Run(e.Repo.Primary, "rev-parse", "--verify", "refs/heads/"+w.Branch)
+		if err != nil || tip != w.Head {
+			return true, errors.New("branch changed after removal")
+		}
+	}
 	ancestor := after.git.IsAncestor(e.Repo.Primary, "refs/heads/"+j.Worktree.Branch, "refs/heads/"+e.Cfg.Workspace.Base)
 	if err := after.git.Expired(); err != nil {
 		e.printLine(out, "removed", w, "branch "+j.Worktree.Branch+" kept: "+unknownState(err))

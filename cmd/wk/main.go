@@ -39,6 +39,7 @@ const usage = `usage:
   wk [--repo <absolute dir>] template refresh
   wk [--repo <absolute dir>] new <row> [--sparse|--full]
   wk [--repo <absolute dir>] gc [--apply|--json]
+  wk [--repo <absolute dir>] gc completed <absolute worktree> <branch> <head> <base>
   wk [--repo <absolute dir>] gc set-aside
   wk [--repo <absolute dir>] gc restore <entry>
   wk [--repo <absolute dir>] gc schedule install|uninstall
@@ -795,6 +796,13 @@ func realLaunchd() (wk.Launchd, error) {
 const restoreEntry = "restore\x00"
 
 func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
+	if len(args) == 5 && args[0] == "completed" {
+		env, err := wk.OpenForGC(home, repoDir, stderr)
+		if err != nil {
+			return fail(stderr, err, exitError)
+		}
+		return fail(stderr, env.GCCompleted(stdout, args[1], args[2], args[3], args[4]), exitError)
+	}
 	what := strings.Join(args, " ")
 	entry := ""
 	if len(args) == 2 && args[0] == "restore" {
