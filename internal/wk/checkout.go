@@ -18,8 +18,12 @@ const (
 )
 
 func checkoutRecord(state, primary string) string {
+	return filepath.Join(state, checkoutsDir, checkoutKey(primary))
+}
+
+func checkoutKey(primary string) string {
 	sum := sha256.Sum256([]byte(primary))
-	return filepath.Join(state, checkoutsDir, fmt.Sprintf("%x", sum[:8]))
+	return fmt.Sprintf("%x", sum[:8])
 }
 
 func recordCheckout(home, name, primary string) {

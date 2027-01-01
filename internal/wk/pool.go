@@ -33,11 +33,15 @@ type poolSlot struct {
 	Commit      string    `json:"commit"`
 	RefreshBlob string    `json:"refresh_blob"`
 	MadeAt      time.Time `json:"made_at"`
+
+	Content slotContent `json:"content,omitempty"`
 }
 
+// shape changes when an earlier version of wk checked a slot out in another way. A "full" slot of
+// such a version could have the sparse patterns of the main checkout.
 func (e *Env) shape(sparse bool) string {
 	if !sparse {
-		return "full"
+		return "full, no patterns"
 	}
 	return "sparse " + strings.Join(sparseExcludes(e.Cfg.Workspace.SparseExclude), " ")
 }
@@ -129,19 +133,25 @@ func (e *Env) takeSlot(dir, commit string, sparse bool) (*slotEntry, error) {
 		e.say("pool: no ready %s slot", kind(sparse))
 		return nil, nil
 	}
-	if err := os.Remove(pick.marker); err != nil {
-		return nil, err
-	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return nil, err
 	}
-	if err := e.underAdminLock(func() error {
-		_, err := gitx.Run(e.Repo.Primary, "worktree", "move", pick.path, dir)
-		return err
-	}); err != nil {
+	if err := e.underAdminLock(func() error { return e.moveSlot(*pick, dir) }); err != nil {
 		return nil, err
 	}
 	return pick, nil
+}
+
+// moveSlot looks for dir again, because git moves a worktree into a directory that exists.
+func (e *Env) moveSlot(s slotEntry, dir string) error {
+	if err := refuseExisting(dir); err != nil {
+		return err
+	}
+	if err := os.Remove(s.marker); err != nil {
+		return err
+	}
+	_, err := gitx.Run(e.Repo.Primary, "worktree", "move", s.path, dir)
+	return err
 }
 
 func (e *Env) finishClaim(dir, branch, commit string, slot poolSlot) error {
@@ -333,6 +343,9 @@ func (e *Env) makeSlot(sparse bool) error {
 	}
 	if err != nil {
 		return fmt.Errorf("pool slot %s: %w; the next fill removes it unless something was added or changed in it", e.display(dir), err)
+	}
+	if slot.Content, err = e.readSlotContent(dir); err != nil {
+		return fmt.Errorf("pool slot %s: %w", e.display(dir), err)
 	}
 	slot.State = slotReady
 	if err := writeSlot(marker, slot); err != nil {

@@ -17,7 +17,7 @@ type CheckoutDetail struct {
 
 var repoStateFiles = []string{
 	checkoutsDir, scheduledFile, goneFile, "gc.log", "hook.log", "git-admin.lock",
-	"template.json", "template.lock", "pool.lock", "pool-fill.lock", "pool.log",
+	sharedTemplateState, templatesDir, "template.lock", "pool.lock", "pool-fill.lock", "pool.log",
 	"leases.json", "leases.lock", "queue.jsonl", "landing.lock", "landing.log",
 	"trial.lock", "trial.making", "gates.json", "create-0.lock",
 }
@@ -57,6 +57,9 @@ func coverageRows(home string, scheduled RepoHealth) ([]RepoHealth, error) {
 		r := scheduled
 		r.Path, r.FolderExists, r.HooksInstalled = path, nil, nil
 		r.CheckoutDetail = &CheckoutDetail{Configured: configured}
+		if r.TemplateRefreshed, err = lastRefresh(state, path); err != nil {
+			return nil, err
+		}
 		r.Scheduled = scheduled.Scheduled && (path == "" || holdsSchedule(path, scheduledPath))
 		hooksErr := r.readCheckout()
 		if r.Path != "" && *r.FolderExists {

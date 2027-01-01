@@ -66,8 +66,8 @@ const (
 )
 
 func (e *Env) createFrom(dir, branch, commit string, sparse bool) (path, source string, err error) {
-	if _, err := os.Lstat(dir); err == nil {
-		return "", "", fmt.Errorf("%s %w", dir, errExists)
+	if err := refuseExisting(dir); err != nil {
+		return "", "", err
 	}
 	if branch != "" && gitx.BranchExists(e.Repo.Primary, branch) {
 		return "", "", fmt.Errorf("branch %s already exists", branch)
@@ -77,11 +77,21 @@ func (e *Env) createFrom(dir, branch, commit string, sparse bool) (path, source 
 	if claimed {
 		return path, sourcePool, err
 	}
+	if errors.Is(err, errExists) {
+		return "", "", err
+	}
 	if err != nil {
 		e.say("pool: %v; making the workspace from the template", err)
 	}
 	path, err = e.createCold(dir, branch, commit, sparse)
 	return path, sourceTemplate, err
+}
+
+func refuseExisting(dir string) error {
+	if _, err := os.Lstat(dir); err == nil {
+		return fmt.Errorf("%s %w", dir, errExists)
+	}
+	return nil
 }
 
 func (e *Env) createCold(dir, branch, commit string, sparse bool) (string, error) {
@@ -231,26 +241,39 @@ func (e *Env) checkout(dir string, sparse bool) error {
 		step = "sparse checkout"
 	}
 	return e.timed(step, func() error {
-		if sparse {
-			if err := e.sparseSet(dir); err != nil {
-				return err
-			}
+		if err := e.setPatterns(dir, sparse); err != nil {
+			return err
 		}
 		_, err := gitx.Run(dir, "read-tree", "-m", "-u", "HEAD")
 		return err
 	})
 }
 
-func (e *Env) sparseSet(dir string) error {
-	args := append([]string{"sparse-checkout", "set", "--no-cone", "/*"}, sparseExcludes(e.Cfg.Workspace.SparseExclude)...)
-	set := func() error {
-		_, err := gitx.Run(dir, args...)
+func (e *Env) setPatterns(dir string, sparse bool) error {
+	if sparse {
+		patterns := append([]string{"set", "--no-cone", "/*"}, sparseExcludes(e.Cfg.Workspace.SparseExclude)...)
+		return e.sparseCheckout(dir, patterns...)
+	}
+	if !gitSettingIsOn(dir, "core.sparseCheckout") {
+		return nil
+	}
+	return e.sparseCheckout(dir, "disable")
+}
+
+func (e *Env) sparseCheckout(dir string, args ...string) error {
+	run := func() error {
+		_, err := gitx.Run(dir, append([]string{"sparse-checkout"}, args...)...)
 		return err
 	}
-	if on, err := gitx.Run(dir, "config", "--type=bool", "--get", "extensions.worktreeConfig"); err == nil && on == "true" {
-		return set()
+	if gitSettingIsOn(dir, "extensions.worktreeConfig") {
+		return run()
 	}
-	return e.underAdminLock(set)
+	return e.underAdminLock(run)
+}
+
+func gitSettingIsOn(dir, name string) bool {
+	value, err := gitx.Run(dir, "config", "--type=bool", "--get", name)
+	return err == nil && value == "true"
 }
 
 func sparseExcludes(entries []string) []string {

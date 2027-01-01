@@ -10,12 +10,22 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-// refuseClaim also finds a file edited or added in a ready slot that the claim's copies or its
-// checkout of commit would replace. Git overwrites an ignored file without a refusal.
+// refuseClaim keeps a ready slot that holds work, because a claim gives every file in the slot to
+// another session.
 func (e *Env) refuseClaim(s slotEntry, commit string) error {
 	if s.branch != "" {
 		return errors.New("it is on branch " + s.branch)
 	}
+	if err := e.refuseOverwrite(s, commit); err != nil {
+		return err
+	}
+	return e.refuseAddedContent(s)
+}
+
+// refuseOverwrite also looks in the cache folders, which refuseAddedContent skips: the claim's
+// copies or its checkout of commit would replace a file there. Git overwrites an ignored file
+// without a refusal.
+func (e *Env) refuseOverwrite(s slotEntry, commit string) error {
 	written, err := e.writtenByClaim(s, commit)
 	if err != nil {
 		return err

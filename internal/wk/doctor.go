@@ -111,7 +111,7 @@ func readHome(home string) ([]fs.DirEntry, error) {
 }
 
 func hasRepoState(state string) bool {
-	for _, path := range []string{adminLockFile(state), filepath.Join(state, scheduledFile), filepath.Join(state, "hook.log"), filepath.Join(state, "template.json")} {
+	for _, path := range []string{adminLockFile(state), filepath.Join(state, scheduledFile), filepath.Join(state, "hook.log"), filepath.Join(state, sharedTemplateState)} {
 		if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
 			return true
 		}
@@ -133,7 +133,7 @@ func readScheduledHealth(home, name string) (RepoHealth, error) {
 	if r.Path, r.Scheduled, err = readScheduled(state); err != nil {
 		return r, err
 	}
-	if r.TemplateRefreshed, err = lastRefresh(state); err != nil {
+	if r.TemplateRefreshed, err = lastRefresh(state, r.Path); err != nil {
 		return r, err
 	}
 	if r.LastHookCall, err = lastHookCall(state); err != nil {
@@ -154,21 +154,6 @@ func readScheduled(state string) (primary string, scheduled bool, err error) {
 		return "", false, err
 	}
 	return strings.TrimSuffix(string(b), "\n"), true, nil
-}
-
-func lastRefresh(state string) (*time.Time, error) {
-	b, err := os.ReadFile(filepath.Join(state, "template.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var s templateState
-	if json.Unmarshal(b, &s) != nil || s.RefreshedAt.IsZero() {
-		return nil, nil
-	}
-	return &s.RefreshedAt, nil
 }
 
 func lastHookCall(state string) (*time.Time, error) {

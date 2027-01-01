@@ -1,7 +1,6 @@
 package wk
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,18 +13,9 @@ import (
 
 const MarkerName = "wk-template"
 
-type templateState struct {
-	Commit      string    `json:"commit"`
-	RefreshBlob string    `json:"refresh_blob"`
-	RefreshedAt time.Time `json:"refreshed_at"`
-	Unfinished  bool      `json:"unfinished,omitempty"`
-}
-
 func (e *Env) TemplateDir() string { return e.inPrimary(e.Cfg.Template.Path) }
 
 func (e *Env) lockPath() string { return filepath.Join(e.State, "template.lock") }
-
-func (e *Env) statePath() string { return filepath.Join(e.State, "template.json") }
 
 func (e *Env) RefreshTemplate() error {
 	lock, err := flock.Take(e.lockPath(), true, func() { e.say("waiting for the template lock") })
@@ -187,42 +177,6 @@ func hasMarker(dir string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
-}
-
-func (e *Env) readState() (templateState, bool, error) {
-	data, err := os.ReadFile(e.statePath())
-	if os.IsNotExist(err) {
-		return templateState{}, false, nil
-	}
-	if err != nil {
-		return templateState{}, false, err
-	}
-	var s templateState
-	if err := json.Unmarshal(data, &s); err != nil {
-		return templateState{}, false, fmt.Errorf("%s: %w", e.statePath(), err)
-	}
-	return s, true, nil
-}
-
-func (e *Env) markUnfinished() error {
-	s, found, err := e.readState()
-	if err != nil || !found {
-		return err
-	}
-	s.Unfinished = true
-	return e.writeState(s)
-}
-
-func (e *Env) writeState(s templateState) error {
-	data, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := e.statePath() + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, e.statePath())
 }
 
 func (e *Env) staleNow() (why string, full bool, err error) {
