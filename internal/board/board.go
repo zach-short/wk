@@ -140,7 +140,7 @@ func hasWords(s string) bool {
 
 func classify(tok string) (string, bool) {
 	if strings.HasPrefix(tok, "/") || strings.HasPrefix(tok, "~") ||
-		strings.Contains(tok, "..") || strings.IndexFunc(tok, unicode.IsSpace) >= 0 {
+		strings.Contains(strings.ReplaceAll(tok, "[...", "["), "..") || strings.IndexFunc(tok, unicode.IsSpace) >= 0 {
 		return tok, false
 	}
 	if base, ok := trimDir(tok); ok {
@@ -161,7 +161,7 @@ func trimDir(tok string) (string, bool) {
 
 func dirPrefix(base string) (string, bool) {
 	p, ok := cleaned(base)
-	if isGlob(p) {
+	if IsGlob(p) {
 		return p + "/**/*", ok
 	}
 	return p + "/", ok
@@ -172,8 +172,9 @@ func cleaned(tok string) (string, bool) {
 	return p, p != "."
 }
 
-func isGlob(s string) bool {
-	return strings.ContainsAny(s, "*?[")
+// IsGlob does not count a bracket: a folder such as [slug] is a route name in the web projects.
+func IsGlob(s string) bool {
+	return strings.ContainsAny(s, "*?")
 }
 
 func Expand(patterns, files []string) (matched, unmatched []string) {
@@ -214,7 +215,7 @@ func matchSegments(pat, name []string) bool {
 		if len(name) == 0 {
 			return false
 		}
-		if ok, err := path.Match(pat[0], name[0]); err != nil || !ok {
+		if ok, err := path.Match(strings.ReplaceAll(pat[0], "[", `\[`), name[0]); err != nil || !ok {
 			return false
 		}
 		pat, name = pat[1:], name[1:]

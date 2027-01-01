@@ -208,7 +208,7 @@ func (e *Env) rowLeases(root, row string) (leases, unread []string, err error) {
 	paths, unread := board.Parse(cell)
 	var globs []string
 	for _, p := range paths {
-		if strings.ContainsAny(p, "*?[") {
+		if board.IsGlob(p) {
 			globs = append(globs, p)
 		} else {
 			leases = append(leases, p)

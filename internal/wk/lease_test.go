@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zach-short/wk/internal/gitx"
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
@@ -20,6 +21,7 @@ const leaseBoard = `# Board
 | 1 | web | ` + "`web/page.ts`; `docs/`; `packages/*/index.ts`; per item in the audit" + ` | Opus |
 | 2 | overlap | ` + "`web/`" + ` | Opus |
 | 3 | other | ` + "`README.md`; `nothing/*.go`" + ` | Opus |
+| 4 | route | ` + "`web/[slug]/page.ts`; `web/[slug]/new.ts`; `app/[...rest]/`" + ` | Opus |
 `
 
 func leaseFixture(t *testing.T) (f testrepo.Fixture, e *Env, a, b string) {
@@ -65,6 +67,32 @@ func TestClaimLeasesTheRowsCell(t *testing.T) {
 	}
 	if got := mustClaim(t, e, b, "3"); !strings.Contains(got, "unread: nothing/*.go (matches no tracked file)") {
 		t.Errorf("claim 3 printed %q", got)
+	}
+}
+
+func TestClaimLeasesARouteFolderByItsName(t *testing.T) {
+	t.Parallel()
+	_, e, a, _ := leaseFixture(t)
+	for _, name := range []string{"web/[slug]/page.ts", "web/s/page.ts"} {
+		file := filepath.Join(a, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := gitx.Run(a, "add", "web"); err != nil {
+		t.Fatal(err)
+	}
+	got := mustClaim(t, e, a, "4")
+	for _, want := range []string{"lease: app/[...rest]/", "lease: web/[slug]/new.ts", "lease: web/[slug]/page.ts"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("claim output lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "web/s/") || strings.Contains(got, "unread") {
+		t.Errorf("claim printed %q", got)
 	}
 }
 
