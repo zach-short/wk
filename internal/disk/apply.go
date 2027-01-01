@@ -113,9 +113,9 @@ func (c *Cleaner) linksUnder(roots []string) []link {
 	return all
 }
 
-// applyOne judges the item again from fresh evidence, moves it aside in its own folder, looks once
-// more for a process that opened it in between, and only then deletes. The move is atomic, so no
-// job ever sees half a tree under the real name.
+// applyOne judges the item again from fresh evidence, moves it aside in its own folder, asks once
+// more whether a job claimed, registered or opened it in between, and only then deletes. The move
+// is atomic, so no job ever sees half a tree under the real name.
 func (c *Cleaner) applyOne(id string, it Item, links []link, res *Result) error {
 	now, why, err := c.recheck(it, links)
 	if err != nil {
@@ -132,7 +132,7 @@ func (c *Cleaner) applyOne(id string, it Item, links []link, res *Result) error 
 	if err := os.Rename(it.Path, line.Trash); err != nil {
 		return c.keep(id, it, "it could not be moved: "+err.Error(), res)
 	}
-	if why := c.openedSince(line); why != "" {
+	if why := c.stillWanted(line); why != "" {
 		return c.putBack(id, line, why, res)
 	}
 	return c.erase(id, line, res)
@@ -264,16 +264,19 @@ func (c *Cleaner) finishInterrupted(id string, res *Result) (map[int]bool, error
 	return done, nil
 }
 
+// stillWanted looks for open files last: a job that claims after gather has read the claims can
+// then still be seen by the folder that it opens.
 func (c *Cleaner) stillWanted(line entryLine) string {
-	if why := c.openedSince(line); why != "" {
-		return why
-	}
 	ev, err := c.gather(nil)
 	if err != nil {
 		return "it could not be checked again: " + err.Error()
 	}
-	_, reasons := c.ownership(found{line.Path, line.Kind}, ev)
-	return strings.Join(reasons, "; ")
+	f := found{line.Path, line.Kind}
+	run, reasons := c.ownership(f, ev)
+	if reasons = append(reasons, c.inUse(f, run, ev)...); len(reasons) > 0 {
+		return strings.Join(reasons, "; ")
+	}
+	return c.openedSince(line)
 }
 
 // putBack returns a folder to its place, unless something new is there. Then both stay, and the

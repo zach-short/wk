@@ -780,3 +780,41 @@ func TestRegisterRespectsAnotherOwner(t *testing.T) {
 		t.Fatal("a keep path outside the run was taken")
 	}
 }
+
+func TestApplyReadsClaimsAgainAfterTheMove(t *testing.T) {
+	for _, what := range []string{"claim", "owner"} {
+		b := newBench(t)
+		entry := makeGoCache(t, b.path("gocache"), 1000, 9*time.Hour)
+		b.done()
+		p, err := b.c.Plan([]string{b.path("gocache")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.during(1, func() {
+			if what == "owner" {
+				b.own(false, "gocache")
+				return
+			}
+			r, _, err := b.led.Reserve(Job{Class: "heavy", NeedMB: 4000, Workspace: b.path("tree"), GoCache: b.path("gocache")})
+			if err != nil || r == nil {
+				t.Fatal(r, err)
+			}
+			t.Cleanup(func() { _ = r.Release() })
+		})
+		if res := b.apply(p); res.Removed != 0 || !exists(entry) {
+			t.Errorf("%s: removed %d, cache entry there %v", what, res.Removed, exists(entry))
+		}
+	}
+}
+
+// during runs fn at the nth reading of the clock in the next apply: 1 comes when the size scan of
+// the check has ended, 2 when the journal line before the rename is written.
+func (b *bench) during(n int, fn func()) {
+	now, calls := b.c.Now, 0
+	b.c.Now = func() time.Time {
+		if calls++; calls == n {
+			fn()
+		}
+		return now()
+	}
+}
