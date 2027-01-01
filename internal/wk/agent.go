@@ -147,6 +147,14 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 }
 
 func foldersBeforeHookRemoval(env *Env, envErr error, wt string) ([]string, error) {
+	closed, err := gitx.ClosedFolders(wt)
+	if err != nil {
+		return nil, fmt.Errorf("%s is kept: git could not list its changes: %w", wt, err)
+	}
+	if len(closed) > 0 {
+		return nil, fmt.Errorf("%s is kept: git cannot open %s in it, such as %s", wt,
+			count(len(closed), "folder", "folders"), printable(closed[0]))
+	}
 	dirty, err := gitx.DirtyPaths(wt)
 	if err != nil {
 		return nil, fmt.Errorf("%s is kept: git could not list its changes: %w", wt, err)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/zach-short/wk/internal/changeset"
@@ -68,10 +69,18 @@ func (e *Env) sayIncluded(root string) error {
 	if err != nil {
 		return err
 	}
-	for _, p := range paths {
-		e.say("includes %s", p)
+	closed, err := gitx.ClosedFolders(root)
+	if err != nil {
+		return err
 	}
-	if len(paths) == 0 {
+	for _, p := range paths {
+		if slices.Contains(closed, p) {
+			e.say("leaves out %s, because git cannot open it", p)
+		} else {
+			e.say("includes %s", p)
+		}
+	}
+	if len(paths) == len(closed) {
 		e.say("the working tree equals HEAD; the changeset carries no change of its own")
 	}
 	return nil

@@ -37,13 +37,18 @@ func (r *Reader) output(dir string, args ...string) ([]byte, error) {
 }
 
 func (r *Reader) outputWithInput(dir string, stdin io.Reader, args ...string) ([]byte, error) {
+	out, _, err := r.outputWithWarnings(dir, stdin, nil, args...)
+	return out, err
+}
+
+func (r *Reader) outputWithWarnings(dir string, stdin io.Reader, env []string, args ...string) (out []byte, warnings string, err error) {
 	if err := r.Expired(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	ctx, cancel := r.context()
 	defer cancel()
 	cmd := r.command(ctx, append([]string{"-C", dir}, args...))
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(append(os.Environ(), "GIT_OPTIONAL_LOCKS=0"), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdin = stdin
 	cmd.Stdout = &stdout
@@ -51,15 +56,15 @@ func (r *Reader) outputWithInput(dir string, stdin io.Reader, args ...string) ([
 	// git exited 0 and all it wrote is in the buffers; only a child of its own still holds a pipe.
 	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, r.expire(args)
+			return nil, "", r.expire(args)
 		}
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" {
 			msg = err.Error()
 		}
-		return nil, &runError{text: fmt.Sprintf("git %s: %s", strings.Join(args, " "), msg), cause: err}
+		return nil, "", &runError{text: fmt.Sprintf("git %s: %s", strings.Join(args, " "), msg), cause: err}
 	}
-	return stdout.Bytes(), nil
+	return stdout.Bytes(), stderr.String(), nil
 }
 
 type runError struct {
@@ -97,11 +102,11 @@ func Resolve(dir string) (Repo, error) {
 }
 
 func mainCheckout(dir string) (string, error) {
-	out, err := Run(dir, "worktree", "list", "--porcelain")
+	out, err := Run(dir, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return "", err
 	}
-	first, _, _ := strings.Cut(out, "\n")
+	first, _, _ := strings.Cut(out, "\x00")
 	path, ok := strings.CutPrefix(first, "worktree ")
 	if !ok {
 		return "", errors.New("git worktree list printed no main checkout")
@@ -183,10 +188,10 @@ func Blob(dir, rev, path string) (string, error) {
 }
 
 // DirtyPaths lists every path in dir that differs from its HEAD, sorted: tracked edits staged
-// or not, deletions, and untracked files that are not ignored. It runs the same two commands as
-// the land-worktrees lib.sh dirty_paths, because `wk gc` must call clean exactly what that
-// skill calls clean. Ignored files such as node_modules and .env are not work; Ignored lists
-// them for the separate test of what a removal would lose.
+// or not, deletions, untracked files that are not ignored, and untracked folders that git
+// cannot open. It runs the same two commands as the land-worktrees lib.sh dirty_paths, because
+// `wk gc` must call clean nothing that skill calls dirty. Ignored files such as node_modules
+// and .env are not work; Ignored lists them for the separate test of what a removal would lose.
 func DirtyPaths(dir string) ([]string, error) {
 	return unlimited.DirtyPaths(dir)
 }
@@ -196,13 +201,13 @@ func (r *Reader) DirtyPaths(dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	untracked, err := r.Run(dir, "ls-files", "--others", "--exclude-standard", "-z")
+	untracked, err := r.Untracked(dir)
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
 	var paths []string
-	for _, p := range strings.Split(tracked+"\x00"+untracked, "\x00") {
+	for _, p := range append(strings.Split(tracked, "\x00"), untracked...) {
 		if p != "" && !seen[p] {
 			seen[p] = true
 			paths = append(paths, p)
@@ -213,7 +218,49 @@ func (r *Reader) DirtyPaths(dir string) ([]string, error) {
 }
 
 func (r *Reader) Untracked(dir string) ([]string, error) {
-	return r.nulList(dir, "ls-files", "--others", "--exclude-standard", "-z")
+	files, closed, err := r.untracked(dir)
+	return append(files, closed...), err
+}
+
+// ClosedFolders lists the untracked folders in dir that git cannot open, each with a trailing
+// slash. git only warns about them and exits 0, so nothing says what they hold.
+func ClosedFolders(dir string) ([]string, error) {
+	_, closed, err := unlimited.untracked(dir)
+	return closed, err
+}
+
+func (r *Reader) untracked(dir string) (files, closed []string, err error) {
+	untranslated := []string{"LC_ALL=C"}
+	out, warnings, err := r.outputWithWarnings(dir, nil, untranslated, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, nil, err
+	}
+	closed, err = closedFolders(dir, warnings)
+	if err != nil {
+		return nil, nil, err
+	}
+	return splitNul(string(out)), closed, nil
+}
+
+func closedFolders(dir, warnings string) ([]string, error) {
+	var closed []string
+	for _, line := range strings.Split(warnings, "\n") {
+		quoted, ok := strings.CutPrefix(line, "warning: could not open directory '")
+		if !ok {
+			continue
+		}
+		end := strings.LastIndex(quoted, "': ")
+		if end < 0 {
+			return nil, fmt.Errorf("git could not open a folder: %s", line)
+		}
+		folder := quoted[:end]
+		// git prints a control character in the name as "?", and then the name finds nothing.
+		if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(folder))); err != nil {
+			return nil, fmt.Errorf("git could not open a folder: %s", line)
+		}
+		closed = append(closed, folder)
+	}
+	return closed, nil
 }
 
 // Ignored lists the ignored paths in dir. A directory with nothing but ignored files is one
@@ -280,13 +327,17 @@ func (r *Reader) nulList(dir string, args ...string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	return splitNul(out), nil
+}
+
+func splitNul(out string) []string {
 	var paths []string
 	for _, p := range strings.Split(out, "\x00") {
 		if p != "" {
 			paths = append(paths, p)
 		}
 	}
-	return paths, nil
+	return paths
 }
 
 // HeldBlob is the blob id rev holds at rel when the file at rel in dir is a regular file whose
