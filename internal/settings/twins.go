@@ -128,6 +128,9 @@ func needsTwin(body string, t Twin) bool {
 		body = p + " *"
 	}
 	literal, _, wild := strings.Cut(body, "*")
+	if hasOptionBeforeSubcommand(literal, t.Spelling) {
+		return wild || holdsWordsInOrder(literal, t.Spelling)
+	}
 	if !wild {
 		return literal == t.Spelling || strings.HasPrefix(literal, t.Spelling+" ")
 	}
@@ -135,6 +138,23 @@ func needsTwin(body string, t Twin) bool {
 		return false
 	}
 	return strings.HasPrefix(t.Spelling, literal) || strings.HasPrefix(literal, t.Spelling+" ")
+}
+
+// hasOptionBeforeSubcommand is for a command such as "go -C web test", which the hook wraps as
+// "go test".
+func hasOptionBeforeSubcommand(literal, spelling string) bool {
+	program, _, hasSubcommand := strings.Cut(spelling, " ")
+	return hasSubcommand && strings.HasPrefix(literal, program+" -")
+}
+
+func holdsWordsInOrder(text, spelling string) bool {
+	words := strings.Fields(spelling)
+	for _, word := range strings.Fields(text) {
+		if len(words) > 0 && word == words[0] {
+			words = words[1:]
+		}
+	}
+	return len(words) == 0
 }
 
 func isTwin(rule string) bool {
