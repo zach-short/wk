@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -92,6 +93,9 @@ func (h *hookRun) create(home string, configure func(*Env)) (path, how string, e
 	h.dir = filepath.Join(h.repo.Primary, filepath.FromSlash(strings.ReplaceAll(cfg.Dir, config.NamePlaceholder, h.name)))
 	h.branch = strings.ReplaceAll(cfg.Branch, config.NamePlaceholder, h.name)
 	if isWorktree(h.repo.Primary, h.dir) {
+		if err := h.finishCheckout(); err != nil {
+			return "", "", err
+		}
 		h.clearStopMarker()
 		return h.dir, "reused", nil
 	}
@@ -114,6 +118,9 @@ func (h *hookRun) create(home string, configure func(*Env)) (path, how string, e
 	_, _ = fmt.Fprintf(h.stderr, "wk hook: warm workspace failed: %v\n", warmErr)
 	_, _ = fmt.Fprintf(h.log, "warm workspace failed: %v\n", warmErr)
 	if isWorktree(h.repo.Primary, h.dir) {
+		if err := h.finishCheckout(); err != nil {
+			return "", "", err
+		}
 		return h.dir, "cold after a partial warm failure", nil
 	}
 	if err := h.plain(home); err != nil {
@@ -130,6 +137,25 @@ func (h *hookRun) clearStopMarker() {
 	if err := os.Remove(filepath.Join(gd, StoppedMarkerName)); err == nil {
 		_, _ = fmt.Fprintf(h.log, "cleared the stop marker in %s\n", h.dir)
 	}
+}
+
+// finishCheckout fills a worktree that `git worktree add --no-checkout` made and nothing filled.
+// Git writes a worktree's index at its first checkout, so a worktree that has one may hold
+// somebody's work and stays as it is. Without an index, git reports every file as a staged
+// deletion, and the next commit would delete them all.
+func (h *hookRun) finishCheckout() error {
+	gd, err := privateGitDir(h.dir)
+	if err != nil {
+		return fmt.Errorf("the git directory of %s: %w", h.dir, err)
+	}
+	if _, err := os.Lstat(filepath.Join(gd, "index")); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if _, err := gitx.Run(h.dir, "read-tree", "-m", "-u", "HEAD"); err != nil {
+		return fmt.Errorf("%s never had its files checked out, and the checkout failed again: %w", h.dir, err)
+	}
+	_, _ = fmt.Fprintf(h.log, "finished the checkout of %s\n", h.dir)
+	return nil
 }
 
 func (h *hookRun) plain(home string) error {

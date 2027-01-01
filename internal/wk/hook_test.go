@@ -205,6 +205,99 @@ func TestHookReuseClearsTheStopMarker(t *testing.T) {
 	}
 }
 
+const partialName = "swift-fox-ab12"
+
+func partialDir(f testrepo.Fixture) string {
+	return filepath.Join(f.Repo, ".claude/worktrees", partialName)
+}
+
+func addWithoutCheckout(t *testing.T, f testrepo.Fixture) string {
+	t.Helper()
+	dir := partialDir(f)
+	f.Git(t, "worktree", "add", "--quiet", "--no-checkout", "-b", "worktree-"+partialName, dir, "main")
+	return dir
+}
+
+func TestHookReuseFinishesAStoppedCreate(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	dir := addWithoutCheckout(t, f)
+	path, err := WorktreeCreate(f.Home, hookInput(t, partialName, f.Repo), &bytes.Buffer{}, nil)
+	if err != nil || path != dir {
+		t.Fatalf("path = %q, %v; want %q", path, err, dir)
+	}
+	if status := testrepo.Git(t, path, "status", "--porcelain"); status != "" {
+		t.Fatalf("status after the reuse:\n%s", status)
+	}
+	read(t, filepath.Join(path, "README.md"))
+}
+
+func TestHookFinishesTheCheckoutAfterAPartialWarmFailure(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	lock := filepath.Join(f.Repo, ".git/config.lock")
+	path, err := WorktreeCreate(f.Home, hookInput(t, partialName, f.Repo), &bytes.Buffer{}, func(e *Env) {
+		e.Cfg.Workspace.Sparse = true
+		e.Refill = func() {}
+		if err := e.RefreshTemplate(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(lock, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if log := hookLog(t, f); !strings.Contains(log, "cold after a partial warm failure "+path) {
+		t.Fatalf("hook.log:\n%s", log)
+	}
+	if changed := testrepo.Git(t, path, "status", "--porcelain", "--untracked-files=no"); changed != "" {
+		t.Fatalf("status after the partial failure:\n%s", changed)
+	}
+	read(t, filepath.Join(path, "README.md"))
+}
+
+func TestHookReuseKeepsTheWorkInAWorktree(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	path, err := WorktreeCreate(f.Home, hookInput(t, partialName, f.Repo), &bytes.Buffer{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testrepo.Git(t, path, "rm", "-r", "--quiet", "--cached", ".")
+	if err := os.WriteFile(filepath.Join(path, "README.md"), []byte("own change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := testrepo.Git(t, path, "status", "--porcelain")
+	if _, err := WorktreeCreate(f.Home, hookInput(t, partialName, f.Repo), &bytes.Buffer{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if after := testrepo.Git(t, path, "status", "--porcelain"); after != before {
+		t.Fatalf("the reuse changed the status from\n%s\nto\n%s", before, after)
+	}
+	if got := read(t, filepath.Join(path, "README.md")); got != "own change\n" {
+		t.Fatalf("README.md = %q", got)
+	}
+}
+
+func TestHookNamesAWorktreeThatItCannotFill(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	dir := addWithoutCheckout(t, f)
+	own := filepath.Join(dir, "README.md")
+	if err := os.WriteFile(own, []byte("own change\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path, err := WorktreeCreate(f.Home, hookInput(t, partialName, f.Repo), &bytes.Buffer{}, nil)
+	if err == nil || path != "" || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("path = %q, err = %v; want an error that names %s", path, err, dir)
+	}
+	if got := read(t, own); got != "own change\n" {
+		t.Fatalf("README.md = %q", got)
+	}
+}
+
 func hookAdminLock(t *testing.T, f testrepo.Fixture) string {
 	t.Helper()
 	return open(t, f, io.Discard).adminLockPath()
