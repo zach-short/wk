@@ -74,6 +74,7 @@ type runner struct {
 	diedOf       syscall.Signal
 	heldAPlace   bool
 	startedChild bool
+	signaled     bool
 	cachedHit    bool
 	ran          time.Duration
 	waitedAtEnd  time.Duration
@@ -110,6 +111,12 @@ func (r *runner) run() int {
 	if code, ended := r.needScratch(); ended {
 		r.release()
 		return code
+	}
+	if s, found := stopSignal(sigs); found {
+		r.release()
+		o := signalOutcome(s)
+		r.logRun(o, 0)
+		return r.endBy(o)
 	}
 	if r.sayStart {
 		r.say("starting %s", formatCommand(r.argv))
@@ -225,6 +232,20 @@ func catchSignals() chan os.Signal {
 	// its command runs on, and the command still starts with the default disposition.
 	signal.Notify(c, syscall.SIGPIPE)
 	return c
+}
+
+// stopSignal reads the signals that came already, and does not wait.
+func stopSignal(sigs <-chan os.Signal) (syscall.Signal, bool) {
+	for {
+		select {
+		case s := <-sigs:
+			if s != syscall.SIGPIPE {
+				return s.(syscall.Signal), true
+			}
+		default:
+			return 0, false
+		}
+	}
 }
 
 func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
@@ -469,10 +490,11 @@ func (r *runner) runChild(path string, sigs <-chan os.Signal) (*os.ProcessState,
 	}
 	r.startedChild = true
 	r.started(cmd.Process)
-	done := make(chan struct{})
-	go forward(cmd.Process, sigs, done, r.opts.Stdin)
+	done, signaled := make(chan struct{}), make(chan bool)
+	go func() { signaled <- forward(cmd.Process, sigs, done, r.opts.Stdin) }()
 	_ = cmd.Wait()
 	close(done)
+	r.signaled = <-signaled
 	return cmd.ProcessState, time.Since(start), nil
 }
 
@@ -494,12 +516,15 @@ func (r *runner) command(path string) *exec.Cmd {
 	return cmd
 }
 
-func forward(p *os.Process, sigs <-chan os.Signal, done <-chan struct{}, stdin *os.File) {
+// forward reports whether a signal other than SIGPIPE came while the command ran.
+func forward(p *os.Process, sigs <-chan os.Signal, done <-chan struct{}, stdin *os.File) (signaled bool) {
 	for {
 		select {
 		case <-done:
-			return
+			_, late := stopSignal(sigs)
+			return signaled || late
 		case s := <-sigs:
+			signaled = signaled || s != syscall.SIGPIPE
 			if relays(s, stdin) {
 				_ = p.Signal(s)
 			}
@@ -544,7 +569,7 @@ func (r *runner) finish(ps *os.ProcessState, ran time.Duration, err error) int {
 }
 
 func (r *runner) storePass(o outcome, ran time.Duration) {
-	if r.cache == nil || o.code != 0 || o.signal != 0 {
+	if r.cache == nil || o.code != 0 || o.signal != 0 || r.signaled {
 		return
 	}
 	if err := r.cache.store(r.dir, r.argv, ran); err != nil {

@@ -22,8 +22,8 @@ const (
 	NoCacheEnv = "WK_RUN_NO_CACHE"
 	cacheDir   = "gate-cache"
 	// cacheIndex is the private index the tree hash is written through, in the workspace's own
-	// git directory, so it stays warm from run to run and never touches the real index. git takes
-	// cacheIndex + ".lock" itself while it writes, so wk's own lock has another name.
+	// git directory, so the hash never touches the real index. git takes cacheIndex + ".lock"
+	// itself while it writes, so wk's own lock has another name.
 	cacheIndex   = "wk-cache-index"
 	cacheLock    = "wk-cache.flock"
 	cacheVersion = "wk gate cache v1"
@@ -116,31 +116,95 @@ func treeHash(dir string) (string, error) {
 	}
 	defer func() { _ = lock.Release() }()
 	index := filepath.Join(gitDir, cacheIndex)
-	if err := seedIndex(filepath.Join(gitDir, "index"), index); err != nil {
+	if err := copyIndex(filepath.Join(gitDir, "index"), index); err != nil {
 		return "", err
 	}
-	if _, err := gitWithIndex(top, index, "add", "--all"); err != nil {
+	if err := clearHidingMarks(top, index); err != nil {
 		return "", err
 	}
-	return gitWithIndex(top, index, "write-tree")
+	if _, err := gitWithIndex(top, index, "", "add", "--all", "--sparse"); err != nil {
+		return "", err
+	}
+	if err := refuseNestedRepositories(top, index); err != nil {
+		return "", err
+	}
+	return gitWithIndex(top, index, "", "write-tree")
 }
 
-func seedIndex(real, private string) error {
-	if _, err := os.Stat(private); err == nil {
-		return nil
-	}
-	data, err := os.ReadFile(real)
+// copyIndex keeps the time of the real index: git compares it with the time of each file to find
+// an edit of the same size in the same second.
+func copyIndex(real, private string) error {
+	info, err := os.Stat(real)
 	if errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(private); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return writeAtomic(private, data, privateMode)
+	data, err := os.ReadFile(real)
+	if err != nil {
+		return err
+	}
+	if err := writeAtomic(private, data, privateMode); err != nil {
+		return err
+	}
+	return os.Chtimes(private, info.ModTime(), info.ModTime())
 }
 
-func gitWithIndex(top, index string, args ...string) (string, error) {
+// clearHidingMarks removes skip-worktree and assume-unchanged, under which git reports the old
+// content of a file that the command reads from the disk.
+func clearHidingMarks(top, index string) error {
+	listed, err := gitWithIndex(top, index, "", "ls-files", "-v", "-z")
+	if err != nil {
+		return err
+	}
+	var marked strings.Builder
+	for _, line := range strings.Split(listed, "\x00") {
+		tag, path, found := strings.Cut(line, " ")
+		if found && (tag == "S" || tag != strings.ToUpper(tag)) {
+			marked.WriteString(path + "\x00")
+		}
+	}
+	if marked.Len() == 0 {
+		return nil
+	}
+	for _, mark := range []string{"--no-skip-worktree", "--no-assume-unchanged"} {
+		if _, err := gitWithIndex(top, index, marked.String(), "update-index", mark, "-z", "--stdin"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refuseNestedRepositories stops the cache where a folder is a repository of its own: the tree
+// holds only its commit, and not the files that the command reads.
+func refuseNestedRepositories(top, index string) error {
+	listed, err := gitWithIndex(top, index, "", "ls-files", "--stage", "-z")
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(listed, "\x00") {
+		details, path, _ := strings.Cut(line, "\t")
+		if !strings.HasPrefix(details, "160000 ") {
+			continue
+		}
+		entries, err := os.ReadDir(filepath.Join(top, path))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if len(entries) > 0 {
+			return fmt.Errorf("%s is a repository of its own", path)
+		}
+	}
+	return nil
+}
+
+func gitWithIndex(top, index, input string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", top}, args...)...)
+	cmd.Stdin = strings.NewReader(input)
 	cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index, "GIT_OPTIONAL_LOCKS=0")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

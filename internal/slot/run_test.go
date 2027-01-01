@@ -469,3 +469,25 @@ func TestRunReserveLine(t *testing.T) {
 	writeFile(t, release, "")
 	h.waitCode(0)
 }
+
+func TestRunSignalDuringTheAdmissionStartsNothing(t *testing.T) {
+	skipIfIgnored(t, syscall.SIGINT)
+	f := newFixture(t, "[slots]\nmin_free_mb = 500\n\n"+capacityOne)
+	opts := f.spec("heavy").options(nil, nil, nil)
+	opts.MemFree = func() (int, error) {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+		time.Sleep(100 * time.Millisecond)
+		return 900, nil
+	}
+	r := newRunner(opts, []string{"sh", "-c", "trap '' INT; sleep 0.2"})
+	code := r.run()
+	if r.startedChild || r.diedOf != syscall.SIGINT {
+		t.Fatalf("exit %d, started %t, ended by %v; want no start and an end by SIGINT", code, r.startedChild, r.diedOf)
+	}
+	if left := f.tickets("heavy"); len(left) != 0 {
+		t.Fatalf("tickets %v, want none", left)
+	}
+	if code := newRunner(f.spec("heavy").options(nil, nil, nil), []string{"true"}).run(); code != 0 {
+		t.Fatalf("the next run: exit %d, want 0 with the place free", code)
+	}
+}
