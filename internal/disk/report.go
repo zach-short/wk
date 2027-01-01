@@ -61,7 +61,10 @@ func (l *Ledger) unfinished() ([]string, error) {
 			return nil, err
 		}
 		for _, line := range last {
-			if _, err := os.Lstat(line.Trash); line.Step == stepMoving && err == nil {
+			if line.Step != stepMoving && line.Step != stepErasing {
+				continue
+			}
+			if _, err := os.Lstat(line.Trash); err == nil {
 				ids = append(ids, id)
 				break
 			}

@@ -553,3 +553,18 @@ func TestGoCacheStaysWithAnUnreadableClaim(t *testing.T) {
 		t.Fatalf("freed %d, %v", n, err)
 	}
 }
+
+func TestReportNamesAHalfDoneDelete(t *testing.T) {
+	l, _ := testLedger(t, testConfig, 50000)
+	c := NewCleaner(l)
+	trash := filepath.Join(t.TempDir(), ".wk-trash-p-1")
+	if err := errorsJoin(os.MkdirAll(filepath.Join(l.cfg.Dir, "applied"), 0o755), os.Mkdir(trash, 0o755),
+		c.log("p", entryLine{N: 1, Step: stepMoving, Path: "/gone", Trash: trash}),
+		c.log("p", entryLine{N: 1, Step: stepErasing, Path: "/gone", Trash: trash})); err != nil {
+		t.Fatal(err)
+	}
+	r, err := l.Report(time.Now())
+	if err != nil || len(r.Unfinished) != 1 {
+		t.Fatalf("trash there %v, report names %v as unfinished, %v; want [p]", exists(trash), r.Unfinished, err)
+	}
+}
