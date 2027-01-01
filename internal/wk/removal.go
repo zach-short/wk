@@ -45,7 +45,14 @@ func takeRemovalLockVia(git *gitx.Reader, primary string) (*flock.Lock, error) {
 	}
 }
 
-func refuseInitializedSubmodule(wt string) error {
+func refuseSubmoduleFiles(git *gitx.Reader, wt string) error {
+	if err := refuseInitializedSubmodule(git, wt); err != nil {
+		return err
+	}
+	return refuseFilesInSubmoduleFolders(git, wt)
+}
+
+func refuseInitializedSubmodule(git *gitx.Reader, wt string) error {
 	gd, err := privateGitDir(wt)
 	if err != nil {
 		return err
@@ -57,7 +64,7 @@ func refuseInitializedSubmodule(wt string) error {
 	if len(modules) > 0 {
 		return errors.New("it has had a submodule initialized, and removing it would delete that submodule's git data")
 	}
-	submodules, err := submodulePaths(wt)
+	submodules, err := submodulePaths(git, wt)
 	if err != nil {
 		return err
 	}
@@ -72,8 +79,8 @@ func refuseInitializedSubmodule(wt string) error {
 	return nil
 }
 
-func submodulePaths(wt string) ([]string, error) {
-	staged, err := gitx.Run(wt, "ls-files", "--stage", "-z")
+func submodulePaths(git *gitx.Reader, wt string) ([]string, error) {
+	staged, err := git.Run(wt, "ls-files", "--stage", "-z")
 	if err != nil {
 		return nil, err
 	}
@@ -86,8 +93,8 @@ func submodulePaths(wt string) ([]string, error) {
 	return paths, nil
 }
 
-func refuseFilesInSubmoduleFolders(wt string) error {
-	submodules, err := submodulePaths(wt)
+func refuseFilesInSubmoduleFolders(git *gitx.Reader, wt string) error {
+	submodules, err := submodulePaths(git, wt)
 	if err != nil {
 		return err
 	}
@@ -239,10 +246,7 @@ func (e *Env) forceRemoveSparingData(wt string, refuseHead func(head string) err
 	if err := refuseUse(wt, refuseHead); err != nil {
 		return err
 	}
-	if err := refuseInitializedSubmodule(wt); err != nil {
-		return err
-	}
-	if err := refuseFilesInSubmoduleFolders(wt); err != nil {
+	if err := refuseSubmoduleFiles(nil, wt); err != nil {
 		return err
 	}
 	if err := refusePrivateState(wt); err != nil {

@@ -117,11 +117,19 @@ func (r repo) land(t *testing.T, tip, tree, message string) string {
 			t.Fatalf("Predict = %q, %v, %v", result, conflicts, err)
 		}
 		predicted = append(predicted, result)
-		if commit, err = Land(r.Repo, ref, tip, result, message); err != nil {
+		if commit, err = land(r.Repo, tip, result, message); err != nil {
 			t.Fatal(err)
 		}
 	})
 	return commit
+}
+
+func land(repo, tip, result, message string) (string, error) {
+	commit, err := Commit(repo, tip, result, message)
+	if err != nil {
+		return "", err
+	}
+	return commit, Move(repo, ref, tip, commit)
 }
 
 func (r repo) landed(t *testing.T, content string) string {
@@ -171,7 +179,7 @@ func TestLandPutsThePredictedTreeOnTheRef(t *testing.T) {
 		t.Fatalf("Predict = %q, %v, %v", result, conflicts, err)
 	}
 	predicted = append(predicted, result)
-	logged(t, "Land", func() { commit, err = Land(r.Repo, ref, first, result, "row 2: core") })
+	logged(t, "Land", func() { commit, err = land(r.Repo, first, result, "row 2: core") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +240,7 @@ func TestLandRefusesAMovedRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	predicted = append(predicted, result)
-	logged(t, "Land", func() { _, err = Land(r.Repo, ref, r.c0, result, "row 2: core") })
+	logged(t, "Land", func() { _, err = land(r.Repo, r.c0, result, "row 2: core") })
 	if !errors.Is(err, ErrMoved) || !strings.Contains(err.Error(), first) {
 		t.Fatalf("err = %v, want ErrMoved naming %s", err, first)
 	}

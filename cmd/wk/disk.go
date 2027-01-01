@@ -76,6 +76,23 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
+// once is an option with one value. The flag package keeps the last value of a repeated option and
+// says nothing.
+type once struct {
+	value string
+	given bool
+}
+
+func (o *once) String() string { return o.value }
+
+func (o *once) Set(s string) error {
+	if o.given {
+		return errors.New("it is given twice")
+	}
+	o.value, o.given = s, true
+	return nil
+}
+
 type list []string
 
 func (l *list) String() string     { return strings.Join(*l, ",") }
@@ -132,7 +149,8 @@ func (d diskCmd) plan(args []string) (int, error) {
 
 func (d diskCmd) apply(args []string) (int, error) {
 	fs := flag.NewFlagSet("apply", flag.ContinueOnError)
-	only := fs.String("only", "", "")
+	var only once
+	fs.Var(&only, "only", "")
 	words, err := parse(fs, args)
 	if err != nil {
 		return 0, err
@@ -141,10 +159,8 @@ func (d diskCmd) apply(args []string) (int, error) {
 		return 0, usageError{errors.New("wk disk apply needs one plan")}
 	}
 	var picks []int
-	given := false
-	fs.Visit(func(f *flag.Flag) { given = given || f.Name == "only" })
-	if given {
-		for _, s := range strings.Split(*only, ",") {
+	if only.given {
+		for _, s := range strings.Split(only.value, ",") {
 			n, err := strconv.Atoi(strings.TrimSpace(s))
 			if err != nil || n < 1 {
 				return 0, usageError{fmt.Errorf("--only takes action numbers, not %q", s)}

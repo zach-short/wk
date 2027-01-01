@@ -123,13 +123,13 @@ func TestPrivateGitDirResolvesARelativeGitdirFromTheRealPath(t *testing.T) {
 	if got, err := privateGitDir(short); err != nil || got != gd {
 		t.Fatalf("privateGitDir = %q, %v; want %q", got, err, gd)
 	}
-	if err := refuseInitializedSubmodule(short); err == nil {
+	if err := refuseInitializedSubmodule(nil, short); err == nil {
 		t.Fatal("the submodule data was missed")
 	}
 	if err := os.RemoveAll(gd); err != nil {
 		t.Fatal(err)
 	}
-	if err := refuseInitializedSubmodule(short); err == nil {
+	if err := refuseInitializedSubmodule(nil, short); err == nil {
 		t.Fatal("an unresolvable git directory allowed removal")
 	}
 }

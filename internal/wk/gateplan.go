@@ -101,8 +101,7 @@ func (e *Env) addMember(p *plan, r changeset.Record, out io.Writer) error {
 		return err
 	}
 	if len(conflicts) == 0 {
-		p.members = append(p.members, member{rec: r, prev: prev, predicted: result})
-		return nil
+		return e.addMerged(p, r, prev, result, out)
 	}
 	if prev != p.tipTree {
 		if _, conflicts, err = landing.Predict(e.Repo.Primary, r.Base, p.tip, r.Tree); err != nil {
@@ -114,6 +113,27 @@ func (e *Env) addMember(p *plan, r changeset.Record, out io.Writer) error {
 		}
 	}
 	return e.refuse(r, conflicts, "conflicts with the landing tip "+p.tip+"; run wk sync, fix the markers and submit again", out)
+}
+
+func (e *Env) addMerged(p *plan, r changeset.Record, prev, result string, out io.Writer) error {
+	earlier, err := e.earlierLanded(r)
+	if err != nil {
+		return err
+	}
+	for _, m := range p.members {
+		if m.rec.Workspace == r.Workspace && m.rec.Base == r.Base {
+			earlier = m.rec.Tree
+		}
+	}
+	unsynced, err := e.unsyncedPaths(r, earlier, prev, result)
+	if err != nil {
+		return err
+	}
+	if len(unsynced) > 0 {
+		return e.refuse(r, unsynced, unsyncedReason, out)
+	}
+	p.members = append(p.members, member{rec: r, prev: prev, predicted: result})
+	return nil
 }
 
 type verdict struct {
@@ -167,23 +187,28 @@ func (e *Env) gatePlan(p plan, out io.Writer) (verdict, error) {
 		if v, err = e.refreshDeps(dir, tree, p.tipTree, out); err != nil || v.red != nil {
 			return err
 		}
-		v, err = e.runGates(dir, out)
+		v, err = e.runGates(dir, tree, out)
 		return err
 	})
 	e.noteGates(func(l *gateLog) { l.record(v, err, e.clock()) })
 	return v, err
 }
 
-func (e *Env) runGates(root string, out io.Writer) (verdict, error) {
+func (e *Env) runGates(root, tree string, out io.Writer) (verdict, error) {
 	env, cleanup, err := e.gateEnv()
 	defer cleanup()
 	if err != nil {
 		return verdict{}, err
 	}
 	var v verdict
-	for _, s := range e.gateList() {
+	for i, s := range e.gateList() {
 		if err := e.waitForMemory(out); err != nil {
 			return v, err
+		}
+		if i > 0 {
+			if err := readTree(root, tree); err != nil {
+				return v, err
+			}
 		}
 		// A gate that cannot start is an error, not a fail: it says nothing about the tree, so it
 		// is never blamed on a changeset (row 11). gate.Run says so for a gate run as it is; a

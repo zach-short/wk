@@ -42,13 +42,19 @@ func (e *Env) requeue(records []changeset.Record, tip string, out io.Writer) ([]
 		if !pending(r) {
 			continue
 		}
+		if e.reached(r, tip) {
+			if err := e.markLanded(r, r.Commit, out); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if r.State == changeset.Landing && r.Predicted == tipTree {
 			if err := e.markLanded(r, tip, out); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		r.State = changeset.Submitted
+		r.State, r.Commit = changeset.Submitted, ""
 		queued = append(queued, r)
 	}
 	return queued, nil
@@ -123,6 +129,8 @@ func (e *Env) bisect(recs []changeset.Record, tip string, out io.Writer) (string
 	return e.resolve(second, tip, out)
 }
 
+// landPlan returns the tip that its gates are green for. When a later member does not land, that is
+// the tip before the batch: no gate ran on the trees between.
 func (e *Env) landPlan(p plan, v verdict, out io.Writer) (string, error) {
 	for _, m := range p.members {
 		r := m.rec
@@ -135,7 +143,7 @@ func (e *Env) landPlan(p plan, v verdict, out io.Writer) (string, error) {
 	for _, m := range p.members {
 		next, err := e.landMember(m, v, tip, out)
 		if err != nil {
-			return tip, err
+			return p.tip, err
 		}
 		tip = next
 	}
@@ -148,15 +156,7 @@ func (e *Env) landMember(m member, v verdict, tip string, out io.Writer) (string
 	if m.predicted == m.prev {
 		return tip, e.markLanded(r, tip, out)
 	}
-	r.State, r.At = changeset.Landing, e.clock()
-	if err := e.queue().Append(r); err != nil {
-		return tip, err
-	}
-	commit, err := landing.Land(e.Repo.Primary, e.Cfg.Landing.Ref, tip, m.predicted, r.Message)
-	if err != nil {
-		return tip, err
-	}
-	return commit, e.markLanded(r, commit, out)
+	return e.landTree(r, tip, m.predicted, out)
 }
 
 func (e *Env) markFailed(r changeset.Record, v verdict, out io.Writer) error {

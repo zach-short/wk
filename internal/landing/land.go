@@ -12,21 +12,23 @@ var (
 	ErrDiverged = errors.New("main and the landing ref diverged")
 )
 
-func Land(repo, ref, tip, result, message string) (string, error) {
-	commit, err := gitx.Run(repo, "commit-tree", result, "-p", tip, "-m", message)
-	if err != nil {
-		return "", err
+func Commit(repo, tip, result, message string) (string, error) {
+	return gitx.Run(repo, "commit-tree", result, "-p", tip, "-m", message)
+}
+
+func Move(repo, ref, tip, commit string) error {
+	_, err := gitx.Run(repo, "update-ref", ref, commit, tip)
+	if err == nil {
+		return nil
 	}
-	if _, err := gitx.Run(repo, "update-ref", ref, commit, tip); err != nil {
-		if now := current(repo, ref); now != tip {
-			if now == "" {
-				now = "missing"
-			}
-			return "", fmt.Errorf("%w: %s is %s, not %s", ErrMoved, ref, now, tip)
-		}
-		return "", err
+	now := current(repo, ref)
+	if now == tip {
+		return err
 	}
-	return commit, nil
+	if now == "" {
+		now = "missing"
+	}
+	return fmt.Errorf("%w: %s is %s, not %s", ErrMoved, ref, now, tip)
 }
 
 func Ensure(repo, ref, main string) (string, error) {

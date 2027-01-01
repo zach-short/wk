@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -271,6 +272,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		_, _ = fmt.Fprintln(stdout, path)
 		return exitOK
+	case slices.Equal(rest, []string{"gc", "scheduled"}) && len(rest) != len(args):
+		return fail(stderr, errors.New("wk gc scheduled runs in every scheduled repository and takes no --repo; wk --repo <dir> gc --apply runs in one"), exitUsage)
 	case rest[0] == "gc":
 		return runGC(home, repoDir, rest[1:], stdout, stderr)
 	case rest[0] == "disk":
@@ -444,6 +447,9 @@ func parseSubmit(args []string) (map[string]string, error) {
 		a := args[i]
 		if (a != "-m" && a != "--row" && a != "--review") || i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
 			return nil, fmt.Errorf("unexpected argument to wk submit: %q", strings.Join(args[i:], " "))
+		}
+		if _, given := flags[a]; given {
+			return nil, fmt.Errorf("%s is given twice", a)
 		}
 		flags[a] = args[i+1]
 	}

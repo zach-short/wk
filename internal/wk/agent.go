@@ -115,7 +115,7 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 		_, _ = fmt.Fprintf(log, "%s WorktreeRemove refused: %v\n", time.Now().Format(time.RFC3339), err)
 		return "", err
 	}
-	if err := refuseInitializedSubmodule(path); err != nil {
+	if err := refuseSubmoduleFiles(nil, path); err != nil {
 		return refuse(fmt.Errorf("%s is kept: %w", path, err))
 	}
 	if err := refuseUnlistedState(path); err != nil {
