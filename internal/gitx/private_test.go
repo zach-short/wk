@@ -46,8 +46,41 @@ func TestPrivateRefsInAReftableRepository(t *testing.T) {
 	refs, err := unlimited.PrivateRefs(dir)
 	expectPaths(t, "PrivateRefs of a new worktree", refs, err)
 	testrepo.Git(t, dir, "update-ref", "refs/worktree/backup", "HEAD")
+	testrepo.Git(t, dir, "update-ref", "MERGE_AUTOSTASH", commitOutsideHead(t, dir))
 	refs, err = unlimited.PrivateRefs(dir)
-	expectPaths(t, "PrivateRefs", refs, err, "refs/worktree/backup")
+	expectPaths(t, "PrivateRefs", refs, err, "MERGE_AUTOSTASH", "refs/worktree/backup")
+
+	testrepo.Git(t, dir, "update-ref", "CHERRY_PICK_HEAD", "HEAD")
+	name, err := unlimited.UnfinishedOperation(dir)
+	if err != nil || name != "cherry-pick" {
+		t.Fatalf("UnfinishedOperation = %q, %v", name, err)
+	}
+}
+
+func commitOutsideHead(t *testing.T, dir string) string {
+	t.Helper()
+	return testrepo.Git(t, dir, "commit-tree", "-m", "only here", "HEAD^{tree}")
+}
+
+func TestARootRefCountsWhenHeadDoesNotContainIt(t *testing.T) {
+	f := testrepo.New(t)
+	dir := linkedWorktree(t, f)
+	only := commitOutsideHead(t, dir)
+	for _, name := range []string{"MERGE_AUTOSTASH", "MY_BACKUP", "ORIG_HEAD", "AUTO_MERGE"} {
+		testrepo.Git(t, dir, "update-ref", name, only)
+	}
+	testrepo.Git(t, dir, "update-ref", "MY_BASE", "HEAD")
+	put(t, testrepo.Git(t, dir, "rev-parse", "--absolute-git-dir"), "COMMIT_EDITMSG", "a message\n", 0o644)
+	refs, err := unlimited.PrivateRefs(dir)
+	expectPaths(t, "PrivateRefs", refs, err, "MERGE_AUTOSTASH", "MY_BACKUP")
+}
+
+func TestADamagedAutostashIsListed(t *testing.T) {
+	f := testrepo.New(t)
+	dir := linkedWorktree(t, f)
+	put(t, testrepo.Git(t, dir, "rev-parse", "--absolute-git-dir"), "MERGE_AUTOSTASH", "4b825dc6\n", 0o644)
+	refs, err := unlimited.PrivateRefs(dir)
+	expectPaths(t, "PrivateRefs", refs, err, "MERGE_AUTOSTASH")
 }
 
 func TestAnUnfinishedOperationHasAName(t *testing.T) {

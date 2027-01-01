@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -13,6 +14,20 @@ import (
 
 // Git keeps these references in the git directory of one worktree, and deletes them with it.
 var privateRefFolders = []string{"refs/bisect", "refs/rewritten", "refs/worktree"}
+
+// Git keeps work under these names at the top of the git directory of one worktree.
+var privateRootRefs = []string{"MERGE_AUTOSTASH", "NOTES_MERGE_PARTIAL", "NOTES_MERGE_REF"}
+
+// Git writes these root references by itself. The commit of HEAD is judged elsewhere, the others
+// repeat a fetch or an operation that UnfinishedOperation names, and ORIG_HEAD is also in the reflog.
+var ownRootRefs = []string{
+	"HEAD", "ORIG_HEAD", "FETCH_HEAD", "AUTO_MERGE", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "BISECT_EXPECTED_REV", "BISECT_HEAD",
+}
+
+var (
+	rootRefName = regexp.MustCompile(`^[A-Z][A-Z0-9_-]*$`)
+	objectName  = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+)
 
 var unfinishedOperations = []struct{ file, name string }{
 	{"rebase-merge", "rebase"},
@@ -25,7 +40,8 @@ var unfinishedOperations = []struct{ file, name string }{
 }
 
 // PrivateRefs lists the references that only the worktree dir has, sorted. It reads the folders
-// as well as for-each-ref, which leaves out a damaged reference and exits 0.
+// as well as for-each-ref, which leaves out a damaged reference and exits 0. A root reference that
+// someone made counts only when HEAD does not contain its commit.
 func (r *Reader) PrivateRefs(dir string) ([]string, error) {
 	gitDir, err := r.GitDir(dir)
 	if err != nil {
@@ -52,8 +68,61 @@ func (r *Reader) PrivateRefs(dir string) ([]string, error) {
 			return nil, err
 		}
 	}
+	for _, name := range privateRootRefs {
+		switch found, err := present(filepath.Join(gitDir, name)); {
+		case err != nil:
+			return nil, err
+		case found:
+			refs = append(refs, name)
+		}
+	}
+	root, err := r.rootRefs(dir, gitDir)
+	if err != nil {
+		return nil, err
+	}
+	for name, object := range root {
+		if !slices.Contains(ownRootRefs, name) && !r.IsAncestor(dir, object, "HEAD") {
+			refs = append(refs, name)
+		}
+	}
 	slices.Sort(refs)
 	return slices.Compact(refs), nil
+}
+
+// rootRefs maps each root reference of the worktree dir to its object. Git lists them only since
+// 2.45, and leaves out the names it does not know, so this reads the files. The reftable format
+// has no such files, and no git without that list can read it.
+func (r *Reader) rootRefs(dir, gitDir string) (map[string]string, error) {
+	refs := map[string]string{}
+	entries, err := os.ReadDir(gitDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !rootRefName.MatchString(entry.Name()) {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(gitDir, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		if object := strings.TrimSpace(string(content)); objectName.MatchString(object) {
+			refs[entry.Name()] = object
+		}
+	}
+	if found, err := present(filepath.Join(gitDir, "reftable")); err != nil || !found {
+		return refs, err
+	}
+	out, err := r.Run(dir, "for-each-ref", "--include-root-refs", "--format=%(refname) %(objectname)")
+	if err != nil {
+		return nil, err
+	}
+	for line := range strings.Lines(out) {
+		if name, object, _ := strings.Cut(strings.TrimSpace(line), " "); rootRefName.MatchString(name) {
+			refs[name] = object
+		}
+	}
+	return refs, nil
 }
 
 // UnfinishedOperation names the merge, rebase or similar operation that waits in the worktree
@@ -63,11 +132,16 @@ func (r *Reader) UnfinishedOperation(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	root, err := r.rootRefs(dir, gitDir)
+	if err != nil {
+		return "", err
+	}
 	for _, operation := range unfinishedOperations {
+		_, isRef := root[operation.file]
 		switch found, err := present(filepath.Join(gitDir, operation.file)); {
 		case err != nil:
 			return "", err
-		case found:
+		case found || isRef:
 			return operation.name, nil
 		}
 	}

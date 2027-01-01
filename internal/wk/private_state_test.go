@@ -17,6 +17,11 @@ var privateStates = []struct {
 		commit := testrepo.Git(t, dir, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "backup")
 		mustGit(t, dir, "update-ref", "refs/worktree/backup", commit)
 	}},
+	{"autostash of a merge", "1 reference that no other worktree has, such as MERGE_AUTOSTASH", func(t *testing.T, dir string) {
+		writeIn(t, dir, "web/page.ts", "not in the base\n")
+		mustGit(t, dir, "update-ref", "MERGE_AUTOSTASH", testrepo.Git(t, dir, "stash", "create"))
+		mustGit(t, dir, "restore", "web/page.ts")
+	}},
 	{"nested repository", "its folder web holds a git repository of its own", func(t *testing.T, dir string) {
 		mustGit(t, filepath.Join(dir, "web"), "init", "--quiet")
 		writeIn(t, dir, "web/.git/private", "local only\n")
