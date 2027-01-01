@@ -1203,9 +1203,9 @@ func write(t *testing.T, path, body string) {
 	}
 }
 
-// `git worktree remove` dies on a sibling whose commondir is still empty (git 2.56.0), so wk takes
-// the admin lock for it. A sibling that another program makes can still stop it: the entry and the
-// sibling then both stay, and the next pass clears the entry.
+// `git worktree list` dies on a sibling whose commondir is still empty (git 2.56.0), and without the
+// list wk does not know which entries must stay. wk makes its own worktrees under the admin lock, so
+// only another program can leave such a sibling: both entries then stay, and the next pass clears one.
 func TestGCClearingAnEntryLeavesAHalfMadeSiblingAlone(t *testing.T) {
 	t.Parallel()
 	f := testrepo.New(t)

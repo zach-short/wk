@@ -143,7 +143,7 @@ The template is a detached worktree at the base branch's commit, under `template
 
 `wk template refresh` rebuilds it by hand. A refresh moves the template to the base commit, copies the files, runs `post_clone`, then runs the `template.build` commands with the variables from `[gates.env]` set. A lock file serializes the work. `wk new` takes it shared, so many workspaces can clone at once, and a refresh takes it exclusive, so no clone reads a tree while it is being written. `wk gc --apply` takes it exclusive only to clear the entry of a worktree whose folder is gone, the one step that could race a new workspace.
 
-`git worktree prune` deletes the private git directory of a worktree whose folder is not at its recorded path. `wk gc --apply` does the same for one such worktree at a time, and keeps one whose detached HEAD holds commits that no branch, tag or other shared reference has. If you moved a worktree folder by hand, that directory can hold the only copy of a commit made in one of its submodules. Run `git worktree repair <new path>` before any prune.
+`git worktree prune` deletes the private git directory of a worktree whose folder is not at its recorded path. `wk gc --apply` does the same, but keeps one whose detached HEAD holds commits that no branch, tag or other shared reference has. It locks such an entry with `git worktree lock` for a moment while it clears the others. If a pass stops there, the next one removes the lock. If you moved a worktree folder by hand, that directory can hold the only copy of a commit made in one of its submodules. Run `git worktree repair <new path>` before any prune.
 
 ## The Claude Code hooks
 

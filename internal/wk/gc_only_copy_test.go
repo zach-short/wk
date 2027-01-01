@@ -48,6 +48,70 @@ func TestGCKeepsTheEntryThatHoldsTheOnlyCopyOfACommit(t *testing.T) {
 	}
 }
 
+func TestGCLeavesNoLockOnAnEntryThatItKeeps(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	e := idle(t, f)
+	holder, gone := addDetached(t, f, "holder"), addDetached(t, f, "gone")
+	writeIn(t, holder, "work.txt", "unlanded\n")
+	commitIn(t, holder, "only here")
+	head := testrepo.Git(t, holder, "rev-parse", "HEAD")
+	for _, dir := range []string{holder, gone} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.Git(t, "worktree", "lock", "--reason", heldDuringPrune, holder)
+	apply(t, e)
+	list := f.Git(t, "worktree", "list", "--porcelain")
+	if !strings.Contains(list, holder+"\n") || strings.Contains(list, gone+"\n") || strings.Contains(list, "locked") {
+		t.Fatalf("want only the entry of holder, without a lock:\n%s", list)
+	}
+	f.Git(t, "branch", "saved", head)
+	apply(t, e)
+	if strings.Contains(f.Git(t, "worktree", "list", "--porcelain"), holder+"\n") {
+		t.Fatal("the entry stays after a branch saved its commit")
+	}
+}
+
+func TestGCKeepsAFolderThatComesBackBeforeItsEntryIsCleared(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	f.Write(t, ".gitignore", "late.env\n")
+	f.Commit(t, "ignore late.env")
+	e := idle(t, f)
+	dir := addWorktree(t, f, "volume")
+	writeIn(t, dir, "late.env", "only here\n")
+	away := filepath.Join(t.TempDir(), "away")
+	if err := os.Rename(dir, away); err != nil {
+		t.Fatal(err)
+	}
+	w := judgments(t, e)[dir].Worktree
+	if err := os.Rename(away, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.clearEntry(w); err == nil {
+		t.Error("the entry counts as cleared")
+	}
+	assertStays(t, filepath.Join(dir, "late.env"))
+}
+
+func TestGCClearsTheEntryOfAFolderWithoutItsGitFile(t *testing.T) {
+	t.Parallel()
+	f := testrepo.New(t)
+	e := idle(t, f)
+	dir := addWorktree(t, f, "nogit")
+	writeIn(t, dir, "notes.md", "only here\n")
+	if err := os.Remove(filepath.Join(dir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	apply(t, e)
+	assertStays(t, filepath.Join(dir, "notes.md"))
+	if strings.Contains(f.Git(t, "worktree", "list", "--porcelain"), dir+"\n") {
+		t.Fatal("the entry stays")
+	}
+}
+
 func TestGCKeepsADetachedHeadThatOnlyItsContentLanded(t *testing.T) {
 	t.Parallel()
 	f := testrepo.New(t)

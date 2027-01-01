@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zach-short/wk/internal/flock"
 	"github.com/zach-short/wk/internal/gitx"
 	"github.com/zach-short/wk/internal/procs"
 )
@@ -409,6 +408,9 @@ func (e *Env) GCApply(out io.Writer) error {
 	e = e.limitingGitReads()
 	_, _ = fmt.Fprintf(out, "wk gc --apply at %s\n", e.clock().Format(time.RFC3339))
 
+	if err := e.releaseEntriesOfAStoppedPass(); err != nil {
+		return err
+	}
 	judgments, err := e.judgeAll()
 	if err != nil {
 		return err
@@ -447,20 +449,6 @@ func (e *Env) GCApply(out io.Writer) error {
 		failures = append(failures, err)
 	}
 	return errors.Join(failures...)
-}
-
-// clearEntry clears one entry. `git worktree prune` clears every entry without a directory, also one
-// that holds the only reference to a commit.
-func (e *Env) clearEntry(w gitx.Worktree) error {
-	lock, err := flock.Take(e.lockPath(), true, func() { e.say("waiting for the template lock to prune") })
-	if err != nil {
-		return err
-	}
-	defer func() { _ = lock.Release() }()
-	return e.underAdminLock(func() error {
-		_, err := gitx.Run(e.Repo.Primary, "worktree", "remove", w.Path)
-		return err
-	})
 }
 
 func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {

@@ -3,10 +3,14 @@ package landing
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/zach-short/wk/internal/gitx"
 )
+
+// The paths of one git call: together they must stay under the limit of macOS for arguments, 1 MiB.
+const pathsPerCall = 500
 
 func Blockers(primary, branch, to string) ([]string, error) {
 	changed, err := gitx.Run(primary, "diff", "--name-only", "--no-renames", "-z", "refs/heads/"+branch, to)
@@ -21,25 +25,52 @@ func Blockers(primary, branch, to string) ([]string, error) {
 	for _, p := range dirty {
 		isDirty[p] = true
 	}
-	added, err := gitx.Run(primary, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", "refs/heads/"+branch, to)
+	var blockers []string
+	for _, p := range strings.Split(changed, "\x00") {
+		if p != "" && isDirty[p] {
+			blockers = append(blockers, p)
+		}
+	}
+	untracked, err := untrackedInTheWay(primary, branch, to)
 	if err != nil {
 		return nil, err
 	}
-	isAdded := map[string]bool{}
-	for _, p := range strings.Split(added, "\x00") {
-		isAdded[p] = true
-	}
-	var blockers []string
-	for _, p := range strings.Split(changed, "\x00") {
-		if p != "" && (isDirty[p] || isAdded[p] && present(primary, p)) {
+	for _, p := range untracked {
+		if !slices.Contains(blockers, p) {
 			blockers = append(blockers, p)
 		}
 	}
 	return blockers, nil
 }
 
-// An added path that is present is a file git does not track, and the ignored ones are not in
-// gitx.DirtyPaths.
+// gitx.DirtyPaths leaves out the files that git ignores. A tracked path can be present under an added
+// name too: on a disk that ignores the case of a name, and when a folder becomes a file.
+func untrackedInTheWay(primary, branch, to string) ([]string, error) {
+	added, err := gitx.Run(primary, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", "refs/heads/"+branch, to)
+	if err != nil {
+		return nil, err
+	}
+	var inTheWay []string
+	for _, p := range strings.Split(added, "\x00") {
+		if p != "" && present(primary, p) {
+			inTheWay = append(inTheWay, p)
+		}
+	}
+	var untracked []string
+	for paths := range slices.Chunk(inTheWay, pathsPerCall) {
+		found, err := gitx.Run(primary, append([]string{"--literal-pathspecs", "ls-files", "--others", "-z", "--"}, paths...)...)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range strings.Split(found, "\x00") {
+			if p != "" {
+				untracked = append(untracked, p)
+			}
+		}
+	}
+	return untracked, nil
+}
+
 func present(primary, rel string) bool {
 	_, err := os.Lstat(onDisk(primary, rel))
 	return err == nil
