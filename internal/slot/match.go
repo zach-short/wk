@@ -23,7 +23,7 @@ func Rewrite(command, wkExe string, sf SlotsFile) (out string, changed bool, mis
 	if err != nil {
 		return command, false, matchUnparsed(command, spellings, err), err
 	}
-	w := matchWalk{src: command, exe: wkExe, spellings: spellings}
+	w := matchWalk{src: command, exe: wkExe, spellings: spellings, functions: matchFunctionNames(file)}
 	w.wrapped = w.holdsWKRun(file)
 	w.stmts(file.Stmts)
 	if len(w.inserts) == 0 {
@@ -62,8 +62,16 @@ type matchWalk struct {
 	// backslash, a backtick and a dollar sign once more before it parses the command.
 	backquotes     int
 	stderrCaptured string
-	inserts        []matchInsert
-	missed         []Missed
+	// functions holds the names that the line declares as shell functions. wk run can start only a
+	// program, so a call of one of these names stays as it is.
+	functions map[string]bool
+	// placeInPipeline is true beside a pipeline side that got a place. A second wk run there could
+	// wait for the place that the first one holds while the first one waits for the pipe.
+	placeInPipeline bool
+	// wkHomeMoved is true after a statement that changed HOME or WK_HOME for the rest of the line.
+	wkHomeMoved bool
+	inserts     []matchInsert
+	missed      []Missed
 }
 
 func (w *matchWalk) stmts(list []*syntax.Stmt) {
@@ -82,14 +90,19 @@ func (w *matchWalk) stmts(list []*syntax.Stmt) {
 func (w *matchWalk) stmt(s *syntax.Stmt) {
 	for _, r := range s.Redirs {
 		w.words(r)
+		switch {
+		case r.Hdoc != nil:
+			w.shellReads(s, r.Hdoc)
+		case r.Op == syntax.WordHdoc:
+			w.shellReads(s, r.Word)
+		}
 	}
 	switch c := s.Cmd.(type) {
 	case nil:
 	case *syntax.CallExpr:
 		w.call(c)
 	case *syntax.BinaryCmd:
-		w.stmt(c.X)
-		w.stmt(c.Y)
+		w.binary(c)
 	case *syntax.Subshell:
 		w.stmts(c.Stmts)
 	case *syntax.Block:
@@ -119,9 +132,28 @@ func (w *matchWalk) compound(c syntax.Command) {
 		}
 	case *syntax.CoprocClause:
 		w.missAll(c, "inside coproc")
+	case *syntax.DeclClause:
+		w.words(c)
+		w.wkHomeMoved = w.wkHomeMoved || matchMovesWKHome(c.Args)
 	default:
 		w.words(c)
 	}
+}
+
+func (w *matchWalk) binary(c *syntax.BinaryCmd) {
+	if c.Op != syntax.Pipe && c.Op != syntax.PipeAll {
+		w.stmt(c.X)
+		w.stmt(c.Y)
+		return
+	}
+	outer, inserts, missed := w.placeInPipeline, len(w.inserts), len(w.missed)
+	w.stmt(c.X)
+	if len(w.inserts) == inserts && len(w.missed) == missed {
+		w.shellReads(c.Y, c.X)
+	}
+	w.placeInPipeline = outer || len(w.inserts) > inserts
+	w.stmt(c.Y)
+	w.placeInPipeline = outer
 }
 
 func (w *matchWalk) ifClause(c *syntax.IfClause) {
@@ -143,6 +175,10 @@ func (w *matchWalk) caseClause(c *syntax.CaseClause) {
 
 func (w *matchWalk) call(c *syntax.CallExpr) {
 	w.words(c)
+	if len(c.Args) == 0 {
+		w.wkHomeMoved = w.wkHomeMoved || matchMovesWKHome(c.Assigns)
+		return
+	}
 	if w.isWKRun(c) {
 		return
 	}
@@ -153,8 +189,14 @@ func (w *matchWalk) call(c *syntax.CallExpr) {
 	case reason != "":
 		w.miss(c, reason)
 	case g.word == nil:
+	case w.functions[c.Args[0].Lit()]:
+		w.miss(c, "a shell function of this line has the name "+c.Args[0].Lit())
+	case w.wkHomeMoved || matchMovesWKHome(c.Assigns):
+		w.miss(c, "after an assignment that moves wk's home")
 	case w.wrapped:
 		w.miss(c, "the line already holds wk run")
+	case w.placeInPipeline:
+		w.miss(c, "another gate of this pipeline has the place")
 	default:
 		w.insert(c, g)
 	}
@@ -483,9 +525,11 @@ func (w *matchWalk) callHoldsWKRun(c *syntax.CallExpr) bool {
 }
 
 func (w *matchWalk) lookup(args []*syntax.Word) (s matchSpelling, literal, ok bool) {
-	for _, s := range w.spellings {
-		if len(args) >= len(s.words) && matchWordsEqual(args, s.words, matchUnquoted) {
-			return s, matchWordsEqual(args, s.words, matchLiteral), true
+	for _, words := range [][]*syntax.Word{args, w.withoutOptions(args)} {
+		for _, s := range w.spellings {
+			if len(words) >= len(s.words) && matchWordsEqual(words, s.words, matchUnquoted) {
+				return s, matchWordsEqual(words, s.words, matchLiteral), true
+			}
 		}
 	}
 	return matchSpelling{}, false, false
@@ -620,14 +664,28 @@ func matchMentioned(text string, spellings []matchSpelling) []matchSpelling {
 	var found []matchSpelling
 	for i := 0; i < len(tokens); i++ {
 		for _, s := range spellings {
-			if len(tokens)-i >= len(s.words) && slices.Equal(tokens[i:i+len(s.words)], s.words) {
+			if n := matchTokens(tokens[i:], s.words); n > 0 {
 				found = append(found, s)
-				i += len(s.words) - 1
+				i += n - 1
 				break
 			}
 		}
 	}
 	return found
+}
+
+// matchTokens returns how many tokens the spelling takes at the start of tokens, with the options
+// before its subcommand, or 0.
+func matchTokens(tokens, words []string) int {
+	if len(tokens) >= len(words) && slices.Equal(tokens[:len(words)], words) {
+		return len(words)
+	}
+	sub := matchSubcommandAt(tokens)
+	end := sub + len(words) - 1
+	if len(words) > 1 && end <= len(tokens) && tokens[0] == words[0] && slices.Equal(tokens[sub:end], words[1:]) {
+		return end
+	}
+	return 0
 }
 
 func matchApply(src string, inserts []matchInsert) string {

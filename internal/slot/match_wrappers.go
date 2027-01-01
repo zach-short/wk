@@ -296,6 +296,79 @@ func matchEnvNameFree(name string) bool {
 	return matchEnvName.MatchString(name) && name != "HOME" && name != "PATH" && !strings.HasPrefix(name, "WK_")
 }
 
+func matchMovesWKHome(assigns []*syntax.Assign) bool {
+	return slices.ContainsFunc(assigns, func(a *syntax.Assign) bool {
+		return a.Name != nil && !a.Naked && (a.Name.Value == "HOME" || a.Name.Value == "WK_HOME")
+	})
+}
+
+func matchFunctionNames(file *syntax.File) map[string]bool {
+	names := map[string]bool{}
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if f, ok := n.(*syntax.FuncDecl); ok && f.Name != nil {
+			names[f.Name.Value] = true
+		}
+		return true
+	})
+	return names
+}
+
+// withoutOptions returns args without the options between a program and its subcommand, such as
+// -C web in `go -C web test`. wk run still starts before the program, so no word is lost.
+func (w *matchWalk) withoutOptions(args []*syntax.Word) []*syntax.Word {
+	if len(args) < 2 {
+		return nil
+	}
+	words := make([]string, len(args))
+	for i, a := range args {
+		words[i] = w.text(a.Pos(), a.End())
+	}
+	return slices.Concat(args[:1], args[matchSubcommandAt(words):])
+}
+
+func matchSubcommandAt(words []string) int {
+	valued, known := subcommands[path.Base(words[0])]
+	if !known {
+		return 1
+	}
+	i := 1
+	for i < len(words) && strings.HasPrefix(words[i], "-") {
+		if slices.Contains(valued, words[i]) {
+			i++
+		}
+		i++
+	}
+	return min(i, len(words))
+}
+
+// shellReads logs a shell that takes its commands from text: a here document, a here string or
+// the left side of a pipe. The text is data to this parser, so a gate in it cannot get a place.
+func (w *matchWalk) shellReads(s *syntax.Stmt, text syntax.Node) {
+	c, ok := s.Cmd.(*syntax.CallExpr)
+	if !ok || !matchShellReadsStdin(c.Args) || !matchMentions(w.text(text.Pos(), text.End()), w.spellings) {
+		return
+	}
+	w.miss(c, "inside "+path.Base(c.Args[0].Lit())+" that reads its commands from stdin")
+}
+
+func matchShellReadsStdin(args []*syntax.Word) bool {
+	if len(args) == 0 || !matchShells[path.Base(args[0].Lit())] || matchHasCFlag(args[1:]) {
+		return false
+	}
+	for i := 1; i < len(args); i++ {
+		opt := args[i].Lit()
+		switch {
+		case opt == "-s":
+			return true
+		case !strings.HasPrefix(opt, "-") && !strings.HasPrefix(opt, "+"):
+			return false
+		case !strings.HasPrefix(opt, "--") && strings.ContainsAny(opt, "oO"):
+			i++
+		}
+	}
+	return true
+}
+
 func matchAssignName(word *syntax.Word) (string, bool) {
 	if len(word.Parts) == 0 {
 		return "", false
