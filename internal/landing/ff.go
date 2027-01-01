@@ -2,7 +2,6 @@ package landing
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -52,18 +51,29 @@ func untrackedInTheWay(primary, branch, to string) ([]string, error) {
 	}
 	var inTheWay []string
 	for _, p := range strings.Split(added, "\x00") {
-		if p != "" && present(primary, p) {
-			inTheWay = append(inTheWay, p)
+		if p == "" {
+			continue
+		}
+		at, info, err := occupant(primary, p)
+		if err != nil {
+			return nil, err
+		}
+		if info != nil && !slices.Contains(inTheWay, at) {
+			inTheWay = append(inTheWay, at)
 		}
 	}
 	var untracked []string
 	for paths := range slices.Chunk(inTheWay, pathsPerCall) {
-		found, err := gitx.Run(primary, append([]string{"--literal-pathspecs", "ls-files", "--others", "-z", "--"}, paths...)...)
+		args := []string{"ls-files", "--others", "-z", "--"}
+		for _, p := range paths {
+			args = append(args, ":(top,literal,icase)"+p)
+		}
+		found, err := gitx.Run(primary, args...)
 		if err != nil {
 			return nil, err
 		}
 		for _, p := range strings.Split(found, "\x00") {
-			if p != "" {
+			if p != "" && occupiesOneOf(primary, p, paths) {
 				untracked = append(untracked, p)
 			}
 		}
@@ -71,9 +81,16 @@ func untrackedInTheWay(primary, branch, to string) ([]string, error) {
 	return untracked, nil
 }
 
-func present(primary, rel string) bool {
-	_, err := os.Lstat(onDisk(primary, rel))
-	return err == nil
+func occupiesOneOf(primary, untracked string, paths []string) bool {
+	parts := strings.Split(untracked, "/")
+	return slices.ContainsFunc(paths, func(p string) bool {
+		depth := strings.Count(p, "/") + 1
+		if depth > len(parts) {
+			return false
+		}
+		top := strings.Join(parts[:depth], "/")
+		return strings.EqualFold(top, p) && sameFile(primary, top, p)
+	})
 }
 
 func FastForward(primary, branch, to, expect string) ([]string, error) {
