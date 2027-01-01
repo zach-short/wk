@@ -59,6 +59,7 @@ var matchWrapperReaders = map[string]func(args []*syntax.Word, i int) (int, bool
 	"command": matchCommandArgs,
 	"time":    matchTimeArgs,
 	"gtime":   matchTimeArgs,
+	"nice":    matchNiceArgs,
 }
 
 const matchTimeoutReason = "after the wrapper timeout: the wait for a place would count against its clock"
@@ -122,6 +123,31 @@ func matchCommandArgs(args []*syntax.Word, at int) (int, bool) {
 		return 0, false
 	}
 	return i, true
+}
+
+var matchNiceJoined = regexp.MustCompile(`^(-n|-|--adjustment=)[+-]?[0-9]+$`)
+
+var matchNiceNumber = regexp.MustCompile(`^[+-]?[0-9]+$`)
+
+// matchNiceArgs reads the priority options of nice: the macOS forms -n N and -N and the GNU form
+// --adjustment. wk run and the gate under it inherit the priority. Any other option stays a miss.
+func matchNiceArgs(args []*syntax.Word, at int) (int, bool) {
+	for i := at + 1; i < len(args); i++ {
+		switch opt := args[i].Lit(); {
+		case opt == "--":
+			return i + 1, i+1 < len(args)
+		case opt == "-n" || opt == "--adjustment":
+			if i++; i >= len(args) || !matchNiceNumber.MatchString(args[i].Lit()) {
+				return 0, false
+			}
+		case matchNiceJoined.MatchString(opt):
+		case strings.HasPrefix(opt, "-"):
+			return 0, false
+		default:
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 // matchTimeArgs reads the options of the time utility, which runs where the keyword does not:
