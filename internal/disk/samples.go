@@ -32,23 +32,40 @@ func (l *Ledger) note(mb int, now time.Time) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err == nil && now.Sub(fi.ModTime()) < sampleEvery {
-		return nil
+	if err == nil {
+		if age := now.Sub(fi.ModTime()); age >= 0 && age < sampleEvery {
+			return nil
+		}
 	}
 	if err == nil && fi.Size() > samplesMax {
 		if err := os.Rename(path, path+".1"); err != nil {
 			return err
 		}
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(f, "%d\t%d\n", now.Unix(), mb)
+	_, err = fmt.Fprintf(f, "%s%d\t%d\n", endOfCutLine(f), now.Unix(), mb)
 	return errors.Join(err, f.Close())
 }
 
-func (l *Ledger) samples(since time.Time) []sample {
+// endOfCutLine closes a line that a crash or a full disk cut short, in a way that samples cannot
+// read as a number: the first digits of a reading are a wrong reading.
+func endOfCutLine(f *os.File) string {
+	fi, err := f.Stat()
+	if err != nil || fi.Size() == 0 {
+		return ""
+	}
+	last := make([]byte, 1)
+	if _, err := f.ReadAt(last, fi.Size()-1); err != nil || last[0] == '\n' {
+		return ""
+	}
+	return "\tcut\n"
+}
+
+// samples leaves out a line from after now, which a wrong clock wrote.
+func (l *Ledger) samples(since, now time.Time) []sample {
 	var out []sample
 	for _, path := range []string{l.samplesPath() + ".1", l.samplesPath()} {
 		data, err := os.ReadFile(path)
@@ -59,7 +76,7 @@ func (l *Ledger) samples(since time.Time) []sample {
 			a, b, _ := strings.Cut(line, "\t")
 			sec, err1 := strconv.ParseInt(a, 10, 64)
 			mb, err2 := strconv.Atoi(b)
-			if at := time.Unix(sec, 0); err1 == nil && err2 == nil && !at.Before(since) {
+			if at := time.Unix(sec, 0); err1 == nil && err2 == nil && !at.Before(since) && !at.After(now) {
 				out = append(out, sample{at, mb})
 			}
 		}

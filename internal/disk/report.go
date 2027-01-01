@@ -33,7 +33,7 @@ func (l *Ledger) Report(now time.Time) (Report, error) {
 	if err := l.withLock(func() (err error) { r.Runs, err = l.allRuns(); return err }); err != nil {
 		return r, err
 	}
-	mb, span := written(l.samples(now.Add(-reportWindow)))
+	mb, span := written(l.samples(now.Add(-reportWindow), now))
 	if r.SampleSpan = span.Hours(); span >= 10*time.Minute {
 		r.WriteMBh = int(float64(mb) / span.Hours())
 	}

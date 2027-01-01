@@ -1,6 +1,7 @@
 package disk
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -566,5 +567,56 @@ func TestReportNamesAHalfDoneDelete(t *testing.T) {
 	r, err := l.Report(time.Now())
 	if err != nil || len(r.Unfinished) != 1 {
 		t.Fatalf("trash there %v, report names %v as unfinished, %v; want [p]", exists(trash), r.Unfinished, err)
+	}
+}
+
+func TestCutSampleDoesNotStopTheRate(t *testing.T) {
+	for name, first := range map[string]string{"cut line": "17672", "clock a day ahead": "ahead"} {
+		l, _ := testLedger(t, testConfig, 50000)
+		now := time.Now()
+		if err := os.MkdirAll(l.cfg.Dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if first == "ahead" {
+			if err := l.note(90000, now.Add(20*time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(l.samplesPath(), []byte(first), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 121 {
+			at := now.Add(time.Duration(i-120) * time.Minute)
+			if err := errorsJoin(os.Chtimes(l.samplesPath(), at.Add(-time.Minute), at.Add(-time.Minute)), l.note(90000-20*i, at)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if r, err := l.Report(now); err != nil || r.WriteMBh != 1200 {
+			t.Errorf("%s: %d MB an hour over %.1f h, %v; want 1200", name, r.WriteMBh, r.SampleSpan, err)
+		}
+	}
+}
+
+func TestSamplesGoOnAfterAClockThatWasAhead(t *testing.T) {
+	l, _ := testLedger(t, testConfig, 50000)
+	now := time.Now()
+	if err := errorsJoin(os.MkdirAll(l.cfg.Dir, 0o755), l.note(90000, now.Add(20*time.Hour)),
+		os.Chtimes(l.samplesPath(), now.Add(20*time.Hour), now.Add(20*time.Hour)), l.note(80000, now)); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.samples(now.Add(-time.Hour), now); len(got) != 1 || got[0].mb != 80000 {
+		t.Fatalf("got %v, want the one reading of 80000", got)
+	}
+}
+
+func TestAReadingCutInItsNumberIsNotRead(t *testing.T) {
+	l, _ := testLedger(t, testConfig, 50000)
+	now := time.Now()
+	cut := fmt.Sprintf("%d\t9", now.Add(-time.Minute).Unix())
+	if err := errorsJoin(os.MkdirAll(l.cfg.Dir, 0o755), os.WriteFile(l.samplesPath(), []byte(cut), 0o644),
+		os.Chtimes(l.samplesPath(), now.Add(-time.Minute), now.Add(-time.Minute)), l.note(80000, now)); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.samples(now.Add(-time.Hour), now); len(got) != 1 || got[0].mb != 80000 {
+		t.Fatalf("got %v, want the one reading of 80000", got)
 	}
 }
