@@ -118,6 +118,9 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 	if err := refuseInitializedSubmodule(path); err != nil {
 		return refuse(fmt.Errorf("%s is kept: %w", path, err))
 	}
+	if err := refuseUnlistedState(path); err != nil {
+		return refuse(fmt.Errorf("%s is kept: %w", path, err))
+	}
 	folders, err := foldersBeforeHookRemoval(env, envErr, path)
 	if err != nil {
 		return refuse(err)

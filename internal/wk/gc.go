@@ -197,6 +197,11 @@ func (e *Env) judgeFromReads(s survey, w gitx.Worktree) Judgment {
 	case work > 0:
 		keep("%s", count(work, "changed path", "changed paths"))
 	}
+	if private, err := privateState(e.git, w.Path); err != nil {
+		keep("its own git data could not be checked: %s", printable(err.Error()))
+	} else {
+		reasons = append(reasons, private...)
+	}
 	if ignored, err := e.ignoredContent(w.Path); err != nil {
 		keep("its ignored files could not be checked: %s", printable(err.Error()))
 	} else if len(ignored.holds) > 0 {

@@ -103,6 +103,60 @@ func refuseFilesInSubmoduleFolders(wt string) error {
 	return nil
 }
 
+// privateState says what a removal of wt would delete although git calls its files clean.
+func privateState(git *gitx.Reader, wt string) ([]string, error) {
+	reasons, err := unlistedState(git, wt)
+	if err != nil {
+		return nil, err
+	}
+	operation, err := git.UnfinishedOperation(wt)
+	if err != nil {
+		return nil, err
+	}
+	if operation != "" {
+		reasons = append(reasons, "it has an unfinished "+operation)
+	}
+	return reasons, nil
+}
+
+// unlistedState is the part of privateState that git status does not show at all.
+func unlistedState(git *gitx.Reader, wt string) ([]string, error) {
+	var reasons []string
+	refs, err := git.PrivateRefs(wt)
+	if err != nil {
+		return nil, err
+	}
+	if len(refs) > 0 {
+		reasons = append(reasons, "it has "+count(len(refs), "reference", "references")+" that no other worktree has, such as "+printable(refs[0]))
+	}
+	nested, err := git.NestedRepositories(wt)
+	if err != nil {
+		return nil, err
+	}
+	if len(nested) > 0 {
+		reasons = append(reasons, "its folder "+printable(nested[0])+" holds a git repository of its own")
+	}
+	return reasons, nil
+}
+
+func refuseUnlistedState(wt string) error {
+	return refuseAny(unlistedState(nil, wt))
+}
+
+func refusePrivateState(wt string) error {
+	return refuseAny(privateState(nil, wt))
+}
+
+func refuseAny(reasons []string, err error) error {
+	if err != nil {
+		return fmt.Errorf("its own git data could not be checked: %s", printable(err.Error()))
+	}
+	if len(reasons) > 0 {
+		return errors.New(strings.Join(reasons, "; "))
+	}
+	return nil
+}
+
 func refuseUse(wt string, refuseHead func(head string) error) error {
 	if branch, err := gitx.Run(wt, "symbolic-ref", "-q", "--short", "HEAD"); err == nil {
 		return errors.New("it is on branch " + branch)
@@ -182,6 +236,9 @@ func (e *Env) forceRemoveSparingData(wt string, refuseHead func(head string) err
 		return err
 	}
 	if err := refuseFilesInSubmoduleFolders(wt); err != nil {
+		return err
+	}
+	if err := refusePrivateState(wt); err != nil {
 		return err
 	}
 	ignored, err := e.ignoredContent(wt)
