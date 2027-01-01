@@ -6,8 +6,8 @@
 wk is a Go CLI that makes warm git worktrees for parallel agents and removes finished ones
 (`README.md`). It is phase P1 of the landing layer. P2 to P4 are planned in
 `docs/incomplete/landing-layer/PLAN-P2-P4.md` and `docs/incomplete/integration/PLAN.md`. Seven of
-their libraries are on `main` with tests but imported by no command (`internal/lease`, `board`,
-`daemon`, `changeset`, `landing`, `gate`, `batch`); board rows 3, 4 and 5 wire them. Every wk
+their libraries are in use (`internal/lease`, `board`, `daemon`, `changeset`, `landing`, `gate`,
+`batch`). Landing and leases work only where a repository's config enables them. Every wk
 project's Claude Code hooks and launchd gc agent run the installed binary.
 
 ## Rules that get broken

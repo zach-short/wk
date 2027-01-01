@@ -12,9 +12,9 @@ This file answers: how is wk built, where does state live, and what belongs in e
   (Superseded 2026-10-17: the kill test of 2026-10-16, `docs/incomplete/integration/KILL-TEST.md`,
   decided files, so no phase builds a resident daemon or a socket. Leases go in
   `~/.wk/<repo>/leases.json` under an exclusive `flock` on `leases.lock`, and the hook reads that
-  file itself. The landing loop is a detached `wk land --loop` worker. `internal/lease` is on
-  `main`, imported by no command; `internal/daemon` keeps `SaveJSON`, `LoadJSON` and `Spawn` for
-  that work, and its unused `Server` and `Client` are deleted after P3 lands.)
+  file itself. The landing loop is a detached `wk land --loop` worker. Both are built, and work only
+  where a repository's config enables them. They use `SaveJSON`, `LoadJSON` and `Spawn` of
+  `internal/daemon`. No command uses its `Server` and `Client`.)
 - State lives in three places: the config at `$WK_HOME/<repo>.toml` (default `~/.wk`,
   `internal/config/config.go:1`), logs under `$WK_HOME/<repo>/`, and marker files in each
   worktree's private git directory (`internal/wk/template.go:15`, `internal/wk/pool.go:21`,
@@ -29,10 +29,10 @@ wk is phase P1 of the landing layer. Its one live user on 2026-10-16 was ezhomes
 Claude Code hooks and launchd gc agent run the installed binary. The first text said "P2 to P4 are
 designed, not built" (`docs/incomplete/landing-layer/PLAN.md` section 4).
 (Superseded 2026-10-17: they are planned in `docs/incomplete/landing-layer/PLAN-P2-P4.md` and
-`docs/incomplete/integration/PLAN.md`, and seven of their libraries are on `main` with their tests,
-imported by no command: `internal/lease`, `internal/board` and `internal/daemon` (P2),
-`internal/changeset` and `internal/landing` (P3), `internal/gate` and `internal/batch` (P4).
-Board rows 3, 4 and 5 wire them.)
+`docs/incomplete/integration/PLAN.md`. Seven of their libraries are in use: `internal/lease`,
+`internal/board` and `internal/daemon` (P2), `internal/changeset` and `internal/landing` (P3),
+`internal/gate` and `internal/batch` (P4). Landing and leases work only where a repository's config
+enables them.)
 
 ## Directory map
 
@@ -63,8 +63,7 @@ Board rows 3, 4 and 5 wire them.)
 | `passoff/` | One prompt file per board item, `<n>-<slug>.md` | |
 
 (Rows `internal/lease/` to `internal/batch/` and `docs/incomplete/integration/` added 2026-10-17.
-No command imports the seven packages yet; board rows 3, 4 and 5 wire them. `internal/slot/`
-also exists and has no row here.)
+`internal/slot/` also exists and has no row here.)
 
 ## Where work is written down
 

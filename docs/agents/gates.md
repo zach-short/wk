@@ -65,21 +65,21 @@ Each was seen on 2026-10-16.
 - **`test -z "$(gofmt -l .)"` passes on a file that does not parse.** gofmt prints the parse
   error on stderr and lists nothing, so the test sees an empty string (probe in a temp
   directory). `go vet` then fails, so run the whole line, never the gofmt step alone.
-- **`go test` without `GOTOOLCHAIN=local` may run on a toolchain nobody installed.** The
-  README's Development block (`README.md:142-143`) has neither `GOTOOLCHAIN=local` nor
-  `-race`; it is not the gate.
+- **`go test` without `GOTOOLCHAIN=local` may run on a toolchain nobody installed.** Any
+  `go` command without it can use another toolchain. `go test` without `-race` is not the gate.
 - **The golangci-lint cache is shared across checkouts** (`golangci-lint cache status`:
   `~/Library/Caches/golangci-lint`). A run with `GOLANGCI_LINT_CACHE=$(mktemp -d)` also gave
   `0 issues`, so no stale result was seen here. Re-run with a fresh cache before you believe a
   red one.
-- **The `plutil -lint` check in `internal/wk/gc_test.go:467` skips silently** when `plutil` is
-  not on `PATH`. It is on `PATH` on macOS.
+- **The `plutil -lint` check in `TestScheduleInstallWritesAndLoadsTheAgent`
+  (`internal/wk/gc_test.go`) skips silently** when `plutil` is not on `PATH`. It is on `PATH` on
+  macOS.
 - **No CI runs these gates.** A push to `main` checks nothing.
 
 ## What an agent cannot verify here
 
 The interactive screens need a TTY: the guided setup and home screen of a bare `wk`
-(`cmd/wk/main.go:89-90`) and `wk hive`. The `wk viz` page needs a browser. A real launchd load, a
+(`cmd/wk/main.go`) and `wk hive`. The `wk viz` page needs a browser. A real launchd load, a
 real Claude Code hook call and a `df` disk measurement need the owner's machine and a live
 repository; the tests stub launchd and use throwaway repositories. For these, end with the exact
 command and what should appear, and let the owner run it.
