@@ -135,7 +135,45 @@ func workTree(top, head string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return tree, refuseUncaptured(top, head, tree, staged)
+	if err := refuseUncaptured(top, head, tree, staged); err != nil {
+		return "", err
+	}
+	return tree, refuseIndexOnly(top, head, tree)
+}
+
+// refuseIndexOnly stops for a staged version of a file that is back to its HEAD version on disk, or
+// gone from it: the merge starts from the files on disk, and the new index then drops that version.
+// Anything else on disk at that path is later work, and sync keeps it.
+func refuseIndexOnly(top, head, tree string) error {
+	staged, err := diffRaw(top, "--cached", "--ita-invisible-in-index", head)
+	if err != nil {
+		return err
+	}
+	edited, err := diffRaw(top, head, tree)
+	if err != nil {
+		return err
+	}
+	differs := map[string]bool{}
+	for _, c := range edited {
+		differs[c.path] = true
+	}
+	var lost []string
+	for _, c := range staged {
+		if c.newMode == noMode || differs[c.path] {
+			continue
+		}
+		_, info, err := occupant(top, c.path)
+		if err != nil {
+			return err
+		}
+		if c.oldMode != noMode || info == nil {
+			lost = append(lost, c.path)
+		}
+	}
+	if len(lost) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s has staged changes that its files on disk do not have, and sync would drop them, so it changed nothing: commit them, or unstage them if you do not need them, and run wk sync again:%s", top, pathLines(lost))
 }
 
 func stagedFilesOnDisk(top, head string) ([]string, error) {
