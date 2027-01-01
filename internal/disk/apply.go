@@ -33,6 +33,8 @@ type entryLine struct {
 	Trash   string    `json:"trash,omitempty"`
 	Ino     uint64    `json:"ino,omitempty"`
 	Private int64     `json:"private,omitempty"`
+	Files   int64     `json:"files,omitempty"`
+	Newest  time.Time `json:"newest,omitzero"`
 	Reason  string    `json:"reason,omitempty"`
 	At      time.Time `json:"at"`
 }
@@ -125,6 +127,7 @@ func (c *Cleaner) applyOne(id string, it Item, links []link, res *Result) error 
 		return c.keep(id, it, why, res)
 	}
 	line := entryLine{N: it.N, Step: stepMoving, Path: it.Path, Kind: it.Kind, Ino: it.Ino, Private: now.Size.Private,
+		Files: now.Size.Files, Newest: now.Size.Newest,
 		Trash: filepath.Join(filepath.Dir(it.Path), fmt.Sprintf(".wk-trash-%s-%d", id, it.N))}
 	if err := c.log(id, line); err != nil {
 		return err
@@ -163,6 +166,29 @@ func (c *Cleaner) recheck(it Item, links []link) (Item, string, error) {
 		return now, "it changed after the plan was made", nil
 	}
 	return now, "", nil
+}
+
+// changed compares the folder that was moved with the one that was judged, because another job can
+// put a new build under the name between the two. A journal from before Newest was written has none.
+func (line entryLine) changed() string {
+	_, ino, err := identity(line.Trash)
+	if err != nil {
+		return "it could not be checked again: " + err.Error()
+	}
+	if ino != line.Ino {
+		return "another folder took its place during the cleanup"
+	}
+	if line.Newest.IsZero() {
+		return ""
+	}
+	size, err := Scan(line.Trash)
+	if err != nil {
+		return "it could not be checked again: " + err.Error()
+	}
+	if size.Files != line.Files || !size.Newest.Equal(line.Newest) {
+		return "it changed during the cleanup"
+	}
+	return ""
 }
 
 func (c *Cleaner) openedSince(line entryLine) string {
@@ -267,6 +293,9 @@ func (c *Cleaner) finishInterrupted(id string, res *Result) (map[int]bool, error
 // stillWanted looks for open files last: a job that claims after gather has read the claims can
 // then still be seen by the folder that it opens.
 func (c *Cleaner) stillWanted(line entryLine) string {
+	if why := line.changed(); why != "" {
+		return why
+	}
 	ev, err := c.gather(nil)
 	if err != nil {
 		return "it could not be checked again: " + err.Error()

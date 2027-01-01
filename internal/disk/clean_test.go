@@ -818,3 +818,44 @@ func (b *bench) during(n int, fn func()) {
 		return now()
 	}
 }
+
+func TestApplyKeepsAFolderSwappedAfterTheCheck(t *testing.T) {
+	b := newBench(t)
+	b.build("tree/web/staged/.next")
+	b.write("tree/web/staged/.next/server/app.js", "the new build")
+	b.done()
+	p, err := b.c.Plan([]string{b.path("tree/web/.next")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.during(2, func() {
+		swap := exec.Command("sh", "-c", "mv .next old && mv staged/.next .next")
+		swap.Dir = b.path("tree/web")
+		if err := swap.Run(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	res := b.apply(p)
+	if text, _ := os.ReadFile(b.path("tree/web/.next/server/app.js")); string(text) != "the new build" {
+		t.Fatalf("removed %d: the new build is gone, the old one is there %v", res.Removed, exists(b.path("tree/web/old/BUILD_ID")))
+	}
+}
+
+func TestInterruptedCleanupKeepsAFolderThatChanged(t *testing.T) {
+	b := newBench(t)
+	b.done()
+	p, err := b.c.Plan([]string{b.path("tree/web/.next")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := p.Remove[0]
+	trash := filepath.Join(filepath.Dir(it.Path), ".wk-trash-test")
+	if err := errorsJoin(os.MkdirAll(filepath.Join(b.led.cfg.Dir, "applied"), 0o755),
+		b.c.log(p.ID, entryLine{N: 1, Step: stepMoving, Path: it.Path, Kind: it.Kind, Trash: trash, Ino: it.Ino, Files: it.Size.Files, Newest: it.Size.Newest}),
+		os.Rename(it.Path, trash), os.WriteFile(filepath.Join(trash, "server", "new.js"), []byte("new"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if res := b.apply(p); res.Finished != 0 || !exists(filepath.Join(it.Path, "server", "new.js")) {
+		t.Fatalf("finished %d, and the changed build is gone: %v", res.Finished, res.Lines)
+	}
+}
