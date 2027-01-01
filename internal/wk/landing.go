@@ -99,6 +99,9 @@ func (e *Env) landOne(r changeset.Record, tip string, out io.Writer) (string, er
 	if e.Cfg.Landing.RequireReview && r.Review == "" {
 		return tip, e.refuse(r, nil, "no review; landing.require_review is true, submit again with --review", out)
 	}
+	if e.reached(r, tip) {
+		return tip, e.markLanded(r, r.Commit, out)
+	}
 	if r.Tree == tipTree || r.Predicted == tipTree {
 		return tip, e.markLanded(r, tip, out)
 	}
@@ -109,18 +112,78 @@ func (e *Env) landOne(r changeset.Record, tip string, out io.Writer) (string, er
 	if len(conflicts) > 0 {
 		return tip, e.refuse(r, conflicts, "conflicts with the landing tip "+tip+"; run wk sync, fix the markers and submit again", out)
 	}
-	if result == tipTree {
-		return tip, e.markLanded(r, tip, out)
-	}
-	r.State, r.Predicted, r.At = changeset.Landing, result, e.clock()
-	if err := e.queue().Append(r); err != nil {
-		return "", err
-	}
-	commit, err := landing.Land(e.Repo.Primary, e.Cfg.Landing.Ref, tip, result, r.Message)
+	earlier, err := e.earlierLanded(r)
 	if err != nil {
 		return "", err
 	}
+	unsynced, err := e.unsyncedPaths(r, earlier, tip, result)
+	if err != nil {
+		return "", err
+	}
+	if len(unsynced) > 0 {
+		return tip, e.refuse(r, unsynced, unsyncedReason, out)
+	}
+	if result == tipTree {
+		return tip, e.markLanded(r, tip, out)
+	}
+	return e.landTree(r, tip, result, out)
+}
+
+// landTree journals the commit before the landing ref moves, so a worker that starts after a stop
+// knows a finished move by the commit, also when main has moved on since.
+func (e *Env) landTree(r changeset.Record, tip, result string, out io.Writer) (string, error) {
+	commit, err := landing.Commit(e.Repo.Primary, tip, result, r.Message)
+	if err != nil {
+		return "", err
+	}
+	r.State, r.Predicted, r.Commit, r.At = changeset.Landing, result, commit, e.clock()
+	if err := e.queue().Append(r); err != nil {
+		return "", err
+	}
+	if err := landing.Move(e.Repo.Primary, e.Cfg.Landing.Ref, tip, commit); err != nil {
+		return "", err
+	}
 	return commit, e.markLanded(r, commit, out)
+}
+
+func (e *Env) reached(r changeset.Record, tip string) bool {
+	return r.State == changeset.Landing && r.Commit != "" && gitx.IsAncestor(e.Repo.Primary, r.Commit, tip)
+}
+
+const unsyncedReason = "the workspace did not sync after its last changeset landed, so these paths can be an undo of that changeset or only lack it; run wk sync, make the change again and submit"
+
+// unsyncedPaths compares the merge of r from its fork point with the merge from the tree that its
+// workspace submitted before. Where they differ, r takes back a part of what it submitted before,
+// and the merge from the fork point drops that without a conflict.
+func (e *Env) unsyncedPaths(r changeset.Record, earlier, tip, result string) ([]string, error) {
+	if earlier == "" || earlier == r.Base {
+		return nil, nil
+	}
+	other, conflicts, err := landing.Predict(e.Repo.Primary, earlier, tip, r.Tree)
+	if err != nil || len(conflicts) > 0 || other == result {
+		return conflicts, err
+	}
+	names, err := gitx.Run(e.Repo.Primary, "diff-tree", "-r", "-z", "--name-only", "--no-renames", other, result)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(strings.TrimRight(names, "\x00"), "\x00"), nil
+}
+
+func (e *Env) earlierLanded(r changeset.Record) (tree string, err error) {
+	records, err := e.queue().Load()
+	if err != nil {
+		return "", err
+	}
+	for _, other := range records {
+		if other.ID == r.ID {
+			break
+		}
+		if other.State == changeset.Landed && other.Workspace == r.Workspace && other.Base == r.Base {
+			tree = other.Tree
+		}
+	}
+	return tree, nil
 }
 
 func (e *Env) refuse(r changeset.Record, paths []string, reason string, out io.Writer) error {
@@ -296,8 +359,11 @@ func (e *Env) landingState() (landingState, error) {
 func (e *Env) remoteBehind(main string) string {
 	remote, branch := e.Cfg.Landing.Remote, e.Cfg.Workspace.Base
 	at, err := gitx.Commit(e.Repo.Primary, "refs/remotes/"+remote+"/"+branch)
-	if err != nil || at == main || !gitx.IsAncestor(e.Repo.Primary, at, main) {
+	if err != nil || at == main || gitx.IsAncestor(e.Repo.Primary, main, at) {
 		return ""
+	}
+	if !gitx.IsAncestor(e.Repo.Primary, at, main) {
+		return fmt.Sprintf("%s/%s at %s and %s have different commits, so a push is refused; merge %s/%s into %s by hand, then push\n", remote, branch, shortHash(at), branch, remote, branch, branch)
 	}
 	return fmt.Sprintf("%s/%s is behind %s at %s, so the push did not go through; wk land --apply --expect %s pushes it\n", remote, branch, branch, shortHash(at), main)
 }

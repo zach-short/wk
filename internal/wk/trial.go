@@ -31,10 +31,15 @@ func (e *Env) withTrial(tree string, gate func(dir string) error) error {
 	if err != nil {
 		return err
 	}
-	if _, err := gitx.Run(dir, "read-tree", "-u", "--reset", tree); err != nil {
+	if err := readTree(dir, tree); err != nil {
 		return err
 	}
 	return gate(dir)
+}
+
+func readTree(dir, tree string) error {
+	_, err := gitx.Run(dir, "read-tree", "-u", "--reset", tree)
+	return err
 }
 
 func (e *Env) ensureTrial() (string, error) {
