@@ -430,7 +430,9 @@ func (c *Cleaner) inUse(f found, run string, ev evidence) []string {
 		reasons = append(reasons, fmt.Sprintf("process %s has %s open", live[0], live[0].Cwd))
 	}
 	for _, r := range ev.live {
-		if r.uses(f, project, run) {
+		if r.Unreadable {
+			reasons = append(reasons, "the live claim "+r.ID+" cannot be read, so its job may use it")
+		} else if r.uses(f, project, run) {
 			reasons = append(reasons, fmt.Sprintf("job %d has disk reserved for %s", r.Holder.PID, r.Workspace))
 		}
 	}

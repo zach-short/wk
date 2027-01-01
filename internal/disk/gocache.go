@@ -31,7 +31,7 @@ type cacheFile struct {
 
 // trimGoCache evicts the least recently used entries of the Go build cache at dir until it fits
 // in maxMB. It does nothing to a folder that is not a Go build cache. Call it through
-// Ledger.BoundGoCache, which leaves a cache alone while another job names it.
+// Ledger.BoundGoCache, which leaves a cache alone while another job names it or may use it.
 func trimGoCache(dir string, maxMB int, now time.Time) (freed int64, err error) {
 	if maxMB <= 0 || !isDir(dir) || !isGoCache(dir) {
 		return 0, nil
@@ -76,7 +76,7 @@ func goCacheFiles(dir string) (files []cacheFile, total int64) {
 	return files, total
 }
 
-// BoundGoCache trims the cache at dir unless another live job names it.
+// BoundGoCache trims the cache at dir unless another live job names it or has an unreadable claim.
 func (l *Ledger) BoundGoCache(dir string, now time.Time) (freed int64, err error) {
 	if dir == "" || l.cfg.GoCache.MaxMB == 0 {
 		return 0, nil
@@ -87,7 +87,7 @@ func (l *Ledger) BoundGoCache(dir string, now time.Time) (freed int64, err error
 		return 0, err
 	}
 	for _, r := range live {
-		if r.GoCache == dir && r.Holder.PID != os.Getpid() {
+		if r.Unreadable || r.GoCache == dir && r.Holder.PID != os.Getpid() {
 			return 0, nil
 		}
 	}

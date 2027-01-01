@@ -536,3 +536,20 @@ func TestTruePathDoesNotBlockOnAPipe(t *testing.T) {
 		t.Fatal("truePath still waits for a writer")
 	}
 }
+
+func TestGoCacheStaysWithAnUnreadableClaim(t *testing.T) {
+	l, _ := testLedger(t, testConfig+"[go_cache]\nmax_mb = 1\n", 50000)
+	dir := physical(t.TempDir())
+	entry := makeGoCache(t, dir, 2<<20, 9*time.Hour)
+	r, _, err := l.Reserve(Job{Class: "heavy", NeedMB: 4000, GoCache: dir})
+	if err != nil || r == nil {
+		t.Fatal(r, err)
+	}
+	defer func() { _ = r.Release() }()
+	if err := os.WriteFile(r.path, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := l.BoundGoCache(dir, time.Now()); n != 0 || err != nil || !exists(entry) {
+		t.Fatalf("freed %d, %v", n, err)
+	}
+}

@@ -36,6 +36,8 @@ type Record struct {
 	// it uses. MB is only what it needs on top.
 	Parent  string `json:"parent,omitempty"`
 	DrawnMB int    `json:"drawn_mb,omitempty"`
+	// Unreadable marks a live claim whose file is damaged, so nobody knows what it uses.
+	Unreadable bool `json:"unreadable,omitempty"`
 }
 
 // Ledger is every claim on one machine. Free reads the volume and is replaced in tests.
@@ -388,7 +390,7 @@ func (l *Ledger) liveRecord(path string) (Record, bool, error) {
 	}
 	if !free {
 		if readErr != nil {
-			rec = Record{ID: strings.TrimSuffix(filepath.Base(path), recordSuffix), MB: l.cfg.largest(), Command: "unreadable claim"}
+			rec = Record{ID: strings.TrimSuffix(filepath.Base(path), recordSuffix), MB: l.cfg.largest(), Command: "unreadable claim", Unreadable: true}
 		}
 		return rec, true, nil
 	}

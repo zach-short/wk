@@ -859,3 +859,25 @@ func TestInterruptedCleanupKeepsAFolderThatChanged(t *testing.T) {
 		t.Fatalf("finished %d, and the changed build is gone: %v", res.Finished, res.Lines)
 	}
 }
+
+func TestUnreadableClaimKeepsTheGoCache(t *testing.T) {
+	b := newBench(t)
+	entry := makeGoCache(t, b.path("gocache"), 1000, 9*time.Hour)
+	b.done()
+	r, _, err := b.led.Reserve(Job{Class: "heavy", NeedMB: 4000, Workspace: b.path("tree"), GoCache: b.path("gocache")})
+	if err != nil || r == nil {
+		t.Fatal(r, err)
+	}
+	defer func() { _ = r.Release() }()
+	if err := os.WriteFile(r.path, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := b.c.Plan([]string{b.path("gocache")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := b.apply(p); res.Removed != 0 || !exists(entry) {
+		_, _, live, _ := b.led.Status("", 1)
+		t.Fatalf("removed %d, cache entry there %v, live claims %d: %q", res.Removed, exists(entry), len(live), live[0].Command)
+	}
+}
