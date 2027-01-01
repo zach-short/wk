@@ -69,6 +69,10 @@ def fnum(v):
         return None
 
 
+def readings(rows, column):
+    return [v for v in (fnum(r[column]) for r in rows) if v is not None]
+
+
 def fmt(v, nd=1):
     return f"{v:.{nd}f}"
 
@@ -513,10 +517,10 @@ def chart_d(summary):
             frees = [fnum(s["free_mb"]) for s in ss]
             swaps = [fnum(s["swap_mb"]) or 0 for s in ss]
             mps = [fnum(s["mem_free_pct"]) for s in ss if fnum(s["mem_free_pct"]) is not None]
-            loads = [fnum(s["load1"]) for s in ss]
+            loads = readings(ss, "load1")
             bsecs = [fnum(r["seconds"]) for r in builds if fnum(r["seconds"]) is not None]
             summary.append(
-                f"| {w} | {run} | {fmt(fnum(wall['seconds']))} | {fmt(statistics.median(bsecs)) if bsecs else ''} | {sum(1 for r in builds if r['exit'] != '0')} | {fmt(frees[0], 0)} | {fmt(min(frees), 0)} | {fmt(frees[0] - min(frees), 0)} | {fmt(swaps[0], 0)} | {fmt(max(swaps), 0)} | {fmt(min(mps), 0) if mps else ''} | {fmt(max(loads), 2)} | {wall['flag']} |"
+                f"| {w} | {run} | {fmt(fnum(wall['seconds']))} | {fmt(statistics.median(bsecs)) if bsecs else ''} | {sum(1 for r in builds if r['exit'] != '0')} | {fmt(frees[0], 0)} | {fmt(min(frees), 0)} | {fmt(frees[0] - min(frees), 0)} | {fmt(swaps[0], 0)} | {fmt(max(swaps), 0)} | {fmt(min(mps), 0) if mps else ''} | {fmt(max(loads), 2) if loads else ''} | {wall['flag']} |"
             )
     summary.append("")
     left, top, pw, ph = 70, 70, 640, 280
@@ -682,13 +686,14 @@ def d_capacity_stats(rows, samples):
             free0, low, drop, mpl, sw0, swmax = [], [], [], [], [], []
             for ss in a.get("by_run", {}).values():
                 fr = [fnum(s["free_mb"]) for s in ss]
-                sw = [fnum(s["swap_mb"]) or 0 for s in ss]
+                sw = readings(ss, "swap_mb")
                 mp = [fnum(s["mem_free_pct"]) for s in ss if fnum(s["mem_free_pct"]) is not None]
                 free0.append(fr[0])
                 low.append(min(fr))
                 drop.append(fr[0] - min(fr))
-                sw0.append(sw[0])
-                swmax.append(max(sw) - sw[0])
+                if sw:
+                    sw0.append(sw[0])
+                    swmax.append(max(sw) - sw[0])
                 if mp:
                     mpl.append(min(mp))
             a["low_free"] = min(low) if low else None
@@ -915,11 +920,13 @@ def summary_conditions(summary):
         if not rows:
             continue
         starts = {r["started_at"] for r in rows}
-        loads = [fnum(r["load1"]) for r in rows if fnum(r["load1"]) is not None]
-        mems = [fnum(r["mem_free_pct"]) for r in rows if fnum(r["mem_free_pct"]) is not None]
+        loads = readings(rows, "load1")
+        mems = readings(rows, "mem_free_pct")
+        load_cells = f"{fmt(min(loads), 2)} | {fmt(max(loads), 2)}" if loads else " | "
+        mem_cell = fmt(min(mems), 0) if mems else ""
         hi = sum(1 for r in rows if "load_high" in r["flag"])
         st = sum(1 for r in rows if "stopped" in r["flag"])
-        summary.append(f"| {sc} | {len(rows)} | {len(starts)} | {fmt(min(loads), 2)} | {fmt(max(loads), 2)} | {fmt(min(mems), 0)} | {hi} | {st} |")
+        summary.append(f"| {sc} | {len(rows)} | {len(starts)} | {load_cells} | {mem_cell} | {hi} | {st} |")
     summary.append("")
 
 
@@ -1108,6 +1115,18 @@ def chart_g_session(summary):
     return svg.write("G-session.svg", title)
 
 
+def g_queue_walls(rows, arm):
+    walls = {int(r["run"]): fnum(r["seconds"]) for r in rows if r["way"] == arm and r["step"] == "wall"}
+    return {n: wall for n, wall in walls.items() if wall is not None}
+
+
+def g_median_common_round(walls):
+    """The round with the lower median cache_off wall, of the rounds with a wall in both arms."""
+    off = walls["cache_off"]
+    common = sorted(off.keys() & walls["cache_on"].keys(), key=lambda n: (off[n], n))
+    return common[(len(common) - 1) // 2] if common else None
+
+
 def chart_g_queue(summary):
     rows = read("G-queue.csv")
     if not rows:
@@ -1123,7 +1142,7 @@ def chart_g_queue(summary):
     panels = []
     for n in ns:
         rs = [r for r in rows if int(r["agents"]) == n and int(r["run"]) in use]
-        walls = {a: {int(r["run"]): fnum(r["seconds"]) for r in rs if r["way"] == a and r["step"] == "wall"} for a in G_ARMS}
+        walls = {a: g_queue_walls(rs, a) for a in G_ARMS}
         for a in G_ARMS:
             if not walls[a]:
                 continue
@@ -1131,12 +1150,9 @@ def chart_g_queue(summary):
             waits = [sum(fnum(r["log_wait_s"]) or 0 for r in gr if int(r["run"]) == k) for k in walls[a]]
             m, lo, hi = spread(list(walls[a].values()))
             summary.append(f"| {n} | {a} | {len(walls[a])} | {fmt(m, 2)} | {fmt(lo, 2)} | {fmt(hi, 2)} | {fmt(statistics.median(waits), 2)} | {sum(1 for r in gr if r['cached'] == '1')} | {sum(1 for r in gr if r['exit'] != '0')} |")
-        if not walls["cache_off"] or not walls["cache_on"]:
+        pick = g_median_common_round(walls)
+        if pick is None:
             continue
-        order = sorted(walls["cache_off"], key=lambda k: (walls["cache_off"][k], k))
-        pick = order[(len(order) - 1) // 2]
-        if pick not in walls["cache_on"]:
-            pick = sorted(walls["cache_on"])[0]
         panels.append((n, pick, {a: walls[a][pick] for a in G_ARMS}, [r for r in rs if int(r["run"]) == pick and r["step"] != "wall"]))
     summary.append("")
     if not panels:
