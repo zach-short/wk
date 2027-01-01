@@ -99,9 +99,11 @@ func (h *leaseHook) skipsBash() bool {
 	return runsOnlyWK(cmd) || len(lease.WriteTargets(h.input.Cwd, cmd)) == 0
 }
 
+// runsOnlyWK is true for one wk command that starts no other program. `wk run` starts one, and it
+// is the only wk command with a `--` word, so a hidden spelling of `run` is found as well.
 func runsOnlyWK(cmd string) bool {
-	fields := strings.Fields(cmd)
-	return len(fields) > 0 && filepath.Base(strings.Trim(fields[0], `'"`)) == "wk" &&
+	fields := strings.Fields(strings.NewReplacer(`'`, "", `"`, "", `\`, "").Replace(cmd))
+	return len(fields) > 0 && filepath.Base(fields[0]) == "wk" && !slices.Contains(fields, "run") && !slices.Contains(fields, "--") &&
 		!strings.ContainsAny(cmd, ";&|<>\n`") && !strings.Contains(cmd, "$(")
 }
 

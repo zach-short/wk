@@ -36,7 +36,7 @@ var zshRange = regexp.MustCompile(`<[0-9]*-[0-9]*>`)
 // `patch`, `find -exec`, `xargs`, and a shell or `source` reading standard input write what the
 // walk cannot see. The programs of `sh -c` and its kin, `eval`, `trap`, `alias` and `git -c`, every
 // heredoc body and every here-string are walked as commands. Keywords, `NAME=value` and
-// `NAME+=value`, and the wrappers of `wrappers` are skipped before the verb.
+// `NAME+=value`, the wrappers of `wrappers` and `wk run ... --` are skipped before the verb.
 //
 // Targets are absolute, one for each directory the command may run in: every `cd` and `pushd`
 // adds a directory and keeps the ones before it. A target the walk cannot place (an unknown
@@ -463,6 +463,10 @@ func (w *walker) unwrap(argv []word) []word {
 			return nil
 		}
 		name := filepath.Base(argv[0].text)
+		if name == "wk" {
+			argv = w.runCommand(argv[1:])
+			continue
+		}
 		wr, ok := wrappers[name]
 		if !ok {
 			return argv
@@ -477,6 +481,26 @@ func (w *walker) unwrap(argv []word) []word {
 		}
 		argv = rest
 	}
+}
+
+// runCommand returns the command that `wk run` starts, or nothing for every other wk command. The
+// receipt is the one file that wk run writes by itself at a path of the caller.
+func (w *walker) runCommand(args []word) []word {
+	if len(args) > 1 && args[0].text == "--repo" {
+		args = args[2:]
+	}
+	if len(args) == 0 || args[0].text != "run" {
+		return nil
+	}
+	for i := 1; i < len(args); i++ {
+		switch {
+		case args[i].text == "--":
+			return args[i+1:]
+		case args[i].text == "--receipt" && i+1 < len(args):
+			w.add(w.dirs, args[i+1])
+		}
+	}
+	return nil
 }
 
 func (wr wrapper) strip(args []word) ([]word, bool) {
