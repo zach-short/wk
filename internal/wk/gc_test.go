@@ -1203,10 +1203,10 @@ func write(t *testing.T, path, body string) {
 	}
 }
 
-// Row 45 leaves `git worktree prune` without the admin lock, because it neither dies on nor
-// removes a sibling whose commondir is still empty (git 2.56.0). If a later git changes that,
-// this test fails and the prune needs the lock.
-func TestGCPruneLeavesAHalfMadeSiblingAlone(t *testing.T) {
+// `git worktree remove` dies on a sibling whose commondir is still empty (git 2.56.0), so wk takes
+// the admin lock for it. A sibling that another program makes can still stop it: the entry and the
+// sibling then both stay, and the next pass clears the entry.
+func TestGCClearingAnEntryLeavesAHalfMadeSiblingAlone(t *testing.T) {
 	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -1214,15 +1214,18 @@ func TestGCPruneLeavesAHalfMadeSiblingAlone(t *testing.T) {
 	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
+	gone := judgments(t, e)[dir].Worktree
+	half, entry := filepath.Join(f.Repo, ".git/worktrees/half"), filepath.Join(f.Repo, ".git/worktrees/gone")
 	finish := halfMadeSibling(t, f)
-	if err := e.prune(); err != nil {
-		t.Fatalf("prune beside a half-made sibling: %v", err)
+	if err := e.clearEntry(gone); err != nil && !exists(entry) {
+		t.Fatalf("the entry is gone, and the call failed: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(f.Repo, ".git/worktrees/half")); err != nil {
-		t.Fatalf("prune removed the half-made sibling: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(f.Repo, ".git/worktrees/gone")); !os.IsNotExist(err) {
-		t.Fatalf("prune kept the entry of a deleted worktree (err %v)", err)
+	if !exists(half) {
+		t.Fatal("clearing an entry removed the half-made sibling")
 	}
 	finish()
+	apply(t, e)
+	if !exists(half) || exists(entry) {
+		t.Fatalf("after the next pass: sibling %v, entry %v; want only the sibling", exists(half), exists(entry))
+	}
 }

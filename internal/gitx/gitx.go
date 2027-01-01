@@ -416,6 +416,13 @@ func (r *Reader) IsAncestor(dir, commit, into string) bool {
 	return err == nil
 }
 
+// IsReferenced says whether a branch, a tag or another shared reference holds commit. The HEAD of a
+// worktree is not one.
+func (r *Reader) IsReferenced(dir, commit string) bool {
+	ref, err := r.Run(dir, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit)
+	return err == nil && ref != ""
+}
+
 func (r *Reader) IsAbsorbed(dir, commit, into string) (absorbed, ancestor bool) {
 	if r.IsAncestor(dir, commit, into) {
 		return true, true
