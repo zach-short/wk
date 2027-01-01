@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -150,11 +153,18 @@ func Load(path string) (cfg Config, found bool, err error) {
 }
 
 func LoadRetired(path string) (cfg Config, found bool, retired []string, err error) {
-	cfg = Defaults()
-	md, err := toml.DecodeFile(path, &cfg)
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Defaults(), false, nil, nil
 	}
+	if err != nil {
+		return Config{}, true, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := refuseRepeatedKeys(string(data)); err != nil {
+		return Config{}, true, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	cfg = Defaults()
+	md, err := toml.Decode(string(data), &cfg)
 	if err != nil {
 		return Config{}, true, nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -166,6 +176,66 @@ func LoadRetired(path string) (cfg Config, found bool, retired []string, err err
 		return Config{}, true, nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return cfg, true, retired, nil
+}
+
+// refuseRepeatedKeys finds keys that differ only in case. The decoder matches a key to a field in
+// any case and walks a table in map order, so which of two such keys wins changes between loads.
+func refuseRepeatedKeys(data string) error {
+	var table map[string]any
+	if _, err := toml.Decode(data, &table); err != nil {
+		return err
+	}
+	spellings := map[string][]string{}
+	collectSpellings(reflect.TypeFor[Config](), table, "", "", spellings)
+	for _, key := range slices.Sorted(maps.Keys(spellings)) {
+		if written := spellings[key]; len(written) > 1 {
+			slices.Sort(written)
+			return fmt.Errorf("%s is set more than once: %s", key, strings.Join(written, ", "))
+		}
+	}
+	return nil
+}
+
+// collectSpellings maps the key of each setting to the spellings the file has for it. The keys of a
+// Go map such as gates.env stay apart by case, because the decoder keeps them apart.
+func collectSpellings(t reflect.Type, value any, key, written string, spellings map[string][]string) {
+	if table, ok := value.(map[string]any); ok && (t.Kind() == reflect.Struct || t.Kind() == reflect.Map) {
+		for name, v := range table {
+			canonical, elem := name, reflect.Type(nil)
+			if t.Kind() == reflect.Map {
+				elem = t.Elem()
+			} else if f, ok := fieldFor(t, name); ok {
+				canonical, elem = f.Tag.Get("toml"), f.Type
+			} else {
+				continue
+			}
+			collectSpellings(elem, v, joinKey(key, canonical), joinKey(written, name), spellings)
+		}
+		return
+	}
+	spellings[key] = append(spellings[key], written)
+	if list := reflect.ValueOf(value); t.Kind() == reflect.Slice && list.Kind() == reflect.Slice {
+		for i := range list.Len() {
+			index := fmt.Sprintf("[%d]", i)
+			collectSpellings(t.Elem(), list.Index(i).Interface(), key+index, written+index, spellings)
+		}
+	}
+}
+
+func fieldFor(t reflect.Type, name string) (reflect.StructField, bool) {
+	for i := range t.NumField() {
+		if f := t.Field(i); strings.EqualFold(f.Tag.Get("toml"), name) {
+			return f, true
+		}
+	}
+	return reflect.StructField{}, false
+}
+
+func joinKey(table, name string) string {
+	if table == "" {
+		return name
+	}
+	return table + "." + name
 }
 
 // retiredKeys changed nothing while they existed. They stay readable because refusing one would

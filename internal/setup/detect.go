@@ -3,7 +3,9 @@ package setup
 import (
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -106,16 +108,43 @@ func Detect(primary string) Found {
 	sort.SliceStable(f.CloneDirs, func(i, j int) bool { return f.CloneDirs[i].Value < f.CloneDirs[j].Value })
 	sort.SliceStable(f.CopyFiles, func(i, j int) bool { return f.CopyFiles[i].Value < f.CopyFiles[j].Value })
 
+	f.installs = installsIn(primary, ".")
+	for _, dir := range nestedDirs(f.CloneDirs) {
+		f.installs = append(f.installs, installsIn(primary, dir)...)
+	}
+	for i, in := range f.installs {
+		command := strings.Join(in.Run, " ")
+		if in.Dir != "." {
+			command = in.Dir + ": " + command
+		}
+		f.Installs = append(f.Installs, Option{Value: command, Note: "from " + in.Lockfile, On: i == 0})
+	}
+	return f
+}
+
+func nestedDirs(cloneDirs []Option) []string {
+	var dirs []string
+	for _, o := range cloneDirs {
+		if dir := path.Dir(o.Value); dir != "." {
+			dirs = append(dirs, dir)
+		}
+	}
+	slices.Sort(dirs)
+	return slices.Compact(dirs)
+}
+
+func installsIn(primary, dir string) []Install {
+	var found []Install
 	taken := map[string]bool{}
 	for _, l := range lockfiles {
-		if _, err := os.Stat(filepath.Join(primary, l.file)); err != nil || taken[l.run[0]] {
+		lockfile := join(dir, l.file)
+		if _, err := os.Stat(filepath.Join(primary, filepath.FromSlash(lockfile))); err != nil || taken[l.run[0]] {
 			continue
 		}
 		taken[l.run[0]] = true
-		f.installs = append(f.installs, Install{Dir: ".", Run: l.run, Lockfile: l.file})
-		f.Installs = append(f.Installs, Option{Value: strings.Join(l.run, " "), Note: "from " + l.file, On: len(f.installs) == 1})
+		found = append(found, Install{Dir: dir, Run: l.run, Lockfile: lockfile})
 	}
-	return f
+	return found
 }
 
 func join(dir, name string) string {
@@ -142,14 +171,19 @@ func tracked(primary, rel string) bool {
 	return err == nil
 }
 
+// branches strips refs/heads/ itself: git's short names turn main into heads/main when a tag main
+// exists.
 func branches(primary string) []string {
-	current, _ := gitx.Run(primary, "symbolic-ref", "--quiet", "--short", "HEAD")
-	out, _ := gitx.Run(primary, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+	const heads = "refs/heads/"
+	head, _ := gitx.Run(primary, "symbolic-ref", "--quiet", "HEAD")
+	current := strings.TrimPrefix(head, heads)
+	out, _ := gitx.Run(primary, "for-each-ref", "--format=%(refname)", heads)
 	var list []string
 	if current != "" {
 		list = append(list, current)
 	}
-	for b := range strings.SplitSeq(out, "\n") {
+	for ref := range strings.SplitSeq(out, "\n") {
+		b := strings.TrimPrefix(ref, heads)
 		if b != "" && b != current && !strings.HasPrefix(b, "wk/") && !strings.HasPrefix(b, "worktree-") {
 			list = append(list, b)
 		}
