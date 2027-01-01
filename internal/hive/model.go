@@ -250,7 +250,7 @@ func (m Model) detail() string {
 	var b strings.Builder
 	b.WriteString(head + "\n" + facts)
 	if len(it.Reasons) > 0 {
-		b.WriteString("\n" + faint.Render(strings.Repeat("─", inner)))
+		b.WriteString("\n" + faint.Render(strings.Repeat("─", max(inner, 0))))
 	}
 	reason := lipgloss.NewStyle().Width(inner - 2)
 	for _, r := range it.Reasons {
@@ -281,6 +281,9 @@ func name(it wk.ReportItem) string {
 }
 
 func clip(s string, n int) string {
+	if n < 1 {
+		return ""
+	}
 	r := []rune(s)
 	if len(r) <= n {
 		return s
