@@ -27,19 +27,22 @@ func Blame(failedPaths []string, diffs map[string][]string) (id string, unique b
 	return hits[0], true
 }
 
+// clean returns the cleaned paths that name something inside the repository. It drops the root
+// itself and every absolute or ../ path.
 func clean(paths []string) []string {
 	var out []string
 	for _, p := range paths {
-		if p = path.Clean(p); p != "." && p != "/" {
-			out = append(out, p)
+		p = path.Clean(p)
+		if p == "." || p == ".." || path.IsAbs(p) || strings.HasPrefix(p, "../") {
+			continue
 		}
+		out = append(out, p)
 	}
 	return out
 }
 
 func touches(diffPaths, failed []string) bool {
-	for _, d := range diffPaths {
-		d = path.Clean(d)
+	for _, d := range clean(diffPaths) {
 		for _, f := range failed {
 			if d == f || strings.HasPrefix(d, f+"/") {
 				return true
