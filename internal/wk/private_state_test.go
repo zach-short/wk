@@ -22,6 +22,11 @@ var privateStates = []struct {
 		mustGit(t, dir, "update-ref", "MERGE_AUTOSTASH", testrepo.Git(t, dir, "stash", "create"))
 		mustGit(t, dir, "restore", "web/page.ts")
 	}},
+	{"setting", "1 git setting of its own, such as user.email", func(t *testing.T, dir string) {
+		mustGit(t, dir, "config", "extensions.worktreeConfig", "true")
+		mustGit(t, dir, "config", "--worktree", "core.sparseCheckout", "false")
+		mustGit(t, dir, "config", "--worktree", "user.email", "only-here@example.com")
+	}},
 	{"nested repository", "its folder web holds a git repository of its own", func(t *testing.T, dir string) {
 		mustGit(t, filepath.Join(dir, "web"), "init", "--quiet")
 		writeIn(t, dir, "web/.git/private", "local only\n")

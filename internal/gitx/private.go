@@ -24,6 +24,8 @@ var ownRootRefs = []string{
 	"HEAD", "ORIG_HEAD", "FETCH_HEAD", "AUTO_MERGE", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "BISECT_EXPECTED_REV", "BISECT_HEAD",
 }
 
+var sparseSettings = []string{"core.sparsecheckout", "core.sparsecheckoutcone", "index.sparse"}
+
 var (
 	rootRefName = regexp.MustCompile(`^[A-Z][A-Z0-9_-]*$`)
 	objectName  = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -123,6 +125,26 @@ func (r *Reader) rootRefs(dir, gitDir string) (map[string]string, error) {
 		}
 	}
 	return refs, nil
+}
+
+// PrivateSettings lists the names in the config.worktree file of dir, without those that git
+// writes there for each sparse checkout.
+func (r *Reader) PrivateSettings(dir string) ([]string, error) {
+	gitDir, err := r.GitDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	file := filepath.Join(gitDir, "config.worktree")
+	if found, err := present(file); err != nil || !found {
+		return nil, err
+	}
+	names, err := r.nulList(dir, "config", "--file", file, "--no-includes", "--name-only", "--null", "--list")
+	if err != nil {
+		return nil, err
+	}
+	names = slices.DeleteFunc(names, func(name string) bool { return slices.Contains(sparseSettings, name) })
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
 // UnfinishedOperation names the merge, rebase or similar operation that waits in the worktree

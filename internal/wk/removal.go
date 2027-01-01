@@ -129,6 +129,13 @@ func unlistedState(git *gitx.Reader, wt string) ([]string, error) {
 	if len(refs) > 0 {
 		reasons = append(reasons, "it has "+count(len(refs), "reference", "references")+" that no other worktree has, such as "+printable(refs[0]))
 	}
+	settings, err := git.PrivateSettings(wt)
+	if err != nil {
+		return nil, err
+	}
+	if len(settings) > 0 {
+		reasons = append(reasons, "it has "+count(len(settings), "git setting", "git settings")+" of its own, such as "+printable(settings[0]))
+	}
 	nested, err := git.NestedRepositories(wt)
 	if err != nil {
 		return nil, err

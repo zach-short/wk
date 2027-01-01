@@ -83,6 +83,28 @@ func TestADamagedAutostashIsListed(t *testing.T) {
 	expectPaths(t, "PrivateRefs", refs, err, "MERGE_AUTOSTASH")
 }
 
+func TestSettingsOfASparseCheckoutAreNotPrivate(t *testing.T) {
+	f := testrepo.New(t)
+	dir := linkedWorktree(t, f)
+	settings, err := unlimited.PrivateSettings(dir)
+	expectPaths(t, "PrivateSettings of a new worktree", settings, err)
+	testrepo.Git(t, dir, "sparse-checkout", "set", "--sparse-index", "web")
+	settings, err = unlimited.PrivateSettings(dir)
+	expectPaths(t, "PrivateSettings of a sparse checkout", settings, err)
+	testrepo.Git(t, dir, "config", "--worktree", "user.name", "Only Here")
+	settings, err = unlimited.PrivateSettings(dir)
+	expectPaths(t, "PrivateSettings", settings, err, "user.name")
+}
+
+func TestDamagedSettingsAreAnError(t *testing.T) {
+	f := testrepo.New(t)
+	dir := linkedWorktree(t, f)
+	put(t, testrepo.Git(t, dir, "rev-parse", "--absolute-git-dir"), "config.worktree", "[core\n", 0o644)
+	if settings, err := unlimited.PrivateSettings(dir); err == nil {
+		t.Fatalf("PrivateSettings of a damaged file = %q, want an error", settings)
+	}
+}
+
 func TestAnUnfinishedOperationHasAName(t *testing.T) {
 	f := testrepo.New(t)
 	dir := linkedWorktree(t, f)
