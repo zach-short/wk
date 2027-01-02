@@ -58,7 +58,11 @@ func findRun(home string, pid int) (rec record, orphaned bool, err error) {
 		return record{}, false, fmt.Errorf("no machine file at %s, so wk recorded no run", machinePath(home))
 	}
 	for _, name := range m.classNames() {
-		paths, err := newQueue(m, name, nil).recordPaths()
+		q := newQueue(m, name, nil)
+		if rec, found, err := q.findSameRunWaiter(pid); err != nil || found {
+			return rec, false, err
+		}
+		paths, err := q.recordPaths()
 		if err != nil {
 			return record{}, false, err
 		}

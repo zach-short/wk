@@ -67,7 +67,9 @@ type Occupant struct {
 	// runs. PID stays that of the gone wk run, which is what wk stop takes.
 	Orphaned   bool `json:"orphaned,omitempty"`
 	CommandPID int  `json:"command_pid,omitempty"`
-	checkout   string
+	// BlockedBy is set only for a waiter outside the queue.
+	BlockedBy blocker `json:"blocked_by,omitempty"`
+	checkout  string
 }
 
 type RunRecord struct {
@@ -189,8 +191,10 @@ func readClass(m Machine, name string, now time.Time, p probes, disk func(string
 	if _, err := os.Stat(q.admitPath()); errors.Is(err, fs.ErrNotExist) {
 		locked = func(fn func() error) error { return fn() }
 	}
-	err := locked(read)
-	return cs, err
+	if err := locked(read); err != nil {
+		return cs, err
+	}
+	return cs, q.listSameRunWaiters(&cs, now)
 }
 
 // records reads again what fill found held, with the checkout each one belongs to.
@@ -431,11 +435,14 @@ func (o Occupant) text(how string) string {
 		return "an unknown run"
 	}
 	age := time.Duration(o.Seconds * float64(time.Second)).Round(time.Second)
-	gone := ""
-	if o.Orphaned {
-		gone = fmt.Sprintf("; its wk run is gone and its command, pid %d, still runs", o.CommandPID)
+	note := ""
+	if o.BlockedBy != "" {
+		note = fmt.Sprintf(" (%s)", o.BlockedBy)
 	}
-	return fmt.Sprintf("pid %d in %s, %s, %s %s%s", o.PID, o.Workspace, o.Command, how, age, gone)
+	if o.Orphaned {
+		note = fmt.Sprintf("; its wk run is gone and its command, pid %d, still runs", o.CommandPID)
+	}
+	return fmt.Sprintf("pid %d in %s, %s, %s %s%s", o.PID, o.Workspace, o.Command, how, age, note)
 }
 
 func (l LogSummary) text() string {

@@ -203,9 +203,9 @@ not. wk disk hold claims space for a process that wk did not start, until that p
 wk disk drop is called. wk disk size prints a folder's logical, allocated and private bytes, and
 wk disk volume prints the value for scratch.volume_uuid.
 
-wk stop ends one run that holds a place or waits for one, named by the pid wk slots shows. It
-refuses a run of another checkout without --any-checkout. When the wk run itself is gone and its
-command still runs, wk stop ends the command and what it started.
+wk stop ends one run that holds a place, waits for one or waits for an identical cached run, named
+by the pid wk slots shows. It refuses a run of another checkout without --any-checkout. When the
+wk run itself is gone and its command still runs, wk stop ends the command and what it started.
 
 wk slots lists each class's places, waiters and last runs, and the last day of missed.log and
 errors.log; --json prints the same as one JSON document, and says for each class whether a new
