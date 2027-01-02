@@ -10,7 +10,15 @@ import (
 	"time"
 
 	"github.com/zach-short/wk/internal/disk"
+	"github.com/zach-short/wk/internal/proctree"
 )
+
+type emptyProcessTable struct{}
+
+func (emptyProcessTable) Processes() ([]proctree.Process, error) { return nil, nil }
+func (emptyProcessTable) Environ(int) ([]string, error)          { return nil, nil }
+func (emptyProcessTable) Session(int) (int, error)               { return 0, nil }
+func (emptyProcessTable) Signal(int, syscall.Signal) error       { return nil }
 
 // childAsEnv makes the test binary a process that a command leaves behind. macOS shows the
 // environment of this binary and keeps that of /bin/sleep to itself.
@@ -80,6 +88,20 @@ func wantAlive(t *testing.T, o disk.Owner) {
 }
 
 func shell(script ...string) []string { return []string{"sh", "-c", strings.Join(script, "; ")} }
+
+func TestSignalThatComesAsTheCommandEndsIsNoted(t *testing.T) {
+	t.Parallel()
+	for sig, want := range map[syscall.Signal]bool{syscall.SIGHUP: true, syscall.SIGUSR1: true, syscall.SIGPIPE: false} {
+		r := newRunner(RunOptions{Processes: emptyProcessTable{}}, []string{"true"})
+		r.own.tree = proctree.New(emptyProcessTable{}, 1, r.own.mark, os.Getuid())
+		sigs := make(chan os.Signal, 1)
+		sigs <- sig
+		r.settle(outcome{}, sigs)
+		if r.signaled != want {
+			t.Errorf("%s: signaled %v, want %v", sig, r.signaled, want)
+		}
+	}
+}
 
 func TestCancelEndsWhatTheCommandStarted(t *testing.T) {
 	t.Parallel()

@@ -377,7 +377,7 @@ wk signals only processes that belong to the run by these rules. Each signal fol
 
 A slot place stays taken while its command runs, also when its `wk run` was killed and could not end it. `wk slots` says so for that place.
 
-`wk stop <pid>` ends one run, named by the pid that `wk slots` shows. It works for a run that holds a place or waits for one. It refuses a run of another checkout unless `--any-checkout` is given. When the `wk run` is gone and only its command runs, `wk stop` ends the command and what it started, and names what it leaves in a session of its own. A run with no slot class has no record, so `wk stop` does not know it.
+`wk stop <pid>` ends one run, named by the pid that `wk slots` shows. It works for a run that holds a place or waits for one. It refuses a run of another checkout unless `--any-checkout` is given. When the `wk run` is gone and only its command runs, `wk stop` ends the command and what it started, and names what it leaves in a session of its own. A run with no slot class has no record, so `wk stop` does not know it. Neither does it know a run that waits for an identical cached run (`same-run`), and `wk slots` does not list that run. Send `SIGTERM` to its `wk run` to end it.
 
 ### Skip a gate that already passed
 
