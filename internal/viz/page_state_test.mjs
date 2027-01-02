@@ -16,7 +16,7 @@ const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
 // --- The fake document: only what the page uses. The parser is strict, so text that the page does
 // not escape either throws or shows up as an extra element.
 
-const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
+const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", "#13": "\r" };
 const decode = s => s.replace(/&([^;\s]+);/g, (all, name) => {
   assert.ok(name in ENTITIES, "unknown entity " + all);
   return ENTITIES[name];
@@ -50,7 +50,8 @@ class Element {
     this.parent.childNodes = this.parent.childNodes.filter(n => n !== this);
     this.parent = null;
   }
-  set innerHTML(source) {
+  set innerHTML(raw) {
+    const source = raw.replace(/\r\n?/g, "\n"); // as in a browser
     for (const n of this.childNodes) n.parent = null;
     this.childNodes = [];
     let at = this, pos = 0;
@@ -563,6 +564,24 @@ test("a path with < & and quotes is text everywhere, and it can be selected and 
   page.cells()[1].click();
   await page.next("aaa");
   assert.equal(page.notice(), path + " is no longer listed.");
+});
+
+test("paths that differ only in a line end are two worktrees", async () => {
+  for (const [first, second] of [["/trees/a\rb", "/trees/a\nb"], ["/trees/a\r\nb", "/trees/a\nb"]]) {
+    const page = await openWith(tree("one", { path: first }), tree("two", { path: second }));
+    for (const [name, path] of [["one", first], ["two", second]]) {
+      page.cell(name).focus();
+      page.cell(name).click();
+      await page.next(tree("two", { path: second }), tree("one", { path: first }));
+      assert.equal(page.title(), path);
+      assert.deepEqual(page.highlighted(), [name]);
+      assert.ok(page.doc.activeElement === page.cell(name));
+      page.button("remove").click();
+      assert.equal(JSON.parse(page.removals().at(-1).options.body).path, path);
+      await page.answer("remove", 409, "no");
+      await page.good(tree("one", { path: first }), tree("two", { path: second }));
+    }
+  }
 });
 
 // --- Focus

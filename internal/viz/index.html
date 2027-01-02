@@ -248,8 +248,9 @@ function ago(iso) {
   return Math.round(s / 86400) + " days ago";
 }
 function clip(s, n) { return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+// The HTML parser changes a raw carriage return to a newline, so esc keeps it as a reference.
 function esc(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  return String(s).replace(/[&<>"'\r]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "\r": "&#13;" }[c]));
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyMode);
 
