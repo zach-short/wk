@@ -350,6 +350,27 @@ test("the first read gets no answer: the sample, until a server answers", async 
   assert.equal(page.notice(), "", "a sample worktree was never listed");
 });
 
+test("the selection and the focus of the sample do not carry over to a real worktree with the same path", async () => {
+  const path = ".claude/worktrees/wk-29";
+  for (const part of ["cell", "back"]) {
+    const page = await openPage();
+    await page.noAnswer();
+    page.cell("wk/29").click();
+    assert.equal(page.title(), path);
+    (part === "cell" ? page.cell("wk/29") : page.button("back")).focus();
+    await page.next(tree("other/work", { path }), "aaa");
+    assert.equal(page.title(), HOW);
+    assert.deepEqual(page.highlighted(), []);
+    assert.ok(!page.button("remove"));
+    assert.ok(page.doc.activeElement === page.doc.body);
+    assert.equal(page.notice(), "");
+
+    page.cell("other/work").click();
+    page.button("remove").click();
+    assert.deepEqual(page.removals().map(r => JSON.parse(r.options.body)), [{ path }]);
+  }
+});
+
 test("the sample goes away when the server answers with an error", async () => {
   const page = await openPage();
   await page.noAnswer();
@@ -418,6 +439,32 @@ test("a removal that the person does not confirm posts nothing", async () => {
   page.button("remove").click();
   assert.equal(page.asked.length, 1);
   assert.equal(page.removals().length, 0);
+});
+
+test("a second removal of the same path waits for the answer to the first", async () => {
+  const page = await openWith("aaa", "bbb");
+  page.cell("bbb").click();
+  const firstButton = page.button("remove");
+  firstButton.click();
+  firstButton.fire("click");
+  assert.equal(page.button("remove").disabled, true);
+  await page.next("aaa", "bbb");
+  page.cell("bbb").click();
+  assert.equal(page.button("remove").disabled, true, "a new read and a new selection do not enable it");
+  page.button("remove").click();
+  assert.equal(page.asked.length, 1);
+  assert.equal(page.removals().length, 1);
+
+  page.cell("aaa").click();
+  assert.equal(page.button("remove").disabled, false, "another path can still be removed");
+
+  page.cell("bbb").click();
+  await page.answer("remove", 409, "a process is working in it");
+  assert.equal(page.button("remove").disabled, false);
+  page.button("remove").click();
+  assert.equal(page.removals().length, 2);
+  await page.noAnswer("remove");
+  assert.equal(page.button("remove").disabled, false);
 });
 
 test("a removal that is refused with 409 keeps the panel and gives the reason", async () => {

@@ -259,6 +259,7 @@ let live = false;     // the last read succeeded, so the remove button may act
 let listed = false;   // current is a real list: a read has succeeded
 let answered = false; // a server has answered a read, even with an error
 let readAt = null;    // when the real list was read
+const removing = new Set(); // paths with a removal that has no answer yet
 let notice = null;    // { text, bad, removal: "running" | "ended", gone: path }
 
 // The alien, facing right: a long tapered abdomen with a light core and spots, narrow swept-back
@@ -421,8 +422,7 @@ function refocus(part) {
   if (el) el.focus({ preventScroll: true });
 }
 
-function render(data) {
-  const focused = focusedPart();
+function render(data, focused = focusedPart()) {
   const styled = data.worktrees.map(it => ({ it, st: styleOf(it) }));
   const counts = {};
   styled.forEach(({ st }) => counts[st.key] = (counts[st.key] || 0) + 1);
@@ -491,7 +491,7 @@ function drawDetail(styled, counts) {
     const { it, st } = chosen;
     const dead = it.verdict === "removable" || it.verdict === "prunable";
     const act = dead ? `<div class="act">
-        <button type="button" id="remove" data-path="${esc(it.path)}" ${live ? "" : "disabled"}>${it.verdict === "prunable" ? "Clear this entry" : "Remove this worktree"}</button>
+        <button type="button" id="remove" data-path="${esc(it.path)}" ${live && !removing.has(it.path) ? "" : "disabled"}>${it.verdict === "prunable" ? "Clear this entry" : "Remove this worktree"}</button>
         <p>${it.verdict === "prunable"
           ? "Runs git worktree prune. The folder is already gone, so only the entry goes."
           : "Git refuses if the worktree has uncommitted files. wk checks it again before it removes anything."}</p>
@@ -531,7 +531,8 @@ function drawDetail(styled, counts) {
 // removeDead asks the server to remove one worktree, after the person confirms. The server judges
 // it again first, so a worktree that became busy since the page loaded is kept.
 async function removeDead(path) {
-  if (!confirm("Remove " + path + "?\n\nwk checks it again before it removes anything.")) return;
+  if (removing.has(path) || !confirm("Remove " + path + "?\n\nwk checks it again before it removes anything.")) return;
+  removing.add(path);
   notice = { text: "Removing " + path + "...", bad: false, removal: "running" };
   render(current);
   try {
@@ -548,19 +549,23 @@ async function removeDead(path) {
   } catch (err) {
     notice = { text: "Not removed: " + err.message, bad: true, removal: "ended" };
   }
+  removing.delete(path);
   render(current);
   // A read that is still running may have looked before the removal: drop its answer and read again.
   if (reading) outdated = true;
   else load();
 }
 
-// showList takes a good read. The selection stays on its path, or closes when the path is gone.
+// showList takes a good read. The selection stays on its path, or closes when the path is gone. The
+// selection and the focus of the sample never carry over: a real worktree can have the same path.
 function showList(data) {
   const has = path => data.worktrees.some(it => it.path === path);
   if (notice && notice.gone !== undefined && has(notice.gone)) notice = null;
+  const focused = listed ? focusedPart() : null;
+  if (!listed) selected = null;
   if (selected !== null && !has(selected)) {
-    // The outcome of a removal says more, so it stays. A sample worktree was never listed.
-    if (listed && !(notice && notice.removal)) {
+    // The outcome of a removal says more, so it stays.
+    if (!(notice && notice.removal)) {
       notice = { text: selected + " is no longer listed.", bad: false, gone: selected };
     }
     selected = null;
@@ -571,7 +576,7 @@ function showList(data) {
   readAt = new Date();
   document.getElementById("footer").innerHTML = "Read from <code>wk gc --json</code>, with a pause of 5 seconds between reads. Base "
     + esc(data.base) + ", updated " + esc(ago(data.generated)) + ".";
-  render(data);
+  render(data, focused);
 }
 
 // showFailure takes a failed read. The last real list stays. Without one, the page shows the error
