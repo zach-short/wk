@@ -647,7 +647,7 @@ func TestTrialCreateFailureSaysTheNextWorkerMakesItAgain(t *testing.T) {
 	writeIn(t, ws["a"], "web/a.ts", "export const a = 1;\n")
 	id := submit(t, e, ws["a"], "a", "")
 	err := e.LandLoop(io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "names it as an unfinished trial, so the next worker (the landing timer starts one every minute) removes it with git worktree remove --force and makes it again") {
+	if err == nil || !strings.Contains(err.Error(), "names it as an unfinished trial, so the next worker (the landing timer starts one every minute) removes it and makes it again") {
 		t.Fatalf("loop = %v; want the error to say the next worker removes the trial", err)
 	}
 	mustState(t, e, id, changeset.Submitted)

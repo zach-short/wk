@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zach-short/wk/internal/gitx"
 	"github.com/zach-short/wk/internal/testrepo"
 )
 
@@ -146,5 +147,96 @@ func TestARecoveryThatCannotReadTheTipKeepsTheEntry(t *testing.T) {
 	}
 	if got := f.Git(t, "rev-parse", "worktree-loose"); got != tip {
 		t.Fatalf("the branch is at %s, want %s", got, tip)
+	}
+}
+
+// returnsToStart are the ways to leave a detached commit so that only the HEAD log names it.
+var returnsToStart = map[string][]string{
+	"checkout": {"checkout", "--quiet"},
+	"switch":   {"switch", "--quiet", "--detach"},
+	"reset":    {"reset", "--quiet", "--hard"},
+}
+
+func commitAndReturn(t *testing.T, dir string, back []string) string {
+	t.Helper()
+	start := testrepo.Git(t, dir, "rev-parse", "HEAD")
+	writeIn(t, dir, "work.md", "only here\n")
+	commitIn(t, dir, "work")
+	commit := testrepo.Git(t, dir, "rev-parse", "HEAD")
+	testrepo.Git(t, dir, append(back, start)...)
+	return commit
+}
+
+func TestASlotThatIsRemovedKeepsTheCommitsOfItsLog(t *testing.T) {
+	t.Parallel()
+	for name, back := range returnsToStart {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, e, log, slot := outdatedSlot(t)
+			commit := commitAndReturn(t, slot, back)
+			outdate(t, e)
+			mustFill(t, e)
+			if exists(slot) {
+				t.Fatalf("the slot stayed:\n%s", log)
+			}
+			if onlyEntry(t, e); !strings.Contains(log.String(), "only its log names commit "+shortHash(commit)) {
+				t.Fatalf("log:\n%s", log)
+			}
+			assertCommitSurvivesCollection(t, f, commit)
+		})
+	}
+}
+
+func TestAnUnfinishedTrialThatIsRemovedKeepsTheCommitsOfItsLog(t *testing.T) {
+	t.Parallel()
+	f, e, _, _ := gateFixture(t, "1")
+	dir := e.TrialDir()
+	f.Git(t, "worktree", "add", "--quiet", "--detach", dir, "main")
+	writeIn(t, e.State, "trial.making", dir+"\n")
+	commit := commitAndReturn(t, dir, returnsToStart["checkout"])
+	if err := e.withTrial(gitOut(t, f.Repo, "rev-parse", "main^{tree}"), func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkTrialMarker(dir); err != nil {
+		t.Fatal(err)
+	}
+	onlyEntry(t, e)
+	assertCommitSurvivesCollection(t, f, commit)
+}
+
+func TestAnOutdatedSlotLeavesNoEntryAlsoAfterAFetch(t *testing.T) {
+	t.Parallel()
+	f, e, log, slot := outdatedSlot(t)
+	remote := filepath.Join(t.TempDir(), "remote")
+	f.Git(t, "clone", "--quiet", f.Repo, remote)
+	writeIn(t, remote, "upstream.md", "upstream\n")
+	commitIn(t, remote, "upstream")
+	f.Git(t, "remote", "add", "upstream", remote)
+	testrepo.Git(t, slot, "fetch", "--quiet", "upstream")
+	outdate(t, e)
+	mustFill(t, e)
+	if exists(slot) {
+		t.Fatalf("the slot stayed:\n%s", log)
+	}
+	if entries := setAsideEntries(t, e); len(entries) != 0 {
+		t.Fatalf("entries pile up: %+v\n%s", entries, log)
+	}
+	if left := f.Git(t, "for-each-ref", gitx.RetiredRefs); left != "" {
+		t.Fatalf("references stay:\n%s", left)
+	}
+}
+
+func TestASlotFileThatComesBeforeItsEntryIsSettledIsKept(t *testing.T) {
+	_, e, log, slot := outdatedSlot(t)
+	outdate(t, e)
+	fired := filepath.Join(t.TempDir(), "fired")
+	moved := filepath.Join(e.setAsideDir(), "*", setAsideWorktreeName, filepath.Base(slot))
+	gitShim(t, fmt.Sprintf("case \"$all\" in *' rev-list --ignore-missing '*) for d in %s; do if [ -d \"$d\" ] && [ ! -e '%s' ]; then : > '%s'; echo late > \"$d/late.md\"; fi; done;; esac", moved, fired, fired))
+	mustFill(t, e)
+	if !exists(fired) {
+		t.Fatal("the late write never ran")
+	}
+	if got := read(t, filepath.Join(onlyEntry(t, e).moved(), "late.md")); got != "late\n" {
+		t.Fatalf("late.md = %q\n%s", got, log)
 	}
 }

@@ -241,8 +241,8 @@ func refuseChanges(wt string) error {
 
 // removeOwnWorktree removes a worktree wk made for itself. It moves the worktree to an entry first
 // and checks it there, so a write that comes late is found or refused. It then deletes the entry,
-// and keeps one that holds a folder which may be more than a cache. The caller holds the removal
-// lock, and refuseHead says why the detached HEAD may hold a commit nothing else has.
+// and keeps one that may hold more than caches. The caller holds the removal lock, and refuseHead
+// says why the detached HEAD may hold a commit nothing else has.
 func (e *Env) removeOwnWorktree(wt string, refuseHead func(head string) error) error {
 	check := func(at string) error { return e.refuseOwnRemoval(at, refuseHead) }
 	if err := check(wt); err != nil {
@@ -256,11 +256,35 @@ func (e *Env) removeOwnWorktree(wt string, refuseHead func(head string) error) e
 	if err != nil {
 		return err
 	}
-	if keep, err := e.mayHoldMoreThanCaches(f.moved()); err != nil || keep {
-		e.say("%s", f.notice())
-		return err
+	if err := e.refuseOwnDeletion(f, check); err != nil {
+		e.say("%s: %v", f.notice(), err)
+		return nil
 	}
 	return e.discard(io.Discard, f, nil)
+}
+
+// refuseOwnDeletion runs check again after the entry is settled. An earlier write is found here, and
+// discard finds a later one by its time.
+func (e *Env) refuseOwnDeletion(f setAsideFolder, check func(at string) error) error {
+	if err := check(f.moved()); err != nil {
+		return err
+	}
+	pins, err := e.pinned(f)
+	if err != nil {
+		return err
+	}
+	unnamed, err := e.unlimitedReads().NotOnBranches(e.Repo.Primary, pins)
+	if err != nil {
+		return err
+	}
+	if len(unnamed) > 0 {
+		return refuse("only its log names commit %s", shortHash(unnamed[0]))
+	}
+	more, err := e.mayHoldMoreThanCaches(f.moved())
+	if err == nil && more {
+		err = refuse("a folder in it may be more than a cache")
+	}
+	return err
 }
 
 func (e *Env) refuseOwnRemoval(wt string, refuseHead func(head string) error) error {

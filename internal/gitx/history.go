@@ -63,11 +63,21 @@ func distinct(names []string) []string {
 
 // NotIn returns the commits that base does not contain. An object that is gone already is left out.
 func (r *Reader) NotIn(dir string, commits []string, base string) ([]string, error) {
+	return r.outside(dir, commits, "--not", base)
+}
+
+// NotOnBranches returns the commits that no branch, tag or remote branch contains.
+func (r *Reader) NotOnBranches(dir string, commits []string) ([]string, error) {
+	return r.outside(dir, commits, "--not", "--branches", "--tags", "--remotes")
+}
+
+func (r *Reader) outside(dir string, commits []string, not ...string) ([]string, error) {
 	if len(commits) == 0 {
 		return nil, nil
 	}
-	input := strings.Join(commits, "\n") + "\n^" + base + "\n"
-	out, err := r.outputWithInput(dir, strings.NewReader(input), "rev-list", "--ignore-missing", "--stdin")
+	input := strings.Join(commits, "\n") + "\n"
+	args := append([]string{"rev-list", "--ignore-missing", "--stdin"}, not...)
+	out, err := r.outputWithInput(dir, strings.NewReader(input), args...)
 	if err != nil {
 		return nil, err
 	}

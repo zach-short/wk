@@ -107,7 +107,7 @@ func (e *Env) failedTrialCreate(dir string, err error) error {
 		_ = os.Remove(e.trialIntent())
 		return err
 	}
-	return fmt.Errorf("%w; but %s names it as an unfinished trial, so the next worker (the landing timer starts one every minute) removes it with git worktree remove --force and makes it again, or stops when something was added or changed in it: copy anything you need out of it first", err, e.trialIntent())
+	return fmt.Errorf("%w; but %s names it as an unfinished trial, so the next worker (the landing timer starts one every minute) removes it and makes it again, or stops when something was added or changed in it: copy anything you need out of it first", err, e.trialIntent())
 }
 
 func (e *Env) trialIntent() string { return filepath.Join(e.State, "trial.making") }
