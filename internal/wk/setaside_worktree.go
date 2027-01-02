@@ -42,6 +42,9 @@ func (e *Env) setAsideWorktree(w gitx.Worktree, recheck func(moved string) error
 	if inside {
 		return setAsideFolder{}, fmt.Errorf("the state directory %s is inside the worktree, so it cannot be set aside", e.State)
 	}
+	if err := e.refuseInnerWorktree(w.Path); err != nil {
+		return setAsideFolder{}, err
+	}
 	f, err := e.newEntry(setAsideRecord{Worktree: filepath.Clean(w.Path), Head: w.Head, Branch: w.Branch})
 	if err != nil {
 		return setAsideFolder{}, err
@@ -50,6 +53,9 @@ func (e *Env) setAsideWorktree(w gitx.Worktree, recheck func(moved string) error
 		return setAsideFolder{}, errors.Join(err, dropEntry(f.entry))
 	}
 	err = e.moveWorktree(w.Path, f.moved())
+	if err == nil {
+		err = e.refuseInnerWorktree(w.Path)
+	}
 	if err == nil {
 		err = recheck(f.moved())
 	}
@@ -63,6 +69,23 @@ func (e *Env) setAsideWorktree(w gitx.Worktree, recheck func(moved string) error
 		return setAsideFolder{}, fmt.Errorf("%w; %s was not put back and is at %s: %w", err, printable(w.Path), f.moved(), back)
 	}
 	return setAsideFolder{}, err
+}
+
+// refuseInnerWorktree finds another worktree in the folder outer. The move would take it from its
+// session, and git worktree prune would then clear its index and its log. Git keeps the path of an
+// inner worktree when outer moves, so the answer is the same before and after the move.
+func (e *Env) refuseInnerWorktree(outer string) error {
+	list, err := e.reads().Worktrees(e.Repo.Primary)
+	if err != nil {
+		return err
+	}
+	within := filepath.Clean(outer) + string(filepath.Separator)
+	for _, w := range list {
+		if len(w.Path) > len(within) && strings.EqualFold(w.Path[:len(within)], within) {
+			return refuse("another worktree is in it: %s", e.display(w.Path))
+		}
+	}
+	return nil
 }
 
 // moveWorktree forces only the lock that wk put on the worktree. It looks for the target first,
@@ -106,6 +129,10 @@ func (e *Env) settle(f *setAsideFolder) error {
 	return nil
 }
 
+// reads gives each read its own limit, because one that passes it must not fail the reads that put
+// a worktree back.
+func (e *Env) reads() *gitx.Reader { return gitx.NewReader(e.gitReadLimit) }
+
 func (e *Env) unlimitedReads() *gitx.Reader { return gitx.NewReader(0) }
 
 func (f setAsideFolder) pins() string { return gitx.RetiredRefs + f.id() + "/" }
@@ -132,7 +159,7 @@ func (e *Env) pin(f setAsideFolder, commits []string) error {
 }
 
 func (e *Env) pinned(f setAsideFolder) ([]string, error) {
-	out, err := gitx.Run(e.Repo.Primary, "for-each-ref", "--format=%(objectname)", f.pins()+"only/")
+	out, err := e.reads().Run(e.Repo.Primary, "for-each-ref", "--format=%(objectname)", f.pins()+"only/")
 	return strings.Fields(out), err
 }
 
@@ -210,7 +237,7 @@ func (e *Env) reconnect(f setAsideFolder) error {
 }
 
 func (e *Env) lockedFor(f setAsideFolder) (gitx.Worktree, bool, error) {
-	list, err := gitx.Worktrees(e.Repo.Primary)
+	list, err := e.reads().Worktrees(e.Repo.Primary)
 	if err != nil {
 		return gitx.Worktree{}, false, err
 	}
@@ -239,7 +266,7 @@ func (e *Env) reattachBranch(f setAsideFolder, w gitx.Worktree) error {
 	if err != nil {
 		return err
 	}
-	if tip, err := gitx.Commit(e.Repo.Primary, ref); err != nil || tip != w.Head || holder != "" {
+	if tip, err := e.reads().Commit(e.Repo.Primary, ref); err != nil || tip != w.Head || holder != "" {
 		e.say("%s stays detached at %s: branch %s is not as it was", e.display(w.Path), shortHash(w.Head), f.record.Branch)
 		return nil
 	}

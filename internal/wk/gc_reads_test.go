@@ -20,6 +20,8 @@ import (
 // Long enough that no healthy git read on a loaded machine passes it.
 const testReadLimit = 5 * time.Second
 
+const hungGitLife = 300 * time.Second
+
 // hangGit puts a git first on PATH that never answers a call whose arguments match the shell
 // pattern, and passes every other call to the real git. It returns a check that every git it
 // hung has ended. It changes PATH, so its caller must not be parallel.
@@ -37,7 +39,7 @@ func hangGitAfter(t *testing.T, pattern string, passes int) (assertEnded func())
 	}
 	bin := t.TempDir()
 	pids, calls := filepath.Join(bin, "pids"), filepath.Join(bin, "calls")
-	script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n%s) echo >>%q\n\tif [ $(/usr/bin/wc -l <%q) -gt %d ]; then echo $$ >>%q; exec /bin/sleep 300; fi ;;\nesac\nexec %q \"$@\"\n", pattern, calls, calls, passes, pids, real)
+	script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in\n%s) echo >>%q\n\tif [ $(/usr/bin/wc -l <%q) -gt %d ]; then echo $$ >>%q; exec /bin/sleep %d; fi ;;\nesac\nexec %q \"$@\"\n", pattern, calls, calls, passes, pids, int(hungGitLife.Seconds()), real)
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +65,11 @@ func hangGitAfter(t *testing.T, pattern string, passes int) (assertEnded func())
 func applyWithHungRead(t *testing.T, e *Env) string {
 	t.Helper()
 	var out bytes.Buffer
+	start := time.Now()
 	err := e.GCApply(&out)
+	if took := time.Since(start); took > hungGitLife/2 {
+		t.Fatalf("apply took %s, so it waited for the hung git", took)
+	}
 	if err == nil || !strings.Contains(err.Error(), "passed its time limit") {
 		t.Fatalf("apply did not fail on the hung read: %v\n%s", err, out.String())
 	}

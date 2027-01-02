@@ -123,6 +123,9 @@ func WorktreeRemove(home string, in io.Reader) (string, error) {
 	// Claude Code runs this hook from a session that can still be in the worktree, so the recheck
 	// looks for no process. Everything that the session wrote is in the entry.
 	f, err := env.setAsideWorktree(w, func(string) error { return nil })
+	if isRefusal(err) {
+		return keep(fmt.Errorf("%s is kept: %w", path, err))
+	}
 	if err != nil {
 		_, _ = fmt.Fprintf(log, "%s WorktreeRemove %s failed: %v\n", time.Now().Format(time.RFC3339), path, err)
 		return "", err

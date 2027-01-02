@@ -698,7 +698,7 @@ A check before a removal cannot see a write that comes after it, so a removal de
 4. They detach its `HEAD`, so its branch is free. The worktree stays registered and locked, so its index, log, references and settings stay as they are.
 5. They delete the branch only when the base holds it, in one transaction that keeps its tip under `refs/wk/retired/<entry>/`. The entry also keeps the branch's log and its settings. wk keeps a branch when a worktree uses it or a git command that may check it out is running, and makes it again when a checkout took it during the transaction.
 
-If wk is killed at any step, the next wk command that removes, restores or claims puts the worktree back. If the rename fails, for example because `~/.wk` is on a different volume from the worktree, the worktree stays. It also stays when the state directory is inside it, and when its repository has submodules, because git does not move such a worktree.
+If wk is killed at any step, the next wk command that removes, restores or claims puts the worktree back. If the rename fails, for example because `~/.wk` is on a different volume from the worktree, the worktree stays. It also stays when the state directory or another worktree of the repository is inside it, and when its repository has submodules, because git does not move such a worktree.
 
 `wk pool fill` and the landing worker (for an interrupted gate trial) move their own worktree in the same way, check it there, and then delete it. They keep the entry when it has a folder that may be more than a cache, or a repository of its own. An interrupted gate trial that fails the tests of a pool slot's removal is kept, and the worker says why; its HEAD may be any commit the base holds.
 

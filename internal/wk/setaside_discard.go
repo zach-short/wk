@@ -144,7 +144,7 @@ func (e *Env) refuseLateChange(f setAsideFolder) error {
 }
 
 func (e *Env) refuseLateCommit(f setAsideFolder) error {
-	head, err := gitx.Commit(f.moved(), "HEAD")
+	head, err := e.reads().Commit(f.moved(), "HEAD")
 	if err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func (e *Env) registered(f setAsideFolder) (gitx.Worktree, bool, error) {
 	if err != nil || found {
 		return w, found, err
 	}
-	list, err := gitx.Worktrees(e.Repo.Primary)
+	list, err := e.reads().Worktrees(e.Repo.Primary)
 	if err != nil {
 		return gitx.Worktree{}, false, err
 	}
@@ -301,7 +301,10 @@ func (e *Env) dropAllPins(f setAsideFolder) error {
 	if err != nil {
 		return err
 	}
-	if err := e.dropPins(f, pins); err != nil || !e.isRetired(f) {
+	if err := e.dropPins(f, pins); err != nil {
+		return err
+	}
+	if retired, err := e.isRetired(f); err != nil || !retired {
 		return err
 	}
 	return gitx.UpdateRefs(e.Repo.Primary, []string{"delete " + f.tipRef() + " " + f.record.BranchTip}, nil)

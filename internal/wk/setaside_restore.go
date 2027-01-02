@@ -127,10 +127,12 @@ func (e *Env) restorable(entry string) (setAsideFolder, error) {
 		return f, e.refuseRestoreTarget(f.record.Original)
 	case f.holdsWorktree():
 		return f, e.refuseRestoreTarget(f.record.Worktree)
-	case !e.isRetired(f):
-		return setAsideFolder{}, fmt.Errorf("its branch %s has no kept commit", f.record.Branch)
 	}
-	return f, nil
+	retired, err := e.isRetired(f)
+	if err == nil && !retired {
+		err = fmt.Errorf("its branch %s has no kept commit", f.record.Branch)
+	}
+	return f, err
 }
 
 // refuseRestoreTarget does not require the path to be in a worktree: the worktree is usually

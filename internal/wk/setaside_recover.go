@@ -46,9 +46,14 @@ func (e *Env) recoverEntry(f setAsideFolder) error {
 		return nil
 	case f.holdsFolder():
 		return nil
-	case e.isRetired(f):
-		f.record.RemovalFinished = true
-		return writeSetAsideRecord(f)
 	}
-	return e.forgetBranch(f)
+	retired, err := e.isRetired(f)
+	if err != nil {
+		return err
+	}
+	if !retired {
+		return e.forgetBranch(f)
+	}
+	f.record.RemovalFinished = true
+	return writeSetAsideRecord(f)
 }

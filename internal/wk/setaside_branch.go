@@ -23,11 +23,11 @@ const gitLockLife = time.Hour
 // between comes back. The commits that only its log names stay pinned.
 func (e *Env) retireBranch(f setAsideFolder, branch string) (setAsideFolder, error) {
 	ref := "refs/heads/" + branch
-	tip, err := gitx.Commit(e.Repo.Primary, ref)
+	tip, err := e.reads().Commit(e.Repo.Primary, ref)
 	if err != nil {
 		return f, err
 	}
-	if !gitx.IsAncestor(e.Repo.Primary, tip, "refs/heads/"+e.Cfg.Workspace.Base) {
+	if !e.reads().IsAncestor(e.Repo.Primary, tip, "refs/heads/"+e.Cfg.Workspace.Base) {
 		return f, refuse("it moved off %s during the pass", e.Cfg.Workspace.Base)
 	}
 	retired := f
@@ -81,7 +81,7 @@ func (e *Env) branchLogPath(branch string) string {
 }
 
 func (e *Env) branchSettings(branch string) ([]gitSetting, error) {
-	out, err := gitx.Run(e.Repo.Primary, "config", "--local", "--null", "--list")
+	out, err := e.reads().Run(e.Repo.Primary, "config", "--local", "--null", "--list")
 	if err != nil {
 		return nil, err
 	}
@@ -115,11 +115,11 @@ func (e *Env) restoreBranch(f setAsideFolder) error {
 	if tip == "" {
 		return nil
 	}
-	if !e.isRetired(f) {
-		return nil
+	if retired, err := e.isRetired(f); err != nil || !retired {
+		return err
 	}
 	ref := "refs/heads/" + branch
-	if now, err := gitx.Commit(e.Repo.Primary, ref); err == nil {
+	if now, err := e.reads().Commit(e.Repo.Primary, ref); err == nil {
 		if now != tip {
 			return refuse("branch %s has commit %s now, and it had %s; git branch <name> %s makes it under another name", branch, shortHash(now), shortHash(tip), shortHash(tip))
 		}
@@ -195,7 +195,7 @@ func (e *Env) refuseBranchUse(branch string) error {
 // where HEAD is detached. It reads the files of each worktree as well as git's list, because git
 // fails to list a worktree that is half made.
 func (e *Env) branchHolder(branch string) (string, error) {
-	list, err := gitx.Worktrees(e.Repo.Primary)
+	list, err := e.reads().Worktrees(e.Repo.Primary)
 	if err != nil {
 		return "", err
 	}
@@ -275,7 +275,7 @@ func (e *Env) runningCheckout() (string, error) {
 // healBranches makes a retired branch again when a checkout that read it before the transaction
 // wrote its HEAD after it. An index that differs from the old tip is a new branch of that name.
 func (e *Env) healBranches() error {
-	list, err := gitx.Worktrees(e.Repo.Primary)
+	list, err := e.reads().Worktrees(e.Repo.Primary)
 	if err != nil {
 		return err
 	}
@@ -293,7 +293,7 @@ func (e *Env) healBranches() error {
 		if unreadable != nil || !ok || f.record.BranchTip == "" {
 			return nil
 		}
-		if _, err := gitx.Run(w.Path, "diff-index", "--cached", "--quiet", f.record.BranchTip); err != nil {
+		if _, err := e.reads().Run(w.Path, "diff-index", "--cached", "--quiet", f.record.BranchTip); err != nil {
 			e.say("%s is on branch %s, which has no commit; the branch of that name that wk set aside had %s", e.display(w.Path), f.record.Branch, shortHash(f.record.BranchTip))
 			return nil
 		}
@@ -320,14 +320,17 @@ func (e *Env) forgetBranch(f setAsideFolder) error {
 	return dropEntry(f.entry)
 }
 
-func (e *Env) isRetired(f setAsideFolder) bool {
-	tip, err := gitx.Commit(e.Repo.Primary, f.tipRef())
-	return err == nil && tip == f.record.BranchTip
+func (e *Env) isRetired(f setAsideFolder) (bool, error) {
+	if f.record.BranchTip == "" {
+		return false, nil
+	}
+	tip, err := e.reads().Run(e.Repo.Primary, "for-each-ref", "--format=%(objectname)", f.tipRef())
+	return err == nil && strings.TrimSpace(tip) == f.record.BranchTip, err
 }
 
 // setAsideBranch retires a branch that no worktree has, in an entry of its own.
 func (e *Env) setAsideBranch(branch string) (setAsideFolder, error) {
-	tip, err := gitx.Commit(e.Repo.Primary, "refs/heads/"+branch)
+	tip, err := e.reads().Commit(e.Repo.Primary, "refs/heads/"+branch)
 	if err != nil {
 		return setAsideFolder{}, err
 	}
@@ -337,10 +340,11 @@ func (e *Env) setAsideBranch(branch string) (setAsideFolder, error) {
 	}
 	retired, err := e.retireBranch(f, branch)
 	if err != nil {
-		if !e.isRetired(retired) {
-			err = errors.Join(err, e.forgetBranch(f))
+		isRetired, unread := e.isRetired(retired)
+		if unread == nil && !isRetired {
+			unread = e.forgetBranch(f)
 		}
-		return setAsideFolder{}, err
+		return setAsideFolder{}, errors.Join(err, unread)
 	}
 	retired.record.RemovalFinished = true
 	return retired, writeSetAsideRecord(retired)
