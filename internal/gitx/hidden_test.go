@@ -716,7 +716,7 @@ func TestHiddenEditsReturnsAnErrorForWhatItCannotCheck(t *testing.T) {
 	})
 	for _, rel := range []string{"f", "d"} {
 		t.Run("no permission for "+rel, func(t *testing.T) {
-			if os.Geteuid() == 0 {
+			if testrepo.IgnoresFileModes() {
 				t.Skip("root reads everything")
 			}
 			dir := editFixture(t)

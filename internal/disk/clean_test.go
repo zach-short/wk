@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +45,23 @@ func newBench(t *testing.T) *bench {
 }
 
 func (b *bench) path(rel string) string { return filepath.Join(b.root, rel) }
+
+// inCase gives rel in the letter case of typed where the volume ignores case, and rel where it does not.
+func (b *bench) inCase(typed, rel string) string {
+	if b.ignoresCase() {
+		return typed
+	}
+	return rel
+}
+
+func (b *bench) ignoresCase() bool { return exists(b.path("TREE/WEB/PAGE.TSX")) }
+
+func (b *bench) needIgnoredCase() {
+	b.t.Helper()
+	if !b.ignoresCase() {
+		b.t.Skip("this volume is case-sensitive: TREE is another folder than tree")
+	}
+}
 
 func (b *bench) write(rel, text string) {
 	b.t.Helper()
@@ -187,6 +205,7 @@ func TestCleanKeepsWork(t *testing.T) {
 		{"database in the cache", "dev.sqlite", false, func(b *bench) { b.write("tree/web/.next/cache/dev.sqlite", "rows") }},
 		{"patch deep in the build", "a patch, a database", true, func(b *bench) { b.write("tree/web/.next/server/app/fix.patch", "work") }},
 		{"linked in another case", "links to it", true, func(b *bench) {
+			b.needIgnoredCase()
 			if err := os.Symlink(b.path("TREE/web/.next"), b.path("borrowed")); err != nil {
 				b.t.Fatal(err)
 			}
@@ -199,7 +218,10 @@ func TestCleanKeepsWork(t *testing.T) {
 			}
 			b.led.cfg.Protect = []string{link}
 		}},
-		{"protected in another case", "disk.toml protects", false, func(b *bench) { b.led.cfg.Protect = []string{b.path("TREE")} }},
+		{"protected in another case", "disk.toml protects", false, func(b *bench) {
+			b.needIgnoredCase()
+			b.led.cfg.Protect = []string{b.path("TREE")}
+		}},
 		{"unprintable path", "characters lsof does not print", false, func(b *bench) {
 			if err := os.Rename(b.path("tree"), b.path("tr\nee")); err != nil {
 				b.t.Fatal(err)
@@ -220,7 +242,7 @@ func TestCleanKeepsWork(t *testing.T) {
 			}
 		}},
 		{"kept, then registered again", "its owner keeps", false, func(b *bench) {
-			b.own(false, "tree/WEB")
+			b.own(false, b.inCase("tree/WEB", "tree/web"))
 			b.own(false)
 			if err := b.led.Finish(b.root, "lane", nil); err != nil {
 				b.t.Fatal(err)
@@ -255,13 +277,11 @@ func TestSimulatorInUse(t *testing.T) {
 	b.write("dd/info.plist", "<key>WorkspacePath</key>")
 	b.write("dd/Build/Intermediates.noindex/a.o", "object")
 	b.write("dd/Build/Products/Release/App.app/Info.plist", "{}")
-	self, err := os.ReadFile(os.Args[0])
-	if err != nil {
-		t.Fatal(err)
-	}
 	app := b.path("dd/Build/Products/Release/walk")
-	if err := os.WriteFile(app, self, 0o755); err != nil {
-		t.Fatal(err)
+	// Another process writes the program: a parallel test that forks while this one has it open for
+	// writing makes Linux refuse to start it.
+	if out, err := exec.Command("cp", os.Args[0], app).CombinedOutput(); err != nil {
+		t.Fatalf("cp: %v\n%s", err, out)
 	}
 	b.done()
 	b.c.Open = procs.Open
@@ -449,26 +469,56 @@ func TestFinishRefusesAnotherFolder(t *testing.T) {
 	}
 }
 
-// TestScanTellsClonesFromCopies is the reason the report has its own size: du counts all three.
-func TestScanTellsClonesFromCopies(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	const size = 4 << 20
-	data := make([]byte, size)
+const scanSize = 4 << 20
+
+func scanFolder(t *testing.T, dir string) {
+	t.Helper()
+	data := make([]byte, scanSize)
 	for i := range data {
 		data[i] = byte(i * 7)
 	}
-	for _, d := range []string{"a", "alone"} {
-		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, d, "f"), data, 0o644); err != nil {
-			t.Fatal(err)
-		}
+	if err := errorsJoin(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, "f"), data, 0o644)); err != nil {
+		t.Fatal(err)
 	}
+}
+
+// placed flushes file: APFS gives a private size only for blocks it has already placed.
+func placed(t *testing.T, file string) {
+	t.Helper()
+	f, err := os.OpenFile(file, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errorsJoin(f.Sync(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestScanTellsClonesFromCopies is the reason the report has its own size: du counts all three.
+func TestScanTellsClonesFromCopies(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" {
+		t.Skip("needs clonefile(2) and the private size of APFS, which only macOS has")
+	}
+	root := t.TempDir()
+	scanFolder(t, filepath.Join(root, "a"))
 	if err := clone.Dir(filepath.Join(root, "a"), filepath.Join(root, "b")); err != nil {
 		t.Fatal(err)
 	}
+	placed(t, filepath.Join(root, "a/f"))
+	cloned, err := Scan(filepath.Join(root, "b"))
+	if err != nil || cloned.Allocated < scanSize || cloned.Private >= scanSize/8 {
+		t.Fatalf("clone %+v, %v; want it allocated and not private", cloned, err)
+	}
+	if all, err := Scan(root); err != nil || all.Allocated < 2*scanSize {
+		t.Fatalf("all %+v, %v; want both allocated", all, err)
+	}
+}
+
+func TestScanCountsLinksOnceAndASparseFileAsEmpty(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	scanFolder(t, filepath.Join(root, "alone"))
 	if err := os.Link(filepath.Join(root, "alone/f"), filepath.Join(root, "alone/g")); err != nil {
 		t.Fatal(err)
 	}
@@ -479,25 +529,12 @@ func TestScanTellsClonesFromCopies(t *testing.T) {
 	if err := errorsJoin(sparse.Truncate(1<<30), sparse.Sync(), sparse.Close()); err != nil {
 		t.Fatal(err)
 	}
-	// APFS gives a private size only for blocks it has already placed.
-	for _, name := range []string{"a/f", "alone/f"} {
-		f, err := os.OpenFile(filepath.Join(root, name), os.O_RDWR, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := errorsJoin(f.Sync(), f.Close()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cloned, err := Scan(filepath.Join(root, "b"))
-	if err != nil || cloned.Allocated < size || cloned.Private >= size/8 {
-		t.Fatalf("clone %+v, %v; want it allocated and not private", cloned, err)
-	}
+	placed(t, filepath.Join(root, "alone/f"))
 	alone, err := Scan(filepath.Join(root, "alone"))
-	if err != nil || alone.Private < size || alone.Private > size+size/8 || alone.Files != 2 {
+	if err != nil || alone.Private < scanSize || alone.Private > scanSize+scanSize/8 || alone.Files != 2 {
 		t.Fatalf("two links to one file %+v, %v; want it counted once", alone, err)
 	}
-	if all, err := Scan(root); err != nil || all.Logical < 1<<30 || all.Allocated > 4*size {
+	if all, err := Scan(root); err != nil || all.Logical < 1<<30 || all.Allocated > 2*scanSize {
 		t.Fatalf("all %+v, %v; want the sparse file logical and not allocated", all, err)
 	}
 }
@@ -549,7 +586,7 @@ func TestNewFolderAtAnOldRunsPath(t *testing.T) {
 	if err := os.Rename(b.root, old); err != nil {
 		t.Fatal(err)
 	}
-	if err := clone.Dir(old, b.root); err != nil {
+	if err := os.CopyFS(b.root, os.DirFS(old)); err != nil {
 		t.Fatal(err)
 	}
 	b.wantKept("no registered run owns it")
@@ -558,8 +595,8 @@ func TestNewFolderAtAnOldRunsPath(t *testing.T) {
 	}
 }
 
-// TestOlderTimeOnAnActiveRun: rsync -a and touch -t set the run's folder to an older time, and its
-// birth time follows. An outer run that is done must not take over the inner one's build.
+// TestOlderTimeOnAnActiveRun: rsync -a and touch -t set the run's folder to an older time, and on
+// macOS its birth time follows. An outer run that is done must not take over the inner one's build.
 func TestOlderTimeOnAnActiveRun(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
@@ -571,7 +608,11 @@ func TestOlderTimeOnAnActiveRun(t *testing.T) {
 	if err := os.Chtimes(b.path("tree"), old, old); err != nil {
 		t.Fatal(err)
 	}
-	b.wantKept("changed its birth time")
+	if runtime.GOOS == "darwin" {
+		b.wantKept("changed its birth time")
+	} else {
+		b.wantKept("belongs to inner, which has not said it is done", true)
+	}
 	if err := b.led.Register(b.path("tree"), "another", 0, false, nil); err == nil {
 		t.Fatal("another owner took the active run")
 	}
@@ -605,7 +646,9 @@ func TestUseIsSeenThroughAnyPath(t *testing.T) {
 		}
 		defer func() { _ = sleep.Process.Kill(); _ = sleep.Wait() }()
 	}
-	b.root = filepath.Join(filepath.Dir(b.root), strings.ToUpper(filepath.Base(b.root)))
+	if upper := filepath.Join(filepath.Dir(b.root), strings.ToUpper(filepath.Base(b.root))); exists(upper) {
+		b.root = upper
+	}
 	b.done()
 	p := b.plan()
 	if len(p.Remove) != 0 || len(p.Kept) == 0 {
@@ -624,7 +667,7 @@ func TestLiveJobKeepsTheGoCachesOfItsRun(t *testing.T) {
 	makeGoCache(t, b.path("gocache"), 1000, 0)
 	b.own(true)
 	// The shell gives a path as it was typed, here in another case and through /var.
-	typed := strings.TrimPrefix(b.path("ELSEWHERE"), "/private")
+	typed := strings.TrimPrefix(b.path(b.inCase("ELSEWHERE", "elsewhere")), "/private")
 	if err := os.Mkdir(b.path("elsewhere"), 0o755); err != nil {
 		t.Fatal(err)
 	}

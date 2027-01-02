@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin && !linux
 
 package proctree
 
@@ -7,10 +7,10 @@ import (
 	"syscall"
 )
 
-// System is the Mac's own process table. There is none here.
+// System is the process table of macOS or Linux. There is none here.
 type System struct{}
 
-var errNoTable = errors.New("process ownership needs macOS")
+var errNoTable = errors.New("process ownership needs macOS or Linux")
 
 func (System) Processes() ([]Process, error)    { return nil, errNoTable }
 func (System) Environ(int) ([]string, error)    { return nil, errNoTable }

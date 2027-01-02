@@ -379,10 +379,11 @@ func (r *Reader) HeldBlob(dir, rev, rel string) (string, error) {
 // storedAs reads blob from the object store and compares it with the file at abs. cat-file -e
 // is not enough: it only checks that a loose object's file exists, and git does not check the
 // hash when it reads an object, so only the bytes it gives back prove the store has the copy.
-// --no-lazy-fetch keeps a partial clone from fetching the blob from its remote, so gc never
-// reaches the network, and any failure answers false, which keeps the file.
+// GIT_NO_LAZY_FETCH keeps a partial clone from fetching the blob from its remote, so gc never
+// reaches the network, and any failure answers false, which keeps the file. Git before 2.45 does
+// not know that variable, and the empty GIT_ALLOW_PROTOCOL refuses the fetch there.
 func (r *Reader) storedAs(dir, blob, abs string) bool {
-	stored, err := r.output(dir, "--no-lazy-fetch", "cat-file", "blob", blob)
+	stored, _, err := r.outputWithWarnings(dir, nil, []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL="}, "cat-file", "blob", blob)
 	if err != nil {
 		return false
 	}

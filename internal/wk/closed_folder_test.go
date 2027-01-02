@@ -12,7 +12,7 @@ import (
 
 func closeFolder(t *testing.T, folder string) {
 	t.Helper()
-	if os.Geteuid() == 0 {
+	if testrepo.IgnoresFileModes() {
 		t.Skip("root opens every folder")
 	}
 	if err := os.Chmod(folder, 0); err != nil {

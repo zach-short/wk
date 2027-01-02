@@ -1,7 +1,9 @@
 package gitx
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -18,7 +20,7 @@ func TestCommonDirMatchesGit(t *testing.T) {
 	wt := filepath.Join(f.Root, "wt")
 	f.Git(t, "worktree", "add", "--quiet", "-b", "wk/1", wt)
 	rel := filepath.Join(f.Root, "wt-rel")
-	f.Git(t, "worktree", "add", "--quiet", "--relative-paths", "-b", "wk/2", rel)
+	addRelativeWorktree(t, f, "wk/2", rel)
 	link := filepath.Join(f.Root, "link")
 	if err := os.Symlink(filepath.Join(wt, "web"), link); err != nil {
 		t.Fatal(err)
@@ -42,6 +44,36 @@ func TestCommonDirMatchesGit(t *testing.T) {
 				t.Errorf("CommonDir = %q, %v; git says %q", got, ok, want)
 			}
 		})
+	}
+}
+
+const gitUsageExit = 129
+
+// addRelativeWorktree writes the links itself for git before 2.48, which has no --relative-paths.
+func addRelativeWorktree(t *testing.T, f testrepo.Fixture, branch, dir string) {
+	t.Helper()
+	err := exec.Command("git", "-C", f.Repo, "worktree", "add", "--quiet", "--relative-paths", "-b", branch, dir).Run()
+	if err == nil {
+		return
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != gitUsageExit {
+		t.Fatal(err)
+	}
+	f.Git(t, "worktree", "add", "--quiet", "-b", branch, dir)
+	admin := testrepo.Git(t, dir, "rev-parse", "--absolute-git-dir")
+	writeRelative(t, filepath.Join(dir, ".git"), "gitdir: ", dir, admin)
+	writeRelative(t, filepath.Join(admin, "gitdir"), "", admin, filepath.Join(dir, ".git"))
+}
+
+func writeRelative(t *testing.T, file, prefix, from, to string) {
+	t.Helper()
+	rel, err := filepath.Rel(from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(prefix+rel+"\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 

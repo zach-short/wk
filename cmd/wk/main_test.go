@@ -16,6 +16,7 @@ import (
 
 func TestMain(m *testing.M) {
 	testrepo.Isolate()
+	testrepo.CloneByCopy()
 	launchd = func() (wk.Launchd, error) { return wk.Launchd{}, errors.New("no launchd in tests") }
 	os.Exit(m.Run())
 }

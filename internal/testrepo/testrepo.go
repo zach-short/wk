@@ -1,15 +1,20 @@
 package testrepo
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/zach-short/wk/internal/clone"
 )
 
 // Auto maintenance and gc run detached after commits and write into the tree under test.
 func Isolate() {
+	obeyFileModes()
 	for k, v := range map[string]string{
 		"GIT_CONFIG_GLOBAL":   os.DevNull,
 		"GIT_CONFIG_NOSYSTEM": "1",
@@ -25,6 +30,24 @@ func Isolate() {
 	} {
 		_ = os.Setenv(k, v)
 	}
+}
+
+// CloneByCopy stands in for clonefile(2) where the system has none, so that the tests around a
+// clone run there too.
+func CloneByCopy() {
+	if runtime.GOOS != "darwin" {
+		clone.Dir = copyTree
+	}
+}
+
+func copyTree(src, dst string) error {
+	if _, err := os.Lstat(dst); err == nil {
+		return &os.LinkError{Op: "copy", Old: src, New: dst, Err: os.ErrExist}
+	}
+	if out, err := exec.Command("cp", "-a", "--", src, dst).CombinedOutput(); err != nil {
+		return fmt.Errorf("cp: %w: %s", err, out)
+	}
+	return nil
 }
 
 type Fixture struct {
