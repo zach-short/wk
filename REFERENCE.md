@@ -200,7 +200,7 @@ Each part of a wait is counted under the first rule that refused the run, and `r
 | `disk` | A place was free, but the run's disk claim did not fit |
 | `same-run` | An identical cached command was running on the same files |
 
-`wk slots` lists each class with its capacity, the holder of each place, the waiters in queue order and the last five runs, then the count and the newest line of `missed.log` and `errors.log` from the last 24 hours. `wk slots --json` prints the same as one JSON document. It reads the places without taking one.
+`wk slots` lists each class with its capacity, the holder of each place, the waiters in queue order and the last five runs, then the count and the newest line of `missed.log` and `errors.log` from the last 24 hours. `wk slots --json` prints the same as one JSON document. It reads the places without taking one. A run that waits for an identical cached run is listed after the queue with `(same-run)`, and has `"blocked_by": "same-run"` in the JSON. It is not in the queue, so it does not count in `new_run`.
 
 Each class in that document also has `new_run`, which answers for a new run from a checkout that holds no place: `{"starts_now": true}`, or `{"starts_now": false, "blocked_by": "cpu"}`. `blocked_by` is `place` (every place is held), `queue` (earlier waiters come first), `cpu` (see "The CPU rule"), `memory` (`slots.min_free_mb`, or memory pressure under `cpu.conf`) or `disk` (`disk.toml`), and names the first rule in admission order that refuses. It is the same code that admits a run. It claims no place, ticket or disk space, keeps no CPU reading and creates no file; its disk reading drops the claims of dead runs, as `wk disk status` does. A CPU reading takes `wk slots` one second when no fresh one is kept. `wk slots` waits for the lock of each class and of the disk ledger, which a run holds for one pass, so a stopped process that holds one also stops the query. The answer is true for the instant it was read.
 
@@ -377,7 +377,7 @@ wk signals only processes that belong to the run by these rules. Each signal fol
 
 A slot place stays taken while its command runs, also when its `wk run` was killed and could not end it. `wk slots` says so for that place.
 
-`wk stop <pid>` ends one run, named by the pid that `wk slots` shows. It works for a run that holds a place or waits for one. It refuses a run of another checkout unless `--any-checkout` is given. When the `wk run` is gone and only its command runs, `wk stop` ends the command and what it started, and names what it leaves in a session of its own. A run with no slot class has no record, so `wk stop` does not know it. Neither does it know a run that waits for an identical cached run (`same-run`), and `wk slots` does not list that run. Send `SIGTERM` to its `wk run` to end it.
+`wk stop <pid>` ends one run, named by the pid that `wk slots` shows. It works for a run that holds a place or waits for one. It refuses a run of another checkout unless `--any-checkout` is given. When the `wk run` is gone and only its command runs, `wk stop` ends the command and what it started, and names what it leaves in a session of its own. A run with no slot class has no record, so `wk stop` does not know it. Send `SIGTERM` to its `wk run` to end it. `wk stop` also ends a run that waits for an identical cached run (`same-run`). The run it waits for goes on, and the stopped run records no pass.
 
 ### Skip a gate that already passed
 

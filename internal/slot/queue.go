@@ -217,10 +217,19 @@ func writeByRename(path string, data []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// writeTicket makes the ticket in tmp/ and locks it before the rename into queue/, so a ticket
-// in queue/ is either locked by a live waiter or left behind by a dead one.
 func (q queue) writeTicket(seq int64, rec record) (*ticket, error) {
-	tmp := filepath.Join(q.tmpDir(), ticketName(seq))
+	t, err := q.writeLockedRecord(q.queueDir(), ticketName(seq), rec)
+	if err != nil {
+		return nil, err
+	}
+	t.seq = seq
+	return t, nil
+}
+
+// writeLockedRecord makes the file in tmp/ and locks it before the rename into dir, so a file in
+// dir is either locked by a live waiter or left behind by a dead one.
+func (q queue) writeLockedRecord(dir, name string, rec record) (*ticket, error) {
+	tmp := filepath.Join(q.tmpDir(), name)
 	data, err := json.Marshal(rec)
 	if err == nil {
 		err = os.WriteFile(tmp, data, 0o644)
@@ -232,7 +241,7 @@ func (q queue) writeTicket(seq int64, rec record) (*ticket, error) {
 	if err == nil && !ok {
 		err = fmt.Errorf("%s: locked by another process", tmp)
 	}
-	t := &ticket{lock: lock, path: filepath.Join(q.queueDir(), ticketName(seq)), seq: seq}
+	t := &ticket{lock: lock, path: filepath.Join(dir, name)}
 	if err == nil {
 		err = os.Rename(tmp, t.path)
 	}

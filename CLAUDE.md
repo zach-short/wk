@@ -32,10 +32,10 @@ Evidence and test coverage: `docs/agents/rules-detail.md`.
 
 ## Gate
 
-Go 1.24, macOS on APFS only. Put `GOTOOLCHAIN=local` on every Go command. Run in your own
-worktree, not the main checkout (`gofmt -l .` there reads other sessions' worktrees). Run the
-whole line before handing work back; never the gofmt step alone (it passes on a file that does not
-parse):
+Go 1.24. wk is for macOS on APFS; the gate also runs on Linux (`docs/agents/gates.md`). Put
+`GOTOOLCHAIN=local` on every Go command. Run in your own worktree, not the main checkout
+(`gofmt -l .` there reads other sessions' worktrees). Run the whole line before handing work back;
+never the gofmt step alone (it passes on a file that does not parse):
 
 ```bash
 GOTOOLCHAIN=local sh -c 'test -z "$(gofmt -l .)" && go vet ./... && go test -race -count=1 ./... && golangci-lint run ./...'

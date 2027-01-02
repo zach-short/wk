@@ -66,12 +66,22 @@ func (r *runner) joinSameRun(sigs <-chan os.Signal) (code int, ended bool) {
 		r.leading = mine
 		return 0, false
 	}
-	if end := r.waitForSameRun(sigs); end != nil {
+	waiting := r.recordSameRunWait()
+	end := r.waitForSameRun(sigs)
+	if end == nil {
+		r.cache = r.cacheLookup()
+		if sig := pendingSignal(sigs); sig != 0 {
+			o := signalOutcome(sig)
+			end = &o
+		}
+	}
+	waiting.cancel()
+	if end != nil {
 		r.slotsDir = r.logDir()
 		r.logRun(*end, 0)
 		return r.endBy(*end), true
 	}
-	if r.cache = r.cacheLookup(); r.cache != nil && r.cache.hit != nil {
+	if r.cache != nil && r.cache.hit != nil {
 		return r.cachedPass(r.cache.hit), true
 	}
 	return 0, false

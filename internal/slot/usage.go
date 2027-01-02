@@ -3,12 +3,18 @@ package slot
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 	"time"
 )
 
 // darwin reports ru_maxrss in bytes; Linux reports it in KiB.
-const maxRSSBytesPerUnit = 1
+func maxRSSBytesPerUnit() int64 {
+	if runtime.GOOS == "linux" {
+		return 1024
+	}
+	return 1
+}
 
 // usage is what the kernel charges to the command and to every descendant it waited for.
 type usage struct {
@@ -19,7 +25,7 @@ type usage struct {
 func usageOf(ps *os.ProcessState) *usage {
 	u := &usage{cpu: ps.UserTime() + ps.SystemTime()}
 	if ru, ok := ps.SysUsage().(*syscall.Rusage); ok {
-		u.maxRSSBytes = int64(ru.Maxrss) * maxRSSBytesPerUnit
+		u.maxRSSBytes = int64(ru.Maxrss) * maxRSSBytesPerUnit()
 	}
 	return u
 }

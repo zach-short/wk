@@ -51,6 +51,17 @@ this" and `docs/agents/release.md`):
 GOTOOLCHAIN=local go install ./cmd/wk
 ```
 
+## The gate on Linux
+
+The whole line runs on Linux (checked 2027-01-02 with git 2.43 on ext4, as root). `wk new` still
+refuses there. The tests of `cmd/wk` and `internal/wk` put a plain copy in the place of
+`clonefile(2)` (`testrepo.CloneByCopy`), so a green Linux run says nothing about real clones, the
+APFS private size, launchd or a case-insensitive volume. Those tests skip and say why. As root, a
+test binary starts itself again without the right to pass file modes (`testrepo.Isolate`).
+
+Do not start the tests with `&` from a script: the shell then ignores SIGINT for them, and the
+tests of an interrupt skip or fail.
+
 ## Gates that lie
 
 Each was seen on 2026-10-16.

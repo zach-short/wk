@@ -1,25 +1,46 @@
 package gate
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"time"
 )
 
 var (
+	availableMemory = regexp.MustCompile(`(?m)^MemAvailable:\s+(\d+) kB$`)
+
 	pageSize  = regexp.MustCompile(`page size of (\d+) bytes`)
 	pageCount = regexp.MustCompile(`(?m)^Pages (free|inactive|speculative):\s+(\d+)\.`)
 )
 
 func FreeMB() (int, error) {
+	if runtime.GOOS == "linux" {
+		data, err := os.ReadFile("/proc/meminfo")
+		if err != nil {
+			return 0, err
+		}
+		return parseMeminfo(string(data))
+	}
 	out, err := exec.Command("vm_stat").Output()
 	if err != nil {
 		return 0, fmt.Errorf("vm_stat: %w", err)
 	}
 	return parseVMStat(string(out))
+}
+
+func parseMeminfo(text string) (int, error) {
+	m := availableMemory.FindStringSubmatch(text)
+	if m == nil {
+		return 0, errors.New("/proc/meminfo: no MemAvailable line")
+	}
+	kib, err := strconv.Atoi(m[1])
+	return kib >> 10, err
 }
 
 func parseVMStat(text string) (int, error) {

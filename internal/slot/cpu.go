@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"golang.org/x/sys/unix"
 
 	"github.com/zach-short/wk/internal/disk"
 )
@@ -224,17 +223,4 @@ func (q queue) cpuBlocker(seen machineSeen, st *waitState) blocker {
 	}
 	st.cpuState = cpuState{cpuLow: true, busyNow: seen.busy, coresHeld: held, coresOwn: own, maxBusy: rule.maxBusy}
 	return blockedByCPU
-}
-
-// lowerPriority changes wk run itself, which the command and all it starts inherit from their
-// first instruction. It never raises a priority.
-func lowerPriority(niceness int) error {
-	if niceness == 0 {
-		return nil
-	}
-	current, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
-	if err != nil || current >= niceness {
-		return err
-	}
-	return unix.Setpriority(unix.PRIO_PROCESS, 0, niceness)
 }

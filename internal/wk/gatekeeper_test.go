@@ -568,7 +568,7 @@ func TestSlottedGateNeedsEnvMetByGatesEnvIsChecked(t *testing.T) {
 
 func TestCanStartUsesAccessLikeWkRun(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
+	if testrepo.IgnoresFileModes() {
 		t.Skip("as root, access(2) grants execute for any execute bit, so the mode bits and access agree and the case cannot be made")
 	}
 	dir := t.TempDir()

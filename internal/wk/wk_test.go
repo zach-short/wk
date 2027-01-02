@@ -17,6 +17,7 @@ import (
 
 func TestMain(m *testing.M) {
 	testrepo.Isolate()
+	testrepo.CloneByCopy()
 	os.Exit(m.Run())
 }
 
