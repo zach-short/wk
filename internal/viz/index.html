@@ -177,7 +177,8 @@ applyMode();
 </div>
 
 <script>
-// Sample data: the shape of `wk gc --json`. Used only when gc.json cannot be fetched.
+// Sample data: the shape of `wk gc --json`. Used only while no server has answered this page at
+// all, for example when the file is opened from disk.
 const SAMPLE = {
   base: "main",
   generated: new Date().toISOString(),
@@ -252,8 +253,13 @@ function esc(s) {
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyMode);
 
-let selected = null;
-let live = false;
+let selected = null;  // path of the worktree in the panel
+let current = null;   // the list on the page, or null before there is one
+let live = false;     // the last read succeeded, so the remove button may act
+let listed = false;   // current is a real list: a read has succeeded
+let answered = false; // a server has answered a read, even with an error
+let readAt = null;    // when the real list was read
+let notice = null;    // { text, bad, removal: "running" | "ended", gone: path }
 
 // The alien, facing right: a long tapered abdomen with a light core and spots, narrow swept-back
 // wings, a small head with filament antennae, and tail filaments. Wings flap by CSS; the loop moves
@@ -401,7 +407,22 @@ function fitText(svg) {
   });
 }
 
+// focusedPart names the cell or panel button that has the keyboard focus, before a render builds
+// both again. refocus puts the focus back on the same part of the same worktree, if it still exists.
+function focusedPart() {
+  const at = document.activeElement;
+  if (!at || !at.dataset || at.dataset.path === undefined) return null;
+  return { id: at.id, path: at.dataset.path };
+}
+function refocus(part) {
+  if (!part) return;
+  const found = part.id ? [document.getElementById(part.id)] : [...document.querySelectorAll(".cell")];
+  const el = found.find(e => e && e.dataset.path === part.path);
+  if (el) el.focus({ preventScroll: true });
+}
+
 function render(data) {
+  const focused = focusedPart();
   const styled = data.worktrees.map(it => ({ it, st: styleOf(it) }));
   const counts = {};
   styled.forEach(({ st }) => counts[st.key] = (counts[st.key] || 0) + 1);
@@ -422,9 +443,9 @@ function render(data) {
     const p = toPixel(slots[i].q, slots[i].r);
     const name = it.branch || it.path.split("/").pop();
     const cls = ["cell"];
-    if (selected === i) cls.push("selected");
+    if (selected === it.path) cls.push("selected");
     const pulse = st.key === "working" ? " pulse" : "";
-    html += `<g class="${cls.join(" ")}" tabindex="0" role="button" data-i="${i}" data-k="${st.key}" style="--c:var(--${st.key})"
+    html += `<g class="${cls.join(" ")}" tabindex="0" role="button" data-i="${i}" data-path="${esc(it.path)}" data-k="${st.key}" style="--c:var(--${st.key})"
         aria-label="${esc(name)}: ${esc(st.label)}">
       <polygon class="hex${pulse}" points="${hexPoints(p.x, p.y, SIZE - 3)}"/>
       <text x="${p.x.toFixed(1)}" y="${(p.y - 2).toFixed(1)}" text-anchor="middle">${esc(clip(name, 10))}</text>
@@ -440,24 +461,37 @@ function render(data) {
   fitText(cellsLayer);
   updateSwarm(styled.map(({ it, st }, i) => ({ id: it.path, key: st.key, ...toPixel(slots[i].q, slots[i].r) })));
   cellsLayer.querySelectorAll(".cell").forEach(g => {
-    const open = () => { selected = +g.dataset.i; notice = null; render(current); svg.querySelector(`[data-i="${selected}"]`)?.focus(); };
+    const open = () => { selected = g.dataset.path; notice = null; render(current); refocus({ path: selected }); };
     g.addEventListener("click", open);
     g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
   });
 
   drawDetail(styled, counts);
+  refocus(focused);
+}
+
+// renderNoList fills the page when a server answered with an error and no list was ever read. It
+// shows the error and claims nothing about the worktrees.
+function renderNoList(error) {
+  const svg = document.getElementById("hive");
+  updateSwarm([]);
+  svg.setAttribute("viewBox", "0 0 600 520");
+  svg.innerHTML = `<text class="empty-note" x="300" y="260" text-anchor="middle">${esc(clip(error, 80))}</text>`;
+  drawDetail([], null);
 }
 
 // The side panel. With no cell selected it explains the hive. With a cell selected it says why
-// the worktree has its state, and a dead worktree gets a button that removes it.
+// the worktree has its state, and a dead worktree gets a button that removes it. counts is null
+// when there is no list to count.
 function drawDetail(styled, counts) {
   const detail = document.getElementById("detail");
   const note = notice ? `<p class="notice ${notice.bad ? "bad" : "good"}">${esc(notice.text)}</p>` : "";
-  if (selected !== null && styled[selected]) {
-    const { it, st } = styled[selected];
+  const chosen = styled.find(({ it }) => it.path === selected);
+  if (chosen) {
+    const { it, st } = chosen;
     const dead = it.verdict === "removable" || it.verdict === "prunable";
     const act = dead ? `<div class="act">
-        <button type="button" id="remove" ${live ? "" : "disabled"}>${it.verdict === "prunable" ? "Clear this entry" : "Remove this worktree"}</button>
+        <button type="button" id="remove" data-path="${esc(it.path)}" ${live ? "" : "disabled"}>${it.verdict === "prunable" ? "Clear this entry" : "Remove this worktree"}</button>
         <p>${it.verdict === "prunable"
           ? "Runs git worktree prune. The folder is already gone, so only the entry goes."
           : "Git refuses if the worktree has uncommitted files. wk checks it again before it removes anything."}</p>
@@ -476,7 +510,7 @@ function drawDetail(styled, counts) {
         <dt>branch goes too</dt><dd>${it.delete_branch ? "yes" : "no"}</dd>
       </dl>
       ${act}
-      <p><button type="button" class="link" id="back">Back to the explanation</button></p>`;
+      <p><button type="button" class="link" id="back" data-path="${esc(it.path)}">Back to the explanation</button></p>`;
     document.getElementById("back").addEventListener("click", () => { selected = null; render(current); });
     const remove = document.getElementById("remove");
     if (remove) remove.addEventListener("click", () => removeDead(it.path));
@@ -484,10 +518,10 @@ function drawDetail(styled, counts) {
   }
   const rows = STYLES.map(([k, label, text]) =>
     `<li><svg viewBox="-24 -16 46 28" aria-hidden="true"><g class="bee" data-k="${k}" style="--c:var(--${k})">${ALIEN}</g></svg>
-      <div><b>${counts[k] || 0} ${label}</b><span>${text}</span></div></li>`).join("");
+      <div><b>${counts ? (counts[k] || 0) + " " : ""}${label}</b><span>${text}</span></div></li>`).join("");
   detail.innerHTML = `${note}
     <h2>How to read this</h2>
-    <p>Each hexagon is one worktree. The center is the base branch, ${esc(current ? current.base : "")}. The bee in each hexagon shows its state. Its movement and its color say the same thing.</p>
+    <p>Each hexagon is one worktree. The center is the base branch${current ? ", " + esc(current.base) : ""}. The bee in each hexagon shows its state. Its movement and its color say the same thing.</p>
     <h3>The states</h3>
     <ul class="legend">${rows}</ul>
     <h3>Remove a dead worktree</h3>
@@ -498,7 +532,7 @@ function drawDetail(styled, counts) {
 // it again first, so a worktree that became busy since the page loaded is kept.
 async function removeDead(path) {
   if (!confirm("Remove " + path + "?\n\nwk checks it again before it removes anything.")) return;
-  notice = { text: "Removing " + path + "...", bad: false };
+  notice = { text: "Removing " + path + "...", bad: false, removal: "running" };
   render(current);
   try {
     const res = await fetch("remove", {
@@ -508,37 +542,94 @@ async function removeDead(path) {
     });
     const text = (await res.text()).trim();
     if (!res.ok) throw new Error(text || "HTTP " + res.status);
-    notice = { text: text || "Removed " + path + ".", bad: false };
-    selected = null;
+    notice = { text: text || "Removed " + path + ".", bad: false, removal: "ended" };
+    if (selected === path) selected = null;
+    current = { ...current, worktrees: current.worktrees.filter(it => it.path !== path) };
   } catch (err) {
-    notice = { text: "Not removed: " + err.message, bad: true };
+    notice = { text: "Not removed: " + err.message, bad: true, removal: "ended" };
   }
-  load();
+  render(current);
+  // A read that is still running may have looked before the removal: drop its answer and read again.
+  if (reading) outdated = true;
+  else load();
 }
 
-let current = null;
-let notice = null;
-function show(data, isLive, error) {
+// showList takes a good read. The selection stays on its path, or closes when the path is gone.
+function showList(data) {
+  const has = path => data.worktrees.some(it => it.path === path);
+  if (notice && notice.gone !== undefined && has(notice.gone)) notice = null;
+  if (selected !== null && !has(selected)) {
+    // The outcome of a removal says more, so it stays. A sample worktree was never listed.
+    if (listed && !(notice && notice.removal)) {
+      notice = { text: selected + " is no longer listed.", bad: false, gone: selected };
+    }
+    selected = null;
+  }
+  if (notice && notice.removal === "ended") notice.removal = undefined;
   current = data;
-  live = isLive;
-  document.getElementById("footer").innerHTML = isLive
-    ? "Read from <code>wk gc --json</code> every 5 seconds. Base " + esc(data.base) + ", updated " + esc(ago(data.generated)) + "."
-    : esc(error || "Sample data.") + " Run <code>wk viz</code> to see your own worktrees.";
+  live = listed = true;
+  readAt = new Date();
+  document.getElementById("footer").innerHTML = "Read from <code>wk gc --json</code>, with a pause of 5 seconds between reads. Base "
+    + esc(data.base) + ", updated " + esc(ago(data.generated)) + ".";
   render(data);
 }
 
+// showFailure takes a failed read. The last real list stays. Without one, the page shows the error
+// of the server, or the sample when no server has ever answered.
+function showFailure(error) {
+  live = false;
+  const footer = document.getElementById("footer");
+  if (listed) {
+    footer.innerHTML = esc(error) + " This list was read at " + esc(readAt.toLocaleString()) + ".";
+  } else if (answered) {
+    footer.innerHTML = esc(error);
+    current = selected = null;
+    renderNoList(error);
+    return;
+  } else {
+    footer.innerHTML = esc(error) + " Run <code>wk viz</code> to see your own worktrees.";
+    current = SAMPLE;
+  }
+  render(current);
+}
+
+// checked refuses an answer that the page cannot draw, so that it counts as a failed read. A
+// null list is an empty one: Go writes a nil slice that way.
+function checked(data) {
+  const list = data && data.worktrees === null ? [] : data && data.worktrees;
+  if (!Array.isArray(list) || typeof data.base !== "string"
+    || !list.every(it => it && typeof it.path === "string" && Array.isArray(it.reasons))) {
+    throw new Error("the answer is not a worktree report");
+  }
+  return { ...data, worktrees: list };
+}
+
+// load runs one read at a time. The next one starts 5 seconds after this one ended, so a slow
+// report never overlaps another and an older answer never replaces a newer one.
+let reading = false;
+let outdated = false; // a removal ended while the read was running
+let timer = 0;
 async function load() {
+  clearTimeout(timer);
+  reading = true;
+  outdated = false;
+  let data = null, error = "";
   try {
     const res = await fetch("gc.json?t=" + Date.now(), { cache: "no-store" });
+    answered = true;
     if (!res.ok) throw new Error("HTTP " + res.status + ": " + (await res.text()).trim());
-    show(await res.json(), true, "");
+    data = checked(await res.json());
   } catch (err) {
-    show(SAMPLE, false, "gc.json did not load (" + err.message + ").");
+    error = "gc.json did not load (" + err.message + ").";
   }
+  reading = false;
+  if (outdated) return load();
+  timer = setTimeout(load, 5000);
+  if (data) showList(data);
+  else showFailure(error);
 }
 
 load();
-setInterval(load, 5000);
 </script>
 </body>
 </html>
