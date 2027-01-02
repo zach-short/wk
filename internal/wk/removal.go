@@ -299,7 +299,7 @@ func (e *Env) refuseOwnDeletion(f setAsideFolder, check func(at string) error) e
 		return err
 	}
 	if len(copies) > 0 {
-		return refuse("the main checkout no longer has %s", printable(copies[0]))
+		return refuse("the main checkout no longer has %s as it was copied", printable(copies[0]))
 	}
 	files, err := privateFiles(e.git, f.moved())
 	if err != nil {

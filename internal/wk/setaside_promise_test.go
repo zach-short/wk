@@ -145,6 +145,45 @@ func TestFillKeepsTheLastCopyOfACopiedFile(t *testing.T) {
 	}
 }
 
+func TestFillKeepsTheOldContentOfACopiedFile(t *testing.T) {
+	f, e, log, slot := outdatedSlot(t)
+	old := read(t, filepath.Join(slot, ".env"))
+	f.Write(t, ".env", "")
+	outdate(t, e)
+	mustFill(t, e)
+	if got := read(t, filepath.Join(onlyEntry(t, e).moved(), ".env")); got != old {
+		t.Fatalf(".env = %q, want %q\n%s", got, old, log)
+	}
+}
+
+// A setup command rewrote the copy, and main still has the file that wk copied.
+func TestFillDeletesACopyThatItsSetupRewrote(t *testing.T) {
+	_, e, log, slot := outdatedSlot(t)
+	writeIn(t, slot, ".env", "REWRITTEN=1\n")
+	if err := recordCopiesAgain(slot); err != nil {
+		t.Fatal(err)
+	}
+	outdate(t, e)
+	mustFill(t, e)
+	if entries := setAsideEntries(t, e); exists(slot) || len(entries) != 0 {
+		t.Fatalf("slot %v, entries %+v\n%s", exists(slot), entries, log)
+	}
+}
+
+func TestFillKeepsAPrivateFileNamedLikeAFileOfWk(t *testing.T) {
+	_, e, log, slot := outdatedSlot(t)
+	gd, err := privateGitDir(slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeIn(t, gd, "wk-10310-notes.md", "private\n")
+	outdate(t, e)
+	mustFill(t, e)
+	if !exists(filepath.Join(gd, "wk-10310-notes.md")) {
+		t.Fatalf("the private file is gone\n%s", log)
+	}
+}
+
 func TestClearingAnEntryKeepsACommitThatItsLogNamesAsAnOldValue(t *testing.T) {
 	f := testrepo.New(t)
 	dir := addDetached(t, f, "gone")
@@ -626,5 +665,20 @@ func TestASlotCommitThatComesAfterThePinsIsPinnedToo(t *testing.T) {
 	onlyEntry(t, e)
 	if pins := f.Git(t, "for-each-ref", "--format=%(objectname)", gitx.RetiredRefs); commit == "" || !strings.Contains(pins, commit) {
 		t.Fatalf("no pin for the late commit %q; pins %q\n%s", commit, pins, log)
+	}
+}
+
+func TestDiscardByNameDeletesAnEntryWhoseMergeWasUndone(t *testing.T) {
+	f := testrepo.New(t)
+	e := idle(t, f)
+	dir := addWorktree(t, f, "merged")
+	writeIn(t, dir, "work.md", "work\n")
+	commitIn(t, dir, "work")
+	f.Git(t, "merge", "--quiet", "--ff-only", "worktree-merged")
+	apply(t, e)
+	f.Git(t, "reset", "--quiet", "--hard", "HEAD~1")
+	var out bytes.Buffer
+	if err := e.DiscardSetAside(&out, onlyEntry(t, e).id()); err != nil || !strings.Contains(out.String(), "it had 1 commit that main does not hold") {
+		t.Fatalf("%q, %v; want a deletion that names the commit", out.String(), err)
 	}
 }

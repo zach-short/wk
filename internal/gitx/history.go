@@ -130,10 +130,10 @@ func distinct(names []string) []string {
 	return slices.DeleteFunc(slices.Compact(names), func(name string) bool { return name == "" })
 }
 
-// NotIn returns the commits that base does not contain, and the tags of such commits. An object that
+// NotIn returns the commits that none of bases contains, and the tags of such commits. An object that
 // is gone already is left out.
-func (r *Reader) NotIn(dir string, commits []string, base string) ([]string, error) {
-	return r.outside(dir, commits, "--not", base)
+func (r *Reader) NotIn(dir string, commits []string, bases ...string) ([]string, error) {
+	return r.outside(dir, commits, append([]string{"--not"}, bases...)...)
 }
 
 // NotOnBranches returns the commits that no branch, tag or remote branch contains.

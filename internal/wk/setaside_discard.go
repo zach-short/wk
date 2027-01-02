@@ -156,7 +156,7 @@ func (e *Env) refuseLateCommit(f setAsideFolder) error {
 	if head != f.record.Head {
 		return refuse("its HEAD moved after the worktree was set aside")
 	}
-	outside, err := e.commitsBaseLacks(f)
+	outside, err := e.commitsAfterRemoval(f)
 	if err != nil {
 		return err
 	}
@@ -172,12 +172,13 @@ func (e *Env) refuseLateCommit(f setAsideFolder) error {
 	return nil
 }
 
-func (e *Env) commitsBaseLacks(f setAsideFolder) ([]string, error) {
+// commitsAfterRemoval leaves out the history of the recorded HEAD, because the base can lose it later.
+func (e *Env) commitsAfterRemoval(f setAsideFolder) ([]string, error) {
 	named, err := e.unlimitedReads().NamedCommits(f.moved())
 	if err != nil {
 		return nil, err
 	}
-	return e.unlimitedReads().NotIn(e.Repo.Primary, named, "refs/heads/"+e.Cfg.Workspace.Base)
+	return e.unlimitedReads().NotIn(e.Repo.Primary, named, "refs/heads/"+e.Cfg.Workspace.Base, f.record.Head)
 }
 
 // onlyCopies says what a deletion of the entry would lose for good.
@@ -225,7 +226,7 @@ func (e *Env) onlyCopies(f setAsideFolder) ([]string, error) {
 		return nil, err
 	}
 	if len(copies) > 0 {
-		holds = append(holds, "a copied file that the main checkout no longer has, "+printable(copies[0]))
+		holds = append(holds, "a copied file that the main checkout has no more or has with other content, "+printable(copies[0]))
 	}
 	private, err := privateState(e.git, f.moved())
 	if err != nil {
@@ -262,18 +263,29 @@ func (e *Env) keptCommits(f setAsideFolder) ([]string, error) {
 	return slices.Compact(commits), err
 }
 
+// copiesMainLacks lists the copied files whose text the main checkout does not have now.
 func (e *Env) copiesMainLacks(wt string) ([]string, error) {
 	var lacking []string
+	sources := readHashes(e.git, wt, copySourcesName)
 	for rel := range readCopiedVia(e.git, wt) {
-		if there, err := present(filepath.Join(wt, filepath.FromSlash(rel))); err != nil {
+		file := filepath.Join(wt, filepath.FromSlash(rel))
+		if there, err := present(file); err != nil {
 			return nil, err
 		} else if !there {
 			continue
 		}
-		switch there, err := present(e.inPrimary(rel)); {
-		case err != nil:
+		if same, err := sources.unchanged(e.inPrimary(rel), rel); same && err == nil {
+			continue
+		}
+		info, err := os.Lstat(file)
+		if err != nil {
 			return nil, err
-		case !there:
+		}
+		same, err := sameAsPrimary(file, e.inPrimary(rel), info.Mode().Type())
+		if err != nil {
+			return nil, err
+		}
+		if !same {
 			lacking = append(lacking, rel)
 		}
 	}

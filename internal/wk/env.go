@@ -189,7 +189,7 @@ func (e *Env) inPrimary(rel string) string {
 // (.env) and generated declarations; they are read and written inside this process and never
 // printed, because a session that reads a .env file is refused by the auto-mode classifier.
 func (e *Env) copyFiles(root string) error {
-	copied := readCopied(root)
+	copied, sources := readCopied(root), readHashes(nil, root, copySourcesName)
 	for _, rel := range e.Cfg.Template.CopyFiles {
 		src := e.inPrimary(rel)
 		info, err := os.Stat(src)
@@ -205,8 +205,11 @@ func (e *Env) copyFiles(root string) error {
 		if err != nil {
 			return fmt.Errorf("copy %s: %w", rel, err)
 		}
-		copied[copiedKey(rel)] = sum
+		copied[copiedKey(rel)], sources[copiedKey(rel)] = sum, sum
 		if err := writeCopied(root, copied); err != nil {
+			return err
+		}
+		if err := writeHashes(root, copySourcesName, sources); err != nil {
 			return err
 		}
 	}

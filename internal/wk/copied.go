@@ -13,7 +13,12 @@ import (
 	"github.com/zach-short/wk/internal/gitx"
 )
 
-const copiedRecordName = "wk-copied"
+const (
+	copiedRecordName = "wk-copied"
+	// copySourcesName keeps the hash of each file in the main checkout when wk copied it. A command
+	// that runs after the copy can rewrite the copy, and then its own hash says nothing about that.
+	copySourcesName = "wk-copied-from"
+)
 
 type copiedFiles map[string]string
 
@@ -24,12 +29,16 @@ func readCopied(wt string) copiedFiles {
 }
 
 func readCopiedVia(git *gitx.Reader, wt string) copiedFiles {
+	return readHashes(git, wt, copiedRecordName)
+}
+
+func readHashes(git *gitx.Reader, wt, name string) copiedFiles {
 	copied := copiedFiles{}
 	gd, err := privateGitDirVia(git, wt)
 	if err != nil {
 		return copied
 	}
-	data, err := os.ReadFile(filepath.Join(gd, copiedRecordName))
+	data, err := os.ReadFile(filepath.Join(gd, name))
 	if err != nil || json.Unmarshal(data, &copied) != nil || copied == nil {
 		return copiedFiles{}
 	}
@@ -37,6 +46,10 @@ func readCopiedVia(git *gitx.Reader, wt string) copiedFiles {
 }
 
 func writeCopied(wt string, copied copiedFiles) error {
+	return writeHashes(wt, copiedRecordName, copied)
+}
+
+func writeHashes(wt, name string, copied copiedFiles) error {
 	gd, err := privateGitDir(wt)
 	if err != nil {
 		return err
@@ -45,7 +58,7 @@ func writeCopied(wt string, copied copiedFiles) error {
 	if err != nil {
 		return err
 	}
-	record := filepath.Join(gd, copiedRecordName)
+	record := filepath.Join(gd, name)
 	if err := os.WriteFile(record+".tmp", data, 0o600); err != nil {
 		return err
 	}

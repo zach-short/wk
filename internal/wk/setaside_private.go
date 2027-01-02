@@ -11,15 +11,20 @@ import (
 	"strings"
 
 	"github.com/zach-short/wk/internal/gitx"
+	"github.com/zach-short/wk/internal/slot"
 )
 
 const commitMessageName = "COMMIT_EDITMSG"
+
+var ownPrivateNames = []string{
+	admittedMarkerName, StoppedMarkerName, copiedRecordName, copySourcesName, GateTrialMarkerName, TrialMarkerName, PoolMarkerName, MarkerName, trialDepsName, slot.CacheIndexName,
+}
 
 // privateFiles lists what neither git nor wk wrote in the private git directory of wt.
 func privateFiles(git *gitx.Reader, wt string) ([]string, error) {
 	files, err := git.PrivateFiles(wt)
 	return slices.DeleteFunc(files, func(name string) bool {
-		return strings.HasPrefix(name, "wk-") || name == TrialMarkerName
+		return slices.Contains(ownPrivateNames, name)
 	}), err
 }
 
