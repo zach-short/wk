@@ -122,10 +122,10 @@ func (e *Env) removeInterruptedTrial(dir string) error {
 		return fmt.Errorf("%s names %s as an unfinished trial, but it is on a branch, so it is not the trial; move it, or remove it with git worktree remove", e.trialIntent(), dir)
 	}
 	e.say("%s is a trial a stopped worker did not finish making; checking that it can be removed and made again", dir)
-	lock, err := takeRemovalLock(e.Repo.Primary)
+	lock, err := e.lockRemovals()
 	if err == nil {
 		defer func() { _ = lock.Release() }()
-		err = e.forceRemoveSparingData(dir, e.refuseCommitBaseLacks)
+		err = e.removeOwnWorktree(dir, e.refuseCommitBaseLacks)
 	}
 	if err != nil {
 		return fmt.Errorf("%s names %s as an unfinished trial, but wk did not remove it: %w; save what you need from it and remove it by hand, and the worker makes the trial there", e.trialIntent(), dir, err)

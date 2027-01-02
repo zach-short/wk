@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -417,10 +418,10 @@ func (r *Reader) IsAncestor(dir, commit, into string) bool {
 }
 
 // IsReferenced says whether a branch, a tag or another shared reference holds commit. The HEAD of a
-// worktree is not one.
+// worktree is not one, and neither is a reference that wk drops with a set-aside entry.
 func (r *Reader) IsReferenced(dir, commit string) bool {
-	ref, err := r.Run(dir, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", commit)
-	return err == nil && ref != ""
+	ref, err := r.Run(dir, "for-each-ref", "--format=%(refname)", "--contains", commit)
+	return err == nil && slices.ContainsFunc(strings.Fields(ref), func(name string) bool { return !strings.HasPrefix(name, RetiredRefs) })
 }
 
 func (r *Reader) IsAbsorbed(dir, commit, into string) (absorbed, ancestor bool) {

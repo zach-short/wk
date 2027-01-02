@@ -35,8 +35,9 @@ var cacheFilePatterns = []string{".DS_Store", "*.pyc", "*.tsbuildinfo", ".eslint
 const namedIgnoredLimit = 3
 
 type ignoredContent struct {
-	holds         []string
-	foldersToMove []string
+	holds []string
+	// unsureFolders have the name of a cache, and may hold something else.
+	unsureFolders []string
 }
 
 func (e *Env) ignoredContent(wt string) (ignoredContent, error) {
@@ -53,12 +54,8 @@ func (e *Env) ignoredContent(wt string) (ignoredContent, error) {
 		content.holds = append(content.holds, rel)
 		return nil
 	})
-	content.foldersToMove = folders
+	content.unsureFolders = folders
 	return content, err
-}
-
-func (e *Env) foldersToSetAside(wt string) ([]string, error) {
-	return e.sortIgnored(wt, func(string, string, fs.FileMode) error { return nil })
 }
 
 func (e *Env) sortIgnored(wt string, unknownFile func(path, rel string, kind fs.FileMode) error) ([]string, error) {

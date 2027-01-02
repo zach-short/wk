@@ -43,6 +43,7 @@ const usage = `usage:
   wk [--repo <absolute dir>] gc [--apply|--json]
   wk [--repo <absolute dir>] gc set-aside
   wk [--repo <absolute dir>] gc restore <entry>
+  wk [--repo <absolute dir>] gc discard <entry>|--expired
   wk [--repo <absolute dir>] gc schedule install|uninstall
   wk gc scheduled
   wk doctor [--coverage] [--json]
@@ -93,13 +94,15 @@ path on stdout and everything else on stderr. Without a flag it follows workspac
 --sparse and --full override it.
 
 wk gc lists every worktree with its verdict, then every orphan branch gc owns, and changes
-nothing; --apply removes the removable worktrees and deletes the removable branches; --json
+nothing; --apply takes away the removable worktrees and branches, and deletes none of them; --json
 prints the worktree verdicts as one JSON document for tools. wk gc also prints one line when
 the launchd agent is loaded and its last exit code is not 0.
-Removing a workspace moves folders that may hold data to $WK_HOME/<repo>/set-aside, and
-wk gc --apply deletes them after 14 days. wk gc set-aside lists each entry with its state,
-deletion date and original path. wk gc restore <entry> moves one folder back. It overwrites
-nothing, and keeps the entry when it fails.
+A removal moves the whole workspace, with its private git data, to $WK_HOME/<repo>/set-aside.
+It checks the workspace again there, and puts it back when something changed. wk gc set-aside
+lists each entry with its state, the last day of its 14 days and its original path. wk gc restore
+<entry> brings back the workspace and its branch. It overwrites nothing, and keeps the entry when
+it fails. Only wk gc discard deletes: one entry, or with --expired each entry older than 14 days
+that holds no only copy of a commit or a file.
 wk gc schedule install adds the repository to the one launchd agent, which runs wk gc scheduled
 every gc.apply_interval_minutes (the shortest of the repositories'); wk gc scheduled runs
 gc --apply in each of them. A repository whose folder has been gone for 7 days of passes loses
@@ -809,8 +812,11 @@ func realLaunchd() (wk.Launchd, error) {
 	}, nil
 }
 
-// restoreEntry has a NUL byte, which no argument can hold, so only runGC sets it.
-const restoreEntry = "restore\x00"
+// These have a NUL byte, which no argument can hold, so only runGC sets them.
+const (
+	restoreEntry = "restore\x00"
+	discardEntry = "discard\x00"
+)
 
 func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	what := strings.Join(args, " ")
@@ -818,10 +824,13 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 2 && args[0] == "restore" {
 		what, entry = restoreEntry, args[1]
 	}
+	if len(args) == 2 && args[0] == "discard" && args[1] != "--expired" {
+		what, entry = discardEntry, args[1]
+	}
 	switch what {
 	case "scheduled":
 		return fail(stderr, wk.GCScheduled(home, time.Now(), stdout), exitError)
-	case "", "--apply", "--json", "set-aside", restoreEntry, "schedule install", "schedule uninstall":
+	case "", "--apply", "--json", "set-aside", restoreEntry, discardEntry, "discard --expired", "schedule install", "schedule uninstall":
 	default:
 		return fail(stderr, fmt.Errorf("unexpected arguments to wk gc: %q", what), exitUsage)
 	}
@@ -849,6 +858,10 @@ func runGC(home, repoDir string, args []string, stdout, stderr io.Writer) int {
 		return fail(stderr, env.ListSetAside(stdout), exitError)
 	case restoreEntry:
 		return fail(stderr, env.RestoreSetAside(stdout, entry), exitError)
+	case discardEntry:
+		return fail(stderr, env.DiscardSetAside(stdout, entry), exitError)
+	case "discard --expired":
+		return fail(stderr, env.DiscardExpired(stdout), exitError)
 	}
 	l, err := launchd()
 	if err != nil {

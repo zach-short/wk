@@ -190,6 +190,12 @@ func (e *Env) applyBranches(out io.Writer) error {
 }
 
 func (e *Env) deleteBranch(out io.Writer, b string) (bool, error) {
+	lock, err := e.lockRemovals()
+	if err != nil {
+		printBranch(out, "kept", b, err.Error())
+		return false, err
+	}
+	defer func() { _ = lock.Release() }()
 	s, err := e.limitingGitReads().takeBranchSurvey()
 	if err != nil {
 		printBranch(out, "kept", b, "the re-check failed: "+err.Error())
@@ -206,14 +212,15 @@ func (e *Env) deleteBranch(out io.Writer, b string) (bool, error) {
 		}
 		return false, nil
 	}
-	// No -D: git refuses a branch it calls unmerged, a second guard behind the re-check above.
-	// It reads "merged" against the main checkout's HEAD, so it also refuses while that is not
-	// the base.
-	if _, err := gitx.Run(e.Repo.Primary, "branch", "-d", b); err != nil {
-		printBranch(out, "kept", b, "git branch -d refused: "+err.Error())
-		return false, nil
+	f, err := e.setAsideBranch(b)
+	if err != nil {
+		printBranch(out, "kept", b, err.Error())
+		if isRefusal(err) {
+			return false, nil
+		}
+		return false, err
 	}
-	printBranch(out, "deleted", b, "it was an ancestor of "+s.base+" and no worktree had it")
+	printBranch(out, "deleted", b, "it was an ancestor of "+s.base+" and no worktree had it; wk gc restore "+f.id()+" brings it back")
 	return true, nil
 }
 

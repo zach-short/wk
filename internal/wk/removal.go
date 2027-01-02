@@ -3,6 +3,7 @@ package wk
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -238,11 +239,31 @@ func refuseChanges(wt string) error {
 	return nil
 }
 
-// forceRemoveSparingData removes a worktree wk made for itself. It needs --force for the
-// copies and deletions wk left there, so it first applies the protections gc applies, and
-// returns an error with the worktree still in place when one holds. The caller holds the
-// removal lock, and refuseHead says why the detached HEAD may hold a commit nothing else has.
-func (e *Env) forceRemoveSparingData(wt string, refuseHead func(head string) error) error {
+// removeOwnWorktree removes a worktree wk made for itself. It moves the worktree to an entry first
+// and checks it there, so a write that comes late is found or refused. It then deletes the entry,
+// and keeps one that holds a folder which may be more than a cache. The caller holds the removal
+// lock, and refuseHead says why the detached HEAD may hold a commit nothing else has.
+func (e *Env) removeOwnWorktree(wt string, refuseHead func(head string) error) error {
+	check := func(at string) error { return e.refuseOwnRemoval(at, refuseHead) }
+	if err := check(wt); err != nil {
+		return err
+	}
+	w, found := worktreeAt(e.Repo.Primary, wt)
+	if !found {
+		return errors.New("git does not list it")
+	}
+	f, err := e.setAsideWorktree(w, check)
+	if err != nil {
+		return err
+	}
+	if keep, err := e.mayHoldMoreThanCaches(f.moved()); err != nil || keep {
+		e.say("%s", f.notice())
+		return err
+	}
+	return e.discard(io.Discard, f, nil)
+}
+
+func (e *Env) refuseOwnRemoval(wt string, refuseHead func(head string) error) error {
 	if err := refuseUse(wt, refuseHead); err != nil {
 		return err
 	}
@@ -259,21 +280,16 @@ func (e *Env) forceRemoveSparingData(wt string, refuseHead func(head string) err
 	if len(ignored.holds) > 0 {
 		return errors.New(ignoredReason(ignored.holds))
 	}
-	moved, err := e.setAsideAll(wt, ignored.foldersToMove)
-	if err != nil {
-		return err
+	return refuseOpenFiles(wt)
+}
+
+func (e *Env) mayHoldMoreThanCaches(wt string) (bool, error) {
+	ignored, err := e.ignoredContent(wt)
+	if err != nil || len(ignored.unsureFolders) > 0 {
+		return true, err
 	}
-	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", "--force", wt); err != nil {
-		return errors.Join(fmt.Errorf("git worktree remove failed: %w", err), putBack(moved))
-	}
-	moved, unmarked := markRemovalFinished(moved)
-	if unmarked != nil {
-		e.say("%v", unmarked)
-	}
-	for _, f := range moved {
-		e.say("%s", f.notice())
-	}
-	return nil
+	nested, err := repositoriesIn(wt)
+	return len(nested) > 0, err
 }
 
 func isInside(path, dir string) (bool, error) {

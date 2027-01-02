@@ -9,20 +9,45 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
+
+	"github.com/zach-short/wk/internal/gitx"
 )
 
 const (
-	setAsideDirName    = "set-aside"
-	setAsideRecordName = "record.json"
-	setAsideRetention  = 14 * 24 * time.Hour
+	setAsideDirName      = "set-aside"
+	setAsideRecordName   = "record.json"
+	setAsideWorktreeName = "worktree"
+	setAsideSettledName  = "settled"
+	setAsideBranchLog    = "branch-log"
+	setAsideRetention    = 14 * 24 * time.Hour
+	deletingPrefix       = "deleting-"
 )
 
+var setAsideID = regexp.MustCompile(`^[0-9]{8}-[0-9]+$`)
+
+// setAsideRecord describes one entry. Versions of wk up to 0.8.0 set single folders aside and
+// delete an entry whose Original names a cache folder after 14 days, so an entry that holds a
+// worktree or a branch leaves Original empty: those versions then keep it.
 type setAsideRecord struct {
-	Original        string    `json:"original"`
+	Original        string    `json:"original,omitempty"`
 	SetAsideAt      time.Time `json:"set_aside_at"`
 	RemovalFinished bool      `json:"removal_finished"`
+
+	Worktree  string       `json:"worktree,omitempty"`
+	Head      string       `json:"head,omitempty"`
+	Branch    string       `json:"branch,omitempty"`
+	BranchTip string       `json:"branch_tip,omitempty"`
+	Settings  []gitSetting `json:"settings,omitempty"`
+	Deleting  bool         `json:"deleting,omitempty"`
+}
+
+type gitSetting struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 type setAsideFolder struct {
@@ -30,11 +55,33 @@ type setAsideFolder struct {
 	record setAsideRecord
 }
 
+func (f setAsideFolder) id() string {
+	return strings.TrimPrefix(filepath.Base(f.entry), deletingPrefix)
+}
+
+func (f setAsideFolder) holdsWorktree() bool { return f.record.Worktree != "" }
+
+func (f setAsideFolder) holdsFolder() bool { return f.record.Original != "" }
+
+// source is what the entry holds, as its owner knew it.
+func (f setAsideFolder) source() string {
+	switch {
+	case f.holdsWorktree():
+		return f.record.Worktree
+	case f.holdsFolder():
+		return f.record.Original
+	}
+	return "branch " + f.record.Branch
+}
+
 func (f setAsideFolder) moved() string {
+	if f.holdsWorktree() {
+		return filepath.Join(f.entry, setAsideWorktreeName, filepath.Base(f.record.Worktree))
+	}
 	return filepath.Join(f.entry, filepath.Base(f.record.Original))
 }
 
-func (f setAsideFolder) deletionDate() string {
+func (f setAsideFolder) keptUntil() string {
 	return f.record.SetAsideAt.Add(setAsideRetention).Format(time.DateOnly)
 }
 
@@ -42,62 +89,26 @@ func (f setAsideFolder) notice() string {
 	if !f.record.RemovalFinished {
 		return f.unfinished()
 	}
-	return fmt.Sprintf("set aside %s to %s; wk gc --apply deletes it after %s", printable(f.record.Original), f.entry, f.deletionDate())
+	return fmt.Sprintf("set aside %s to %s; wk gc restore %s brings it back", printable(f.source()), f.entry, f.id())
 }
 
 func (f setAsideFolder) unfinished() string {
-	return fmt.Sprintf("kept %s: its removal did not finish, so wk never deletes it; %s is at %s", f.entry, printable(f.record.Original), f.moved())
-}
-
-func markRemovalFinished(folders []setAsideFolder) ([]setAsideFolder, error) {
-	var failures []error
-	for i, f := range folders {
-		marked := f
-		marked.record.RemovalFinished = true
-		if err := writeSetAsideRecord(marked); err != nil {
-			failures = append(failures, fmt.Errorf("%s could not be marked finished: %w", f.entry, err))
-			continue
-		}
-		folders[i] = marked
-	}
-	return folders, errors.Join(failures...)
+	return fmt.Sprintf("kept %s: its removal did not finish, so wk never deletes it; %s is at %s", f.entry, printable(f.source()), f.moved())
 }
 
 func (e *Env) setAsideDir() string { return filepath.Join(e.State, setAsideDirName) }
 
-func (e *Env) setAsideAll(wt string, folders []string) ([]setAsideFolder, error) {
-	inside, err := isInside(e.setAsideDir(), wt)
-	if err != nil {
-		return nil, fmt.Errorf("checking where %s is failed: %w", e.setAsideDir(), err)
-	}
-	if inside {
-		return nil, fmt.Errorf("the state directory %s is inside the worktree, so removing it would delete what wk sets aside", e.State)
-	}
-	var moved []setAsideFolder
-	for _, rel := range folders {
-		f, err := e.setAside(filepath.Join(wt, filepath.FromSlash(rel)))
-		if err != nil {
-			return nil, errors.Join(fmt.Errorf("setting %s aside failed: %w", printable(rel), err), putBack(moved))
-		}
-		moved = append(moved, f)
-	}
-	return moved, nil
-}
-
-func (e *Env) setAside(original string) (setAsideFolder, error) {
+func (e *Env) newEntry(record setAsideRecord) (setAsideFolder, error) {
 	if err := os.MkdirAll(e.setAsideDir(), 0o755); err != nil {
 		return setAsideFolder{}, err
 	}
-	entry, err := os.MkdirTemp(e.setAsideDir(), e.clock().Format("20060102-"))
+	record.SetAsideAt = e.clock()
+	entry, err := os.MkdirTemp(e.setAsideDir(), record.SetAsideAt.Format("20060102-"))
 	if err != nil {
 		return setAsideFolder{}, err
 	}
-	f := setAsideFolder{entry: entry, record: setAsideRecord{Original: original, SetAsideAt: e.clock()}}
-	err = writeSetAsideRecord(f)
-	if err == nil {
-		err = os.Rename(original, f.moved())
-	}
-	if err != nil {
+	f := setAsideFolder{entry: entry, record: record}
+	if err := writeSetAsideRecord(f); err != nil {
 		return setAsideFolder{}, errors.Join(err, dropEntry(entry))
 	}
 	return f, nil
@@ -115,26 +126,29 @@ func writeSetAsideRecord(f setAsideFolder) error {
 	return os.Rename(final+".tmp", final)
 }
 
+// dropEntry fails when the entry still holds something besides the files that describe it.
 func dropEntry(entry string) error {
-	for _, name := range []string{setAsideRecordName + ".tmp", setAsideRecordName} {
+	for _, name := range []string{setAsideWorktreeName, setAsideBranchLog, setAsideSettledName, setAsideRecordName + ".tmp"} {
 		if err := os.Remove(filepath.Join(entry, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
+	entries, err := os.ReadDir(entry)
+	if err != nil {
+		return err
+	}
+	for _, left := range entries {
+		if left.Name() != setAsideRecordName {
+			return fmt.Errorf("%s still holds %s", entry, printable(left.Name()))
+		}
+	}
+	if err := os.Remove(filepath.Join(entry, setAsideRecordName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	return os.Remove(entry)
 }
 
-func putBack(folders []setAsideFolder) error {
-	var failures []error
-	for _, f := range folders {
-		if err := f.putBack(); err != nil {
-			failures = append(failures, fmt.Errorf("%s was not put back and is at %s: %w", printable(f.record.Original), f.moved(), err))
-		}
-	}
-	return errors.Join(failures...)
-}
-
-func (f setAsideFolder) putBack() error {
+func (f setAsideFolder) putFolderBack() error {
 	switch _, err := os.Lstat(f.record.Original); {
 	case err == nil:
 		return errors.New("something is at its original path")
@@ -155,26 +169,7 @@ func (f setAsideFolder) putBack() error {
 
 func (e *Env) listSetAside(out io.Writer) error {
 	return e.eachSetAside(func(entry string, f setAsideFolder, unreadable error) error {
-		_, _ = fmt.Fprintln(out, describeSetAside(entry, f, unreadable))
-		return nil
-	})
-}
-
-func (e *Env) expireSetAside(out io.Writer) error {
-	lock, err := takeRemovalLockVia(e.limitingGitReads().git, e.Repo.Primary)
-	if err != nil {
-		return errors.Join(fmt.Errorf("nothing expired: %w", err), e.listSetAside(out))
-	}
-	defer func() { _ = lock.Release() }()
-	return e.eachSetAside(func(entry string, f setAsideFolder, unreadable error) error {
-		if unreadable != nil || !e.hasExpired(f) {
-			_, _ = fmt.Fprintln(out, describeSetAside(entry, f, unreadable))
-			return nil
-		}
-		if err := f.delete(); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintf(out, "deleted expired set-aside %s, which held %s\n", entry, printable(f.record.Original))
+		_, _ = fmt.Fprintln(out, e.describeSetAside(entry, f, unreadable))
 		return nil
 	})
 }
@@ -183,7 +178,7 @@ func (e *Env) hasExpired(f setAsideFolder) bool {
 	return f.record.RemovalFinished && e.clock().Sub(f.record.SetAsideAt) > setAsideRetention
 }
 
-func describeSetAside(entry string, f setAsideFolder, unreadable error) string {
+func (e *Env) describeSetAside(entry string, f setAsideFolder, unreadable error) string {
 	switch {
 	case errors.Is(unreadable, fs.ErrNotExist):
 		return fmt.Sprintf("kept %s: it has no record", entry)
@@ -191,8 +186,10 @@ func describeSetAside(entry string, f setAsideFolder, unreadable error) string {
 		return fmt.Sprintf("kept %s: its record cannot be read: %v", entry, unreadable)
 	case !f.record.RemovalFinished:
 		return f.unfinished()
+	case e.hasExpired(f):
+		return fmt.Sprintf("set-aside %s holds %s and has expired; wk gc discard %s deletes it", entry, printable(f.source()), f.id())
 	}
-	return fmt.Sprintf("set-aside %s holds %s; wk gc --apply deletes it after %s", entry, printable(f.record.Original), f.deletionDate())
+	return fmt.Sprintf("set-aside %s holds %s, and expires after %s", entry, printable(f.source()), f.keptUntil())
 }
 
 func (e *Env) eachSetAside(visit func(entry string, f setAsideFolder, unreadable error) error) error {
@@ -224,20 +221,34 @@ func (e *Env) readSetAside(entry string) (setAsideFolder, error) {
 	if err := json.Unmarshal(data, &f.record); err != nil {
 		return setAsideFolder{}, err
 	}
-	original := f.record.Original
-	if !filepath.IsAbs(original) || !e.isSetAsideName(filepath.Base(original)) || filepath.Clean(original) != original || f.record.SetAsideAt.IsZero() {
-		return setAsideFolder{}, errors.New("it does not name a set-aside folder and a time")
+	if f.record.SetAsideAt.IsZero() || !e.namesItsSource(f) {
+		return setAsideFolder{}, errors.New("it does not name what was set aside and a time")
 	}
 	return f, nil
+}
+
+func (e *Env) namesItsSource(f setAsideFolder) bool {
+	r := f.record
+	switch {
+	case f.holdsWorktree():
+		return !f.holdsFolder() && setAsideID.MatchString(f.id()) && isCleanAbs(r.Worktree) && objectName.MatchString(r.Head)
+	case f.holdsFolder():
+		return r.Branch == "" && isCleanAbs(r.Original) && e.isSetAsideName(filepath.Base(r.Original))
+	}
+	return setAsideID.MatchString(f.id()) && r.Branch != "" && objectName.MatchString(r.BranchTip)
+}
+
+var objectName = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+func isCleanAbs(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && filepath.Dir(p) != p
 }
 
 func (e *Env) isSetAsideName(name string) bool {
 	return cacheDirNames[name] || slices.ContainsFunc(e.Cfg.Template.CloneDirs, func(dir string) bool { return path.Base(filepath.ToSlash(dir)) == name })
 }
 
-func (f setAsideFolder) delete() error {
-	if err := os.RemoveAll(f.moved()); err != nil {
-		return fmt.Errorf("delete %s: %w", f.moved(), err)
-	}
-	return dropEntry(f.entry)
+func (e *Env) isSetAsideWorktree(w gitx.Worktree) bool {
+	rel, err := filepath.Rel(physical(e.setAsideDir()), physical(w.Path))
+	return err == nil && filepath.IsLocal(rel)
 }

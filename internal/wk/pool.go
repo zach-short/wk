@@ -98,7 +98,8 @@ func (e *Env) claim(dir, branch, commit string, sparse bool) (path string, claim
 // takeSlot moves the oldest ready slot of the wanted kind to dir. It holds the pool lock, so two
 // claims never take one slot and a fill never removes the slot being taken. The marker goes
 // before the move: a move that then fails leaves a plain clean worktree, which gc removes, and
-// never a slot marker on someone's workspace, which gc would skip and a fill would delete.
+// never a slot marker on someone's workspace, which gc would skip and a fill would delete. The
+// admission goes before both, because a slot is old and idle, and gc judges it without a marker.
 func (e *Env) takeSlot(dir, commit string, sparse bool) (*slotEntry, error) {
 	lock, err := flock.Take(e.poolLockPath(), true, nil)
 	if err != nil {
@@ -145,6 +146,9 @@ func (e *Env) takeSlot(dir, commit string, sparse bool) (*slotEntry, error) {
 // moveSlot looks for dir again, because git moves a worktree into a directory that exists.
 func (e *Env) moveSlot(s slotEntry, dir string) error {
 	if err := refuseExisting(dir); err != nil {
+		return err
+	}
+	if err := admit(filepath.Dir(s.marker)); err != nil {
 		return err
 	}
 	if err := os.Remove(s.marker); err != nil {
@@ -299,13 +303,13 @@ func (e *Env) keepSlot(s slotEntry, reason any) {
 // removeSlot keeps a slot it cannot remove without loss and says why. A kept slot is not
 // counted toward the pool size, so the fill still makes its replacement.
 func (e *Env) removeSlot(s slotEntry, why string) {
-	lock, err := takeRemovalLock(e.Repo.Primary)
+	lock, err := e.lockRemovals()
 	if err != nil {
 		e.keepSlot(s, err)
 		return
 	}
 	defer func() { _ = lock.Release() }()
-	if err := e.forceRemoveSparingData(s.path, s.refuseOtherHead); err != nil {
+	if err := e.removeOwnWorktree(s.path, s.refuseOtherHead); err != nil {
 		e.keepSlot(s, err)
 		return
 	}
@@ -397,7 +401,7 @@ func (e *Env) slots() ([]slotEntry, error) {
 	}
 	var out []slotEntry
 	for _, w := range list {
-		if w.Bare || w.Prunable {
+		if w.Bare || w.Prunable || e.isSetAsideWorktree(w) {
 			continue
 		}
 		gd, err := privateGitDir(w.Path)

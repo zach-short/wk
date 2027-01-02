@@ -92,11 +92,11 @@ func (h *hookRun) create(home string, configure func(*Env)) (path, how string, e
 	}
 	h.dir = filepath.Join(h.repo.Primary, filepath.FromSlash(strings.ReplaceAll(cfg.Dir, config.NamePlaceholder, h.name)))
 	h.branch = strings.ReplaceAll(cfg.Branch, config.NamePlaceholder, h.name)
-	if isWorktree(h.repo.Primary, h.dir) {
-		if err := h.finishCheckout(); err != nil {
-			return "", "", err
-		}
-		h.clearStopMarker()
+	reused, err := h.reuse(env)
+	if err != nil {
+		return "", "", err
+	}
+	if reused {
 		return h.dir, "reused", nil
 	}
 
@@ -127,6 +127,39 @@ func (h *hookRun) create(home string, configure func(*Env)) (path, how string, e
 		return "", "", fmt.Errorf("the plain worktree fallback failed too: %w", err)
 	}
 	return h.dir, "plain fallback", nil
+}
+
+// reuse gives the session the worktree that is at h.dir, if there is one. It never fails on the
+// removal lock, because Claude Code then gives the session no worktree at all.
+func (h *hookRun) reuse(env *Env) (reused bool, err error) {
+	take := func() error {
+		if !isWorktree(h.repo.Primary, h.dir) {
+			return nil
+		}
+		if err := h.finishCheckout(); err != nil {
+			return err
+		}
+		h.clearStopMarker()
+		if gd, err := privateGitDir(h.dir); err == nil {
+			if err := admit(gd); err != nil {
+				_, _ = fmt.Fprintf(h.log, "%s could not be marked as in use: %v\n", h.dir, err)
+			}
+		}
+		reused = true
+		return nil
+	}
+	if env == nil {
+		err = take()
+		return reused, err
+	}
+	lock, lockErr := env.lockRemovals()
+	if lockErr != nil {
+		_, _ = fmt.Fprintf(h.log, "no removal lock: %v\n", lockErr)
+		err = take()
+		return reused, err
+	}
+	err = errors.Join(take(), lock.Release())
+	return reused, err
 }
 
 func (h *hookRun) clearStopMarker() {

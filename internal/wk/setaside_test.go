@@ -30,20 +30,45 @@ func setAsideEntries(t *testing.T, e *Env) []setAsideFolder {
 	return folders
 }
 
+// assertSetAside wants original, a folder of a worktree that was set aside, in the one entry.
 func assertSetAside(t *testing.T, e *Env, original, rel, content, output string) {
 	t.Helper()
 	folders := setAsideEntries(t, e)
-	if len(folders) != 1 || folders[0].record.Original != original {
-		t.Fatalf("set aside %+v; want %s", folders, original)
+	if len(folders) != 1 || !isCleanAbs(folders[0].record.Worktree) {
+		t.Fatalf("set aside %+v; want one worktree", folders)
 	}
-	data, err := os.ReadFile(filepath.Join(folders[0].moved(), rel))
-	if err != nil || string(data) != content {
-		t.Fatalf("content = %q, err %v", data, err)
+	below, ok := strings.CutPrefix(physicalParent(original), physicalParent(folders[0].record.Worktree)+"/")
+	if !ok {
+		t.Fatalf("set aside %s; want the worktree of %s", folders[0].record.Worktree, original)
 	}
-	date := folders[0].record.SetAsideAt.Add(14 * 24 * time.Hour).Format("2006-01-02")
-	if !strings.Contains(output, folders[0].entry) || !strings.Contains(output, date) {
-		t.Fatalf("output lacks %s or %s:\n%s", folders[0].entry, date, output)
+	if got := read(t, filepath.Join(folders[0].moved(), below, rel)); got != content {
+		t.Fatalf("content = %q", got)
 	}
+	if !strings.Contains(output, folders[0].entry) || !strings.Contains(output, "wk gc restore "+folders[0].id()) {
+		t.Fatalf("output lacks %s or its restore command:\n%s", folders[0].entry, output)
+	}
+}
+
+func physicalParent(p string) string {
+	for dir := p; ; dir = filepath.Dir(dir) {
+		if exists(dir) {
+			rel, _ := filepath.Rel(dir, p)
+			return filepath.Join(physical(dir), rel)
+		}
+	}
+}
+
+// oldEntry is an entry as wk 0.8.0 wrote it for one folder.
+func oldEntry(t *testing.T, e *Env, original string, finished bool) setAsideFolder {
+	t.Helper()
+	f, err := e.newEntry(setAsideRecord{Original: original, RemovalFinished: finished})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(original, f.moved()); err != nil {
+		t.Fatal(err)
+	}
+	return f
 }
 
 func TestAnIgnoredAmbiguousFolderIsSetAsideByEveryRemoval(t *testing.T) {
@@ -88,13 +113,6 @@ func TestAnIgnoredAmbiguousFolderIsSetAsideByEveryRemoval(t *testing.T) {
 			original := filepath.Join(physical(dir), "scratch/build")
 			output := remove(t, f, e, physical(dir))
 			assertGone(t, f, dir)
-			e.State = filepath.Join(f.Home, filepath.Base(f.Repo))
-			if got := setAsideEntries(t, e); len(got) == 1 {
-				original = got[0].record.Original
-			}
-			if !strings.HasSuffix(original, "scratch/build") {
-				t.Fatalf("original = %s", original)
-			}
 			assertSetAside(t, e, original, "plan.md", "only here\n", output)
 		})
 	}
@@ -106,7 +124,7 @@ func TestAListedCloneDirWithAnAmbiguousNameIsSetAside(t *testing.T) {
 	writeIn(t, dir, "web/dist/app.js", "built\n")
 	writeIn(t, dir, "web/node_modules/pkg/build/x.js", "dependency\n")
 	output := apply(t, e)
-	assertSetAside(t, e, setAsideEntries(t, e)[0].record.Original, "app.js", "built\n", output)
+	assertSetAside(t, e, filepath.Join(physicalParent(dir), "web/dist"), "app.js", "built\n", output)
 }
 
 func TestADryRunSetsNothingAside(t *testing.T) {
@@ -131,22 +149,24 @@ func TestASetAsideLinkIsMovedAndItsTargetIsNotTouched(t *testing.T) {
 	if len(folders) != 1 {
 		t.Fatalf("set aside %+v", folders)
 	}
-	if info, err := os.Lstat(folders[0].moved()); err != nil || info.Mode()&os.ModeSymlink == 0 {
+	if info, err := os.Lstat(filepath.Join(folders[0].moved(), "dist")); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("not a link: %v %v", info, err)
 	}
 	e.clock = func() time.Time { return time.Now().Add(30 * 24 * time.Hour) }
-	apply(t, e)
+	if err := e.DiscardSetAside(io.Discard, folders[0].id()); err != nil {
+		t.Fatal(err)
+	}
 	assertStays(t, filepath.Join(f.Root, "real/keep"))
 }
 
-func TestAFailedRenameKeepsTheWorktreeAndPutsTheOthersBack(t *testing.T) {
-	f, e, dir := ignoring(t, "build/", "dist/")
+func TestAFailedRenameKeepsTheWorktree(t *testing.T) {
+	f, e, dir := ignoring(t, "build/")
 	writeIn(t, dir, "build/out.js", "built\n")
-	writeIn(t, dir, "web/dist/app.js", "built\n")
-	if err := os.Chmod(filepath.Join(dir, "web"), 0o500); err != nil {
+	parent := filepath.Dir(dir)
+	if err := os.Chmod(parent, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "web"), 0o755) })
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o755) })
 	var out bytes.Buffer
 	if err := e.GCApply(&out); err == nil {
 		t.Fatalf("no error:\n%s", out.String())
@@ -155,9 +175,17 @@ func TestAFailedRenameKeepsTheWorktreeAndPutsTheOthersBack(t *testing.T) {
 		t.Fatal("the hook removed it")
 	}
 	assertStays(t, filepath.Join(dir, "build/out.js"))
-	assertStays(t, filepath.Join(dir, "web/dist/app.js"))
+	assertUntouched(t, e, dir)
+}
+
+// assertUntouched wants no entry and no lock left for the worktree.
+func assertUntouched(t *testing.T, e *Env, dir string) {
+	t.Helper()
 	if got := setAsideEntries(t, e); len(got) != 0 {
 		t.Fatalf("set aside %+v", got)
+	}
+	if w, found := worktreeAt(e.Repo.Primary, dir); !found || w.Locked {
+		t.Fatalf("found = %v, worktree = %+v", found, w)
 	}
 }
 
@@ -169,7 +197,7 @@ func TestAFailedRemovalPutsTheFolderBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	script := "#!/bin/sh\ncase \" $* \" in *\" worktree remove \"*) exit 1;; esac\nexec '" + real + "' \"$@\"\n"
+	script := "#!/bin/sh\ncase \" $* \" in *\" worktree move \"*) exit 1;; esac\nexec '" + real + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -187,64 +215,56 @@ func TestAFailedRemovalPutsTheFolderBack(t *testing.T) {
 	}
 }
 
-func TestPutBackNeverOverwrites(t *testing.T) {
+func TestAnOldEntryIsPutBackAndNeverOverwrites(t *testing.T) {
 	_, e, dir := ignoring(t)
 	original := filepath.Join(dir, "gone/build")
 	writeIn(t, original, "old", "old\n")
-	f, err := e.setAside(original)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := oldEntry(t, e, original, false)
 	writeIn(t, original, "new", "new\n")
-	if err := putBack([]setAsideFolder{f}); err == nil || !strings.Contains(err.Error(), f.moved()) {
-		t.Fatalf("err = %v", err)
+	if err := f.putFolderBack(); err == nil {
+		t.Fatal("it was put over another folder")
 	}
 	assertStays(t, filepath.Join(f.moved(), "old"))
 	if err := os.RemoveAll(filepath.Dir(original)); err != nil {
 		t.Fatal(err)
 	}
-	if err := putBack([]setAsideFolder{f}); err != nil {
+	if err := f.putFolderBack(); err != nil {
 		t.Fatal(err)
 	}
 	assertStays(t, filepath.Join(original, "old"))
 }
 
-func TestGCApplyDeletesOnlyExpiredEntriesItRecorded(t *testing.T) {
+func TestGCApplyDeletesNoEntryAndDiscardExpiredDeletesOnlyOldOnes(t *testing.T) {
 	_, e, dir := ignoring(t)
 	writeIn(t, dir, "old/build/o", "o\n")
+	writeIn(t, dir, "nested/build/app/.git/HEAD", "ref: refs/heads/main\n")
 	writeIn(t, dir, "new/build/n", "n\n")
 	start := e.clock()
-	old, err := e.setAside(filepath.Join(dir, "old/build"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	old := oldEntry(t, e, filepath.Join(dir, "old/build"), true)
+	nested := oldEntry(t, e, filepath.Join(dir, "nested/build"), true)
 	e.clock = func() time.Time { return start.Add(2 * 24 * time.Hour) }
-	fresh, err := e.setAside(filepath.Join(dir, "new/build"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	finished, err := markRemovalFinished([]setAsideFolder{old, fresh})
-	if err != nil {
-		t.Fatal(err)
-	}
-	old, fresh = finished[0], finished[1]
+	fresh := oldEntry(t, e, filepath.Join(dir, "new/build"), true)
 	stranger := filepath.Join(e.State, "set-aside", "stranger")
 	broken := filepath.Join(e.State, "set-aside", "broken")
 	writeIn(t, stranger, "file", "x\n")
 	writeIn(t, broken, "record.json", "{")
 	e.clock = func() time.Time { return start.Add(15 * 24 * time.Hour) }
-	if err := e.GC(io.Discard); err != nil {
-		t.Fatal(err)
+	if output := apply(t, e); !strings.Contains(output, broken) || !strings.Contains(output, "wk gc discard "+old.id()) {
+		t.Fatalf("output does not report %s and %s:\n%s", broken, old.entry, output)
 	}
 	assertStays(t, old.moved())
-	output := apply(t, e)
-	if _, err := os.Lstat(old.entry); !os.IsNotExist(err) {
-		t.Fatalf("the expired entry stays: %v", err)
+	var out bytes.Buffer
+	if err := e.DiscardExpired(&out); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := os.Lstat(old.entry); !os.IsNotExist(err) {
+		t.Fatalf("the expired entry stays: %v\n%s", err, out.String())
+	}
+	assertStays(t, nested.moved())
 	assertStays(t, fresh.moved())
 	assertStays(t, filepath.Join(stranger, "file"))
 	assertStays(t, filepath.Join(broken, "record.json"))
-	if !strings.Contains(output, broken) {
-		t.Fatalf("output does not report %s:\n%s", broken, output)
+	if !strings.Contains(out.String(), "a git repository of its own") {
+		t.Fatalf("no reason for the nested repository:\n%s", out.String())
 	}
 }

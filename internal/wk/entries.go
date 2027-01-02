@@ -3,6 +3,11 @@ package wk
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/zach-short/wk/internal/flock"
 	"github.com/zach-short/wk/internal/gitx"
@@ -16,7 +21,7 @@ const heldDuringPrune = "wk gc holds this entry while it clears others"
 // list of entries, so each one that must stay is locked while it runs.
 func (e *Env) clearEntry(w gitx.Worktree) error {
 	return e.underEntryLocks(func() error {
-		err := e.holdEntriesThatStay()
+		err := e.holdEntriesBesides(w)
 		if err == nil {
 			_, err = gitx.Run(e.Repo.Primary, "worktree", "prune")
 		}
@@ -49,7 +54,7 @@ func (e *Env) underEntryLocks(run func() error) error {
 	return e.underAdminLock(run)
 }
 
-func (e *Env) holdEntriesThatStay() error {
+func (e *Env) holdEntriesBesides(target gitx.Worktree) error {
 	s, err := e.takeSurvey()
 	if err != nil {
 		return err
@@ -59,7 +64,7 @@ func (e *Env) holdEntriesThatStay() error {
 		return err
 	}
 	for _, w := range list {
-		if w.Bare || w.Locked || physical(w.Path) == s.primary || e.mayLoseEntry(s, w) {
+		if w.Bare || w.Locked || physical(w.Path) == s.primary || w.Path == target.Path && e.judge(s, w).Verdict == Prunable {
 			continue
 		}
 		if _, err := gitx.Run(e.Repo.Primary, "worktree", "lock", "--reason", heldDuringPrune, w.Path); err != nil {
@@ -69,12 +74,79 @@ func (e *Env) holdEntriesThatStay() error {
 	return nil
 }
 
-// A live directory can go away before prune runs. Only a detached HEAD can then lose a commit.
-func (e *Env) mayLoseEntry(s survey, w gitx.Worktree) bool {
-	if w.Prunable {
-		return e.judge(s, w).Verdict == Prunable
+// entryHolds says what the private git data of a worktree holds that nothing else has, when the
+// directory of the worktree is gone. Git runs in the private directory itself.
+func (e *Env) entryHolds(s survey, w gitx.Worktree) ([]string, error) {
+	dir, err := e.entryDir(w)
+	if err != nil {
+		return nil, err
 	}
-	return w.Branch != ""
+	var holds []string
+	staged, err := e.git.StagedPaths(dir)
+	if err != nil {
+		return nil, err
+	}
+	if len(staged) > 0 {
+		holds = append(holds, count(len(staged), "staged path", "staged paths")+" such as "+printable(staged[0]))
+	}
+	refs, err := e.git.PrivateRefs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if len(refs) > 0 {
+		holds = append(holds, count(len(refs), "reference", "references")+" such as "+printable(refs[0]))
+	}
+	settings, err := e.git.PrivateSettings(dir)
+	if err != nil {
+		return nil, err
+	}
+	if len(settings) > 0 {
+		holds = append(holds, count(len(settings), "git setting", "git settings")+" such as "+printable(settings[0]))
+	}
+	operation, err := e.git.UnfinishedOperation(dir)
+	if err != nil {
+		return nil, err
+	}
+	if operation != "" {
+		holds = append(holds, "an unfinished "+operation)
+	}
+	named, err := e.git.NamedCommits(dir)
+	if err != nil {
+		return nil, err
+	}
+	outside, err := e.git.NotIn(e.Repo.Primary, named, s.base)
+	if err != nil {
+		return nil, err
+	}
+	outside = slices.DeleteFunc(outside, func(commit string) bool { return e.git.IsReferenced(e.Repo.Primary, commit) })
+	if len(outside) > 0 {
+		holds = append(holds, count(len(outside), "commit", "commits")+" such as "+shortHash(outside[0]))
+	}
+	return holds, nil
+}
+
+func (e *Env) entryDir(w gitx.Worktree) (string, error) {
+	dirs, err := e.gitDirs()
+	if err != nil {
+		return "", err
+	}
+	for _, dir := range dirs[1:] {
+		data, err := os.ReadFile(filepath.Join(dir, "gitdir"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		path := strings.TrimRight(string(data), "\n")
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(dir, path)
+		}
+		if filepath.Dir(filepath.Clean(path)) == filepath.Clean(w.Path) {
+			return dir, nil
+		}
+	}
+	return "", errors.New("its private git directory was not found")
 }
 
 func (e *Env) releaseHeldEntries() error {

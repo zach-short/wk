@@ -28,17 +28,19 @@ func (e *Env) setAsideRow(name string, f setAsideFolder, unreadable error) strin
 	if unreadable != nil {
 		return fmt.Sprintf(row, printable(name), "unreadable", "never", printable(unreadable.Error()))
 	}
-	state, deletion := "finished", f.deletionDate()
+	state, until := "finished", f.keptUntil()
 	if !f.record.RemovalFinished {
-		state, deletion = "unfinished", "never"
+		state, until = "unfinished", "never"
 	}
-	switch _, err := os.Lstat(f.moved()); {
-	case errors.Is(err, fs.ErrNotExist):
-		state = "missing"
-	case e.hasExpired(f):
+	if e.hasExpired(f) {
 		state = "expired"
 	}
-	return fmt.Sprintf(row, printable(name), state, deletion, printable(f.record.Original))
+	if f.holdsWorktree() || f.holdsFolder() {
+		if _, err := os.Lstat(f.moved()); errors.Is(err, fs.ErrNotExist) {
+			state = "missing"
+		}
+	}
+	return fmt.Sprintf(row, printable(f.id()), state, until, printable(f.source()))
 }
 
 // RestoreSetAside restores an unfinished entry too: the removal lock shows that no removal is
@@ -58,11 +60,41 @@ func (e *Env) RestoreSetAside(out io.Writer, name string) error {
 	if err != nil {
 		return fmt.Errorf("nothing restored from %s: %w", printable(name), err)
 	}
-	if err := f.putBack(); err != nil {
-		return fmt.Errorf("restoring %s to %s: %w", printable(name), printable(f.record.Original), err)
+	if err := e.putBack(f); err != nil {
+		return fmt.Errorf("restoring %s to %s: %w", printable(name), printable(f.source()), err)
 	}
-	_, err = fmt.Fprintf(out, "restored %s from set-aside %s\n", printable(f.record.Original), printable(name))
+	_, err = fmt.Fprintf(out, "restored %s from set-aside %s\n", printable(f.source()), printable(name))
 	return err
+}
+
+func (e *Env) putBack(f setAsideFolder) error {
+	switch {
+	case f.holdsFolder():
+		return f.putFolderBack()
+	case f.holdsWorktree():
+		return e.restoreWorktree(f)
+	}
+	if err := e.restoreBranch(f); err != nil {
+		return err
+	}
+	return e.forgetBranch(f)
+}
+
+// restoreWorktree marks the entry as unfinished first, so that the next wk command completes a
+// restore that stopped.
+func (e *Env) restoreWorktree(f setAsideFolder) error {
+	if there, err := present(f.record.Worktree); err != nil {
+		return err
+	} else if there {
+		if moved, err := present(f.moved()); err != nil || moved {
+			return errors.Join(err, errors.New("something is at its original path"))
+		}
+	}
+	f.record.RemovalFinished = false
+	if err := writeSetAsideRecord(f); err != nil {
+		return err
+	}
+	return e.putWorktreeBack(f)
 }
 
 // entryNamed compares name with the directory's own list, so no spelling of a path can match.
@@ -72,8 +104,8 @@ func (e *Env) entryNamed(name string) (string, error) {
 		return "", err
 	}
 	for _, d := range entries {
-		if d.IsDir() && d.Name() == name {
-			return filepath.Join(e.setAsideDir(), name), nil
+		if d.IsDir() && strings.TrimPrefix(d.Name(), deletingPrefix) == name {
+			return filepath.Join(e.setAsideDir(), d.Name()), nil
 		}
 	}
 	return "", fmt.Errorf("%q is not the name of a set-aside entry; wk gc set-aside lists them", name)
@@ -84,10 +116,21 @@ func (e *Env) restorable(entry string) (setAsideFolder, error) {
 	if err != nil {
 		return setAsideFolder{}, fmt.Errorf("its record cannot be used: %w", err)
 	}
-	if _, err := os.Lstat(f.moved()); err != nil {
-		return setAsideFolder{}, fmt.Errorf("its folder cannot be read: %w", err)
+	if f.record.Deleting {
+		return setAsideFolder{}, errors.New("its deletion has started")
 	}
-	return f, e.refuseRestoreTarget(f.record.Original)
+	switch {
+	case f.holdsFolder():
+		if _, err := os.Lstat(f.moved()); err != nil {
+			return setAsideFolder{}, fmt.Errorf("its folder cannot be read: %w", err)
+		}
+		return f, e.refuseRestoreTarget(f.record.Original)
+	case f.holdsWorktree():
+		return f, e.refuseRestoreTarget(f.record.Worktree)
+	case !e.isRetired(f):
+		return setAsideFolder{}, fmt.Errorf("its branch %s has no kept commit", f.record.Branch)
+	}
+	return f, nil
 }
 
 // refuseRestoreTarget does not require the path to be in a worktree: the worktree is usually

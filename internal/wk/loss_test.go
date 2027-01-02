@@ -5,9 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/zach-short/wk/internal/testrepo"
 )
@@ -20,7 +18,6 @@ func TestACacheFolderGitDoesNotIgnoreIsSetAsideByEveryRemoval(t *testing.T) {
 			writeIn(t, dir, "web/.turbo/.env", "only here\n")
 			writeIn(t, dir, ".venv/.gitignore", "*\n")
 			writeIn(t, dir, "node_modules/m.js", "dependency\n")
-			original := physical(dir)
 			if removal == "discard" {
 				writeIn(t, dir, "half.ts", "half\n")
 			}
@@ -34,33 +31,23 @@ func TestACacheFolderGitDoesNotIgnoreIsSetAsideByEveryRemoval(t *testing.T) {
 				e.State = filepath.Join(f.Home, filepath.Base(f.Repo))
 			}
 			assertGone(t, f, dir)
-			var got []string
-			for _, folder := range setAsideEntries(t, e) {
-				rel, err := filepath.Rel(original, folder.record.Original)
-				if err != nil {
-					t.Fatal(err)
-				}
-				got = append(got, filepath.ToSlash(rel))
-			}
-			slices.Sort(got)
-			if want := []string{".venv", "test-results", "web/.turbo"}; !slices.Equal(got, want) {
-				t.Fatalf("set aside %v; want %v", got, want)
+			moved := setAsideEntries(t, e)[0].moved()
+			for _, rel := range []string{"test-results/.env", "web/.turbo/.env", ".venv/.gitignore", "node_modules/m.js"} {
+				read(t, filepath.Join(moved, rel))
 			}
 		})
 	}
 }
 
-func TestASetAsideCacheFolderExpires(t *testing.T) {
-	f, e, dir := ignoring(t, ".env")
+func TestIgnoredFilesInCacheFoldersMoveWithTheWorktree(t *testing.T) {
+	_, e, dir := ignoring(t, ".env")
 	writeIn(t, dir, "test-results/.env", "only here\n")
 	writeIn(t, dir, "vendored/.env", "only here\n")
 	e.Cfg.Template.CloneDirs = []string{"vendored"}
 	apply(t, e)
-	later := openAt(t, f, 15*24*time.Hour)
-	later.State, later.Cfg.Template.CloneDirs = e.State, e.Cfg.Template.CloneDirs
-	if out := apply(t, later); strings.Count(out, "deleted expired set-aside") != 2 {
-		t.Fatalf("not expired:\n%s", out)
-	}
+	moved := setAsideEntries(t, e)[0].moved()
+	read(t, filepath.Join(moved, "test-results/.env"))
+	read(t, filepath.Join(moved, "vendored/.env"))
 }
 
 func TestACacheSymlinkGitIgnoresIsNotSetAside(t *testing.T) {
@@ -70,9 +57,9 @@ func TestACacheSymlinkGitIgnoresIsNotSetAside(t *testing.T) {
 		t.Fatal(err)
 	}
 	link(t, filepath.Join(f.Repo, "elsewhere"), filepath.Join(dir, "scratch", ".turbo"))
-	folders, err := e.foldersToSetAside(dir)
-	if err != nil || len(folders) != 0 {
-		t.Fatalf("set aside %v, %v; want none", folders, err)
+	content, err := e.ignoredContent(dir)
+	if err != nil || len(content.unsureFolders) != 0 {
+		t.Fatalf("unsure of %v, %v; want none", content.unsureFolders, err)
 	}
 }
 
@@ -89,9 +76,9 @@ func TestDirectoriesAnIgnoreRuleCoversStillAllowRemoval(t *testing.T) {
 		writeIn(t, dir, rel, "built\n")
 	}
 	expect(t, e, dir, Removable, "clean and idle")
-	folders, err := e.foldersToSetAside(dir)
-	if err != nil || len(folders) != 0 {
-		t.Fatalf("set aside %v, %v; want none", folders, err)
+	content, err := e.ignoredContent(dir)
+	if err != nil || len(content.unsureFolders) != 0 {
+		t.Fatalf("unsure of %v, %v; want none", content.unsureFolders, err)
 	}
 	writeIn(t, dir, "build/o", "built\n")
 	expect(t, e, dir, Removable, "clean and idle")

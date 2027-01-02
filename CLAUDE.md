@@ -21,8 +21,9 @@ Evidence and test coverage: `docs/agents/rules-detail.md`.
   `git worktree add`. Prove it with `WK_HOOK_FAIL=1`.
 - **Rename a field of `wk.Report` only together with the page that reads it**
   (`internal/wk/report.go`, `internal/viz/index.html`).
-- **Never let `gc` force.** No `--force` on `git worktree remove`; delete a branch only when the
-  base already holds it.
+- **Never let `gc` delete.** A pass moves a worktree and retires a branch, and `wk gc restore`
+  brings both back. Only `wk gc discard` deletes. Move first, then check, because no check before
+  a deletion can see a late write.
 - **Every test package that builds a git repository calls `testrepo.Isolate()` from `TestMain`**
   and sets `WK_HOME` to a temp directory. No test may touch a real repository, a real settings
   file or launchd.

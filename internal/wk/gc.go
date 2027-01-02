@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -45,13 +44,9 @@ type Judgment struct {
 	Dirty        int
 	Activity     time.Time
 	// held lists the changed paths when every one is an untracked file the base commit holds
-	// byte for byte, and base is that commit. Such a worktree is not kept for its changes:
-	// removeOne checks the files again and deletes them, so `git worktree remove` can run
-	// without --force.
-	held          []heldFile
-	base          string
-	foldersToMove []string
-	unread        error
+	// byte for byte. Such a worktree is not kept for its changes.
+	held   []heldFile
+	unread error
 }
 
 type heldFile struct {
@@ -75,7 +70,7 @@ func (e *Env) takeSurvey() (survey, error) {
 	if err != nil {
 		return survey{}, fmt.Errorf("base %q: %w", e.Cfg.Workspace.Base, err)
 	}
-	list, err := procs.Snapshot()
+	list, err := procs.Open()
 	if err != nil {
 		return survey{}, err
 	}
@@ -122,7 +117,7 @@ func (e *Env) judgeAll() ([]Judgment, error) {
 	}
 	var judgments []Judgment
 	for _, w := range list {
-		if w.Bare || physical(w.Path) == s.primary {
+		if w.Bare || physical(w.Path) == s.primary || e.isSetAsideWorktree(w) {
 			continue
 		}
 		judgments = append(judgments, e.judge(s, w))
@@ -149,8 +144,13 @@ func (e *Env) judgeFromReads(s survey, w gitx.Worktree) Judgment {
 		return j
 	}
 	if w.Prunable {
+		if holds, err := e.entryHolds(s, w); err != nil {
+			return Judgment{Worktree: w, Verdict: Kept, Reasons: []string{"its directory is gone, and its private git data could not be checked: " + printable(err.Error())}}
+		} else if len(holds) > 0 {
+			return Judgment{Worktree: w, Verdict: Kept, Reasons: append([]string{"its directory is gone, and its entry holds the only copy of data"}, holds...)}
+		}
 		j.Verdict = Prunable
-		j.Reasons = []string{"its directory is gone; its entry can be cleared"}
+		j.Reasons = []string{"its directory is gone; git worktree repair <path> connects one that moved, and git worktree prune clears the entry"}
 		return j
 	}
 	if skip := e.skipReason(s, w); skip != "" {
@@ -169,6 +169,11 @@ func (e *Env) judgeFromReads(s survey, w gitx.Worktree) Judgment {
 	if w.Locked {
 		keep("it is locked (%s)", lockText(w.LockReason))
 	}
+	if claim, err := e.claimReason(w.Path); err != nil {
+		keep("its claim could not be read: %v", err)
+	} else if claim != "" {
+		keep("%s", claim)
+	}
 	dir := physical(w.Path)
 	if live := procs.In(s.procs, dir); len(live) > 0 {
 		keep("a process is working in it: %s", procList(live))
@@ -176,7 +181,7 @@ func (e *Env) judgeFromReads(s survey, w gitx.Worktree) Judgment {
 	dirty, dirtyErr := uncommittedPaths(e.git, w.Path)
 	j.Dirty = len(dirty)
 	if dirtyErr == nil {
-		j.held, j.base = heldByBase(e.git, w.Path, s.base, dirty), s.base
+		j.held = heldByBase(e.git, w.Path, s.base, dirty)
 	}
 	work := len(dirty) - len(j.held)
 	quiet, stopped, why := s.quietFor(e.git, w.Path)
@@ -213,8 +218,6 @@ func (e *Env) judgeFromReads(s survey, w gitx.Worktree) Judgment {
 		keep("its ignored files could not be checked: %s", printable(err.Error()))
 	} else if len(ignored.holds) > 0 {
 		keep("%s", ignoredReason(ignored.holds))
-	} else {
-		j.foldersToMove = ignored.foldersToMove
 	}
 
 	switch {
@@ -260,9 +263,8 @@ func uncommittedPaths(git *gitx.Reader, wt string) ([]string, error) {
 // untracked files and HeldBlob finds each one byte-equal to base's blob, and nil otherwise. A
 // staged change is work even when the working tree matches HEAD, as after `git rm --cached` or
 // a staged edit undone on disk, so any one keeps the whole worktree. A worktree with one path
-// that is not held keeps all its paths, so gc never deletes part of its work. A .gitignore is
-// never held: deleting it can make the files it hides untracked, and git then refuses the
-// removal after gc deleted files. The name is matched in any case, because on a
+// that is not held keeps all its paths. A .gitignore is never held, because it can hide files that
+// are not. The name is matched in any case, because on a
 // case-insensitive volume (APFS by default) git reads sub/.GITIGNORE as sub/.gitignore.
 func heldByBase(git *gitx.Reader, wt, base string, dirty []string) []heldFile {
 	if len(dirty) == 0 {
@@ -297,7 +299,7 @@ func heldReason(held []heldFile) []string {
 	if len(held) == 0 {
 		return nil
 	}
-	return []string{count(len(held), "untracked file the base already holds is", "untracked files the base already holds are") + " deleted with it"}
+	return []string{count(len(held), "untracked file the base already holds is", "untracked files the base already holds are") + " set aside with it"}
 }
 
 func (e *Env) skipReason(s survey, w gitx.Worktree) string {
@@ -378,7 +380,7 @@ func lastActivity(git *gitx.Reader, wt string, dirty []string) (time.Time, error
 	if err != nil {
 		return time.Time{}, err
 	}
-	for _, p := range []string{filepath.Join(gd, "HEAD"), filepath.Join(gd, "index"), wt} {
+	for _, p := range []string{filepath.Join(gd, "HEAD"), filepath.Join(gd, "index"), filepath.Join(gd, admittedMarkerName), wt} {
 		info, err := os.Lstat(p)
 		if err != nil && !os.IsNotExist(err) {
 			return time.Time{}, err
@@ -398,17 +400,15 @@ func lastActivity(git *gitx.Reader, wt string, dirty []string) (time.Time, error
 	return newest, nil
 }
 
-// GCApply removes every worktree gc judges removable, then deletes every orphan branch it
-// judges removable (applyBranches), judging each again from a fresh survey
-// at the moment of removal, because a session may have moved into it since the pass began. It
-// takes the template lock only to clear the entry of a worktree whose directory is gone, the one
-// step that must not race a `wk new` between `worktree add` and its clones; holding it for the
-// whole pass would make every new workspace wait for gc.
+// GCApply sets aside every worktree gc judges removable, then every orphan branch (applyBranches).
+// It deletes nothing, and clears no entry of a worktree whose directory is gone, because that
+// directory can come back. It judges each worktree again under the removal lock and once more after
+// the move, because a session may have moved into it since the pass began.
 func (e *Env) GCApply(out io.Writer) error {
 	e = e.limitingGitReads()
 	_, _ = fmt.Fprintf(out, "wk gc --apply at %s\n", e.clock().Format(time.RFC3339))
 
-	if err := e.releaseEntriesOfAStoppedPass(); err != nil {
+	if err := e.recoverStoppedPass(); err != nil {
 		return err
 	}
 	judgments, err := e.judgeAll()
@@ -418,41 +418,47 @@ func (e *Env) GCApply(out io.Writer) error {
 	var failures []error
 	removed := 0
 	for _, j := range judgments {
-		switch j.Verdict {
-		case Removable:
-			ok, err := e.removeOne(out, j.Worktree)
-			if err != nil {
-				failures = append(failures, err)
-			}
-			if ok {
-				removed++
-			}
-		case Prunable:
-			if err := e.clearEntry(j.Worktree); err != nil {
-				e.printLine(out, "kept", j.Worktree, err.Error())
-				failures = append(failures, err)
-				continue
-			}
-			e.printJudgment(out, "pruned", j)
-		default:
+		if j.Verdict != Removable {
 			e.printJudgment(out, j.Verdict, j)
 			if j.unread != nil {
 				failures = append(failures, e.unreadFailure(j))
 			}
+			continue
+		}
+		ok, err := e.removeOne(out, j.Worktree)
+		if err != nil {
+			failures = append(failures, err)
+		}
+		if ok {
+			removed++
 		}
 	}
 	_, _ = fmt.Fprintf(out, "%d of %d removed\n", removed, len(judgments))
-	if err := e.expireSetAside(out); err != nil {
-		failures = append(failures, fmt.Errorf("set-aside folders: %w", err))
-	}
 	if err := e.applyBranches(out); err != nil {
 		failures = append(failures, err)
+	}
+	if err := e.recoverStoppedPass(); err != nil {
+		failures = append(failures, err)
+	}
+	if err := e.listSetAside(out); err != nil {
+		failures = append(failures, fmt.Errorf("set-aside folders: %w", err))
 	}
 	return errors.Join(failures...)
 }
 
+func (e *Env) recoverStoppedPass() error {
+	lock, err := e.lockRemovals()
+	if err != nil {
+		return err
+	}
+	if err := lock.Release(); err != nil {
+		return err
+	}
+	return e.releaseEntriesOfAStoppedPass()
+}
+
 func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
-	lock, err := takeRemovalLockVia(e.limitingGitReads().git, e.Repo.Primary)
+	lock, err := e.lockRemovals()
 	if err != nil {
 		e.printLine(out, "kept", w, err.Error())
 		return false, err
@@ -470,82 +476,67 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 		}
 		return false, nil
 	}
-	moved, err := e.setAsideAll(j.Worktree.Path, j.foldersToMove)
+	f, err := e.setAsideWorktree(j.Worktree, func(moved string) error { return e.refuseChangeSince(j, moved) })
 	if err != nil {
 		e.printLine(out, "kept", w, err.Error())
+		if isRefusal(err) {
+			return false, nil
+		}
 		return false, err
 	}
-	if changed := e.changeSince(j); changed != "" {
-		e.printLine(out, "kept", w, changed)
-		return false, putBack(moved)
-	}
-	if ok, err := e.limitingGitReads().deleteHeld(out, j); !ok {
-		return false, errors.Join(err, putBack(moved))
-	}
-	if _, err := gitx.Run(e.Repo.Primary, "worktree", "remove", j.Worktree.Path); err != nil {
-		notRestored := putBack(moved)
-		reason := "git worktree remove refused: " + err.Error()
-		if len(j.held) > 0 {
-			reason += "; the " + count(len(j.held), "file deleted before it is", "files deleted before it are") + " still in " + e.Cfg.Workspace.Base
-		}
-		if notRestored != nil {
-			reason += "; " + notRestored.Error()
-		}
-		e.printLine(out, "kept", w, reason)
-		return false, errors.Join(err, notRestored)
-	}
-	moved, unmarked := markRemovalFinished(moved)
-	defer printSetAside(out, moved)
-	if unmarked != nil {
-		_, _ = fmt.Fprintln(out, unmarked)
-	}
+	defer func() { _, _ = fmt.Fprintln(out, f.notice()) }()
 	if !j.DeleteBranch {
 		e.printJudgment(out, "removed", j)
 		return true, nil
 	}
-	after := e.limitingGitReads()
-	ancestor := after.git.IsAncestor(e.Repo.Primary, "refs/heads/"+j.Worktree.Branch, "refs/heads/"+e.Cfg.Workspace.Base)
-	if err := after.git.Expired(); err != nil {
-		e.printLine(out, "removed", w, "branch "+j.Worktree.Branch+" kept: "+unknownState(err))
-		return true, err
-	}
-	if !ancestor {
-		e.printLine(out, "removed", w, "branch "+j.Worktree.Branch+" moved off "+e.Cfg.Workspace.Base+" during the pass, so it is kept")
-		return true, nil
-	}
-	if _, err := gitx.Run(e.Repo.Primary, "branch", "-d", j.Worktree.Branch); err != nil {
+	if _, err := e.retireBranch(f, j.Worktree.Branch); err != nil {
 		e.printLine(out, "removed", w, "branch "+j.Worktree.Branch+" kept: "+err.Error())
-		return true, nil
+		if isRefusal(err) {
+			return true, nil
+		}
+		return true, err
 	}
 	e.printLine(out, "removed", w, "branch "+j.Worktree.Branch+" deleted")
 	return true, nil
 }
 
-func printSetAside(out io.Writer, moved []setAsideFolder) {
-	for _, f := range moved {
-		_, _ = fmt.Fprintln(out, f.notice())
+// refuseChangeSince judges the worktree again at its new path. The activity must be exactly what it
+// was: the move changes no time that lastActivity reads.
+func (e *Env) refuseChangeSince(j Judgment, moved string) error {
+	now, err := e.judgeAt(moved)
+	if err != nil {
+		return err
 	}
+	switch {
+	case now.unread != nil:
+		return now.unread
+	case now.Worktree.Head != j.Worktree.Head || now.Worktree.Branch != j.Worktree.Branch:
+		return refuse("its HEAD moved during the removal")
+	case now.Verdict != Removable:
+		return refuse("%s", strings.Join(now.Reasons, "; "))
+	case !now.Activity.Equal(j.Activity):
+		return refuse("it changed during the removal")
+	}
+	return nil
 }
 
-func (e *Env) deleteHeld(out io.Writer, j Judgment) (bool, error) {
-	for _, h := range j.held {
-		blob, err := e.git.HeldBlob(j.Worktree.Path, j.base, h.path)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			e.printLine(out, "kept", j.Worktree, "the second check of "+h.path+" failed: "+err.Error()+"; nothing deleted")
-			return false, err
-		}
-		if blob != h.blob {
-			e.printLine(out, "kept", j.Worktree, h.path+" changed after it was judged; nothing deleted")
-			return false, nil
+func (e *Env) judgeAt(path string) (Judgment, error) {
+	e = e.limitingGitReads()
+	s, err := e.takeSurvey()
+	if err != nil {
+		return Judgment{}, err
+	}
+	list, err := e.git.Worktrees(e.Repo.Primary)
+	if err != nil {
+		return Judgment{}, err
+	}
+	for _, w := range list {
+		if physical(w.Path) == physical(path) {
+			w.Locked, w.LockReason = false, ""
+			return e.judge(s, w), nil
 		}
 	}
-	for i, h := range j.held {
-		if err := os.Remove(filepath.Join(j.Worktree.Path, filepath.FromSlash(h.path))); err != nil {
-			e.printLine(out, "kept", j.Worktree, fmt.Sprintf("deleting %s failed: %v; the %s still in %s", h.path, err, count(i, "file deleted before it is", "files deleted before it are"), e.Cfg.Workspace.Base))
-			return false, err
-		}
-	}
-	return true, nil
+	return Judgment{}, fmt.Errorf("%s is no longer a worktree", path)
 }
 
 func (e *Env) RemoveDead(out io.Writer, path string) error {
@@ -570,6 +561,9 @@ func (e *Env) RemoveDead(out io.Writer, path string) error {
 	if physical(target.Path) == physical(e.Repo.Primary) {
 		return errors.New("the main checkout is never removed")
 	}
+	if e.isSetAsideWorktree(*target) {
+		return fmt.Errorf("%s is set aside already; wk gc set-aside lists it", e.display(path))
+	}
 	j, err := e.rejudge(*target)
 	if err != nil {
 		return err
@@ -587,34 +581,6 @@ func (e *Env) RemoveDead(out io.Writer, path string) error {
 	default:
 		return fmt.Errorf("%s is %s, not dead, so it is kept: %s", e.display(path), j.Verdict, strings.Join(j.Reasons, "; "))
 	}
-}
-
-// changeSince says what a session did in a worktree after its judgment that git worktree remove
-// does not refuse: a commit, a file that git ignores, or a program that started there.
-func (e *Env) changeSince(j Judgment) string {
-	e = e.limitingGitReads()
-	wt := j.Worktree.Path
-	head, err := e.git.Commit(wt, "HEAD")
-	if err != nil || head != j.Worktree.Head {
-		return "its HEAD moved during the removal"
-	}
-	running, err := procs.Snapshot()
-	if err != nil {
-		return "its processes could not be checked: " + err.Error()
-	}
-	if live := procs.In(running, physical(wt)); len(live) > 0 {
-		return "a process is working in it: " + procList(live)
-	}
-	ignored, err := e.ignoredContent(wt)
-	switch {
-	case err != nil:
-		return "its ignored files could not be checked: " + printable(err.Error())
-	case len(ignored.holds) > 0:
-		return ignoredReason(ignored.holds)
-	case len(ignored.foldersToMove) > 0:
-		return "it has a new ignored folder " + printable(ignored.foldersToMove[0])
-	}
-	return ""
 }
 
 func (e *Env) rejudge(w gitx.Worktree) (Judgment, error) {

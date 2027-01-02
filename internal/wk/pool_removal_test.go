@@ -136,10 +136,7 @@ func setAsideOne(t *testing.T, e *Env) (folder setAsideFolder, original string) 
 	t.Helper()
 	original = filepath.Join(physical(t.TempDir()), "gone", "build")
 	writeIn(t, original, "plan.md", "only here\n")
-	folder, err := e.setAside(original)
-	if err != nil {
-		t.Fatal(err)
-	}
+	folder = oldEntry(t, e, original, false)
 	if err := os.RemoveAll(filepath.Dir(original)); err != nil {
 		t.Fatal(err)
 	}

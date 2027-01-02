@@ -19,8 +19,10 @@ other three, no test was checked on 2026-10-16, so read the cited code before yo
   `WK_HOOK_FAIL=1` (`internal/wk/hook.go:18-20`).
 - **Rename a field of `wk.Report` only together with the page that reads it**
   (`internal/wk/report.go:9-10`, read by `internal/viz/index.html`).
-- **Never let `gc` force.** It runs `git worktree remove` without `--force` and deletes a branch
-  only when the base already holds it (`internal/wk/gc.go:354`, `internal/wk/gc.go:362`).
+- **Never let `gc` delete.** wk 0.8.0 lost data that came between its last check and
+  `git worktree remove`. A pass now moves the worktree (`internal/wk/setaside_worktree.go`) and
+  retires the branch in one transaction (`internal/wk/setaside_branch.go`).
+  `internal/wk/setaside_adversary_test.go` writes late at each step and kills wk at each step.
 - **Every test package that builds a git repository calls `testrepo.Isolate()` from
   `TestMain`** (`internal/testrepo/testrepo.go:13-14`), and sets `WK_HOME` to a temp directory
   (`cmd/wk/main_test.go:21`). No test may touch a real repository, a real settings file or

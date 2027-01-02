@@ -74,7 +74,7 @@ func (e *Env) ClaimNone(dir string, out io.Writer) error {
 }
 
 func (e *Env) claimLeases(root, row string, leases []string, out io.Writer) error {
-	return e.changeLeases(root, func(f *leaseFile) error {
+	return e.admitLeases(root, func(f *leaseFile) error {
 		if ws, ok := f.Workspaces[root]; ok && ws.Row == row && subset(leases, ws.Leases) {
 			_, _ = fmt.Fprintf(out, "already claimed: row %s in %s\n", row, root)
 			printLeases(out, ws.Leases)
@@ -120,7 +120,7 @@ func (e *Env) LeaseAdd(dir string, paths []string, out io.Writer) error {
 		}
 		rels = append(rels, rel)
 	}
-	return e.changeLeases(root, func(f *leaseFile) error {
+	return e.admitLeases(root, func(f *leaseFile) error {
 		if err := f.Add(root, rels); err != nil {
 			return err
 		}
@@ -158,6 +158,16 @@ func (e *Env) LeaseStatus(out io.Writer) error {
 		_, _ = fmt.Fprintln(out, "no claims")
 	}
 	return nil
+}
+
+// admitLeases keeps a removal out while the claim is written, because a removal reads the claims.
+func (e *Env) admitLeases(root string, change func(*leaseFile) error) error {
+	return e.underAdmission(func() error {
+		if !exists(root) {
+			return fmt.Errorf("%s was set aside by a cleanup; wk gc set-aside lists it", root)
+		}
+		return e.changeLeases(root, change)
+	})
 }
 
 func (e *Env) changeLeases(root string, change func(*leaseFile) error) error {

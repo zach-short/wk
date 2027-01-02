@@ -334,9 +334,25 @@ func TestGCPrunesAnEntryWhoseDirectoryIsGone(t *testing.T) {
 	}
 	expect(t, e, dir, Prunable, "its directory is gone")
 	apply(t, e)
+	if !listed(t, f, dir) {
+		t.Fatal("a pass cleared the entry, and its directory can come back")
+	}
+	clearDead(t, e, dir)
 	assertGone(t, f, dir)
 	if !gitx.BranchExists(f.Repo, "worktree-vanished") {
 		t.Fatal("prune deleted a branch; only the worktree entry may go")
+	}
+}
+
+func listed(t *testing.T, f testrepo.Fixture, dir string) bool {
+	t.Helper()
+	return strings.Contains(f.Git(t, "worktree", "list", "--porcelain"), dir+"\n")
+}
+
+func clearDead(t *testing.T, e *Env, dir string) {
+	t.Helper()
+	if err := e.RemoveDead(io.Discard, dir); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -381,7 +397,7 @@ func TestGCApplyRemovesWhileAWkNewHoldsTheLock(t *testing.T) {
 	assertGone(t, f, dir)
 }
 
-func TestGCApplyPruneWaitsForAWkNewHoldingTheLock(t *testing.T) {
+func TestClearingAnEntryWaitsForAWkNewHoldingTheLock(t *testing.T) {
 	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -397,22 +413,22 @@ func TestGCApplyPruneWaitsForAWkNewHoldingTheLock(t *testing.T) {
 	w := &waitWriter{want: "waiting for the template lock to prune", seen: make(chan struct{})}
 	e.log = &syncWriter{w: w}
 	done := make(chan error, 1)
-	go func() { done <- e.GCApply(io.Discard) }()
+	go func() { done <- e.RemoveDead(io.Discard, dir) }()
 
 	select {
 	case <-w.seen:
 	case err := <-done:
-		t.Fatalf("gc --apply finished while wk new held the lock: %v", err)
+		t.Fatalf("the clearing finished while wk new held the lock: %v", err)
 	case <-time.After(10 * time.Second):
-		t.Fatal("gc --apply never said it was waiting")
+		t.Fatal("the clearing never said it was waiting")
 	}
 	select {
 	case err := <-done:
-		t.Fatalf("gc --apply finished while wk new held the lock: %v", err)
+		t.Fatalf("the clearing finished while wk new held the lock: %v", err)
 	case <-time.After(200 * time.Millisecond):
 	}
 	if !strings.Contains(f.Git(t, "worktree", "list", "--porcelain"), dir) {
-		t.Fatal("gc pruned while wk new held the lock")
+		t.Fatal("it pruned while wk new held the lock")
 	}
 	if err := held.Release(); err != nil {
 		t.Fatal(err)
@@ -463,7 +479,7 @@ func TestGCRemovesAWorktreeWhoseOnlyChangeTheBaseHolds(t *testing.T) {
 	f := testrepo.New(t)
 	e := idle(t, f)
 	dir := auditWorktree(t, f, "audit", "a finding\n")
-	j := expect(t, e, dir, Removable, "1 untracked file the base already holds is deleted with it")
+	j := expect(t, e, dir, Removable, "1 untracked file the base already holds is set aside with it")
 	if !j.DeleteBranch {
 		t.Fatal("the branch is an ancestor of main, so it must go with the worktree (BD-11)")
 	}
@@ -748,7 +764,7 @@ func TestGCApplyKeepsAHeldFileThatChangesBeforeRemoval(t *testing.T) {
 	}
 }
 
-func TestGCDeleteHeldDeletesNothingWhenOneFileChanged(t *testing.T) {
+func TestAHeldFileThatChangesDuringTheMovePutsTheWorktreeBack(t *testing.T) {
 	t.Parallel()
 	f := testrepo.New(t)
 	e := idle(t, f)
@@ -758,16 +774,15 @@ func TestGCDeleteHeldDeletesNothingWhenOneFileChanged(t *testing.T) {
 	f.Commit(t, "the lead commits two findings")
 	writeIn(t, dir, "docs/incomplete/audit/a.md", "a\n")
 	writeIn(t, dir, "docs/incomplete/audit/b.md", "b\n")
-	j := expect(t, e, dir, Removable, "2 untracked files the base already holds are deleted with it")
-	writeIn(t, dir, "docs/incomplete/audit/b.md", "b, edited\n")
-	var out bytes.Buffer
-	ok, err := e.deleteHeld(&out, j)
-	if ok || err != nil {
-		t.Fatalf("deleteHeld = %v, %v; want it to refuse\n%s", ok, err, out.String())
+	j := expect(t, e, dir, Removable, "2 untracked files the base already holds are set aside with it")
+	_, err := e.setAsideWorktree(j.Worktree, func(moved string) error {
+		writeIn(t, moved, "docs/incomplete/audit/b.md", "b, edited\n")
+		return e.refuseChangeSince(j, moved)
+	})
+	if !isRefusal(err) || !strings.Contains(err.Error(), "2 changed paths") {
+		t.Fatalf("err = %v; want the change named", err)
 	}
-	if !strings.Contains(out.String(), "docs/incomplete/audit/b.md changed after it was judged; nothing deleted") {
-		t.Fatalf("deleteHeld did not say why:\n%s", out.String())
-	}
+	assertUntouched(t, e, dir)
 	for rel, want := range map[string]string{"docs/incomplete/audit/a.md": "a\n", "docs/incomplete/audit/b.md": "b, edited\n"} {
 		if got := read(t, filepath.Join(dir, rel)); got != want {
 			t.Fatalf("%s = %q, want %q", rel, got, want)
@@ -788,7 +803,7 @@ func TestGCDryRunLeavesTheHeldFiles(t *testing.T) {
 	if got := read(t, filepath.Join(dir, finding)); got != "a finding\n" {
 		t.Fatalf("the dry run touched the held file: %q", got)
 	}
-	if !strings.Contains(out.String(), "1 untracked file the base already holds is deleted with it") || !strings.Contains(out.String(), "1 of 1 removable; dry run") {
+	if !strings.Contains(out.String(), "1 untracked file the base already holds is set aside with it") || !strings.Contains(out.String(), "1 of 1 removable; dry run") {
 		t.Fatalf("dry run output:\n%s", out.String())
 	}
 	var report bytes.Buffer
@@ -1205,7 +1220,7 @@ func write(t *testing.T, path, body string) {
 
 // `git worktree list` dies on a sibling whose commondir is still empty (git 2.56.0), and without the
 // list wk does not know which entries must stay. wk makes its own worktrees under the admin lock, so
-// only another program can leave such a sibling: both entries then stay, and the next pass clears one.
+// only another program can leave such a sibling: both entries then stay, and the next call clears one.
 func TestGCClearingAnEntryLeavesAHalfMadeSiblingAlone(t *testing.T) {
 	t.Parallel()
 	f := testrepo.New(t)
@@ -1224,8 +1239,10 @@ func TestGCClearingAnEntryLeavesAHalfMadeSiblingAlone(t *testing.T) {
 		t.Fatal("clearing an entry removed the half-made sibling")
 	}
 	finish()
-	apply(t, e)
+	if exists(entry) {
+		clearDead(t, e, dir)
+	}
 	if !exists(half) || exists(entry) {
-		t.Fatalf("after the next pass: sibling %v, entry %v; want only the sibling", exists(half), exists(entry))
+		t.Fatalf("after the next call: sibling %v, entry %v; want only the sibling", exists(half), exists(entry))
 	}
 }

@@ -37,6 +37,11 @@ func TestGCKeepsTheEntryThatHoldsTheOnlyCopyOfACommit(t *testing.T) {
 	}
 	expect(t, e, holder, Kept, "git branch <name> "+shortHash(head))
 	apply(t, e)
+	if err := e.RemoveDead(io.Discard, holder); err == nil {
+		t.Error("the entry of holder was cleared")
+	}
+	clearDead(t, e, saved)
+	clearDead(t, e, landed)
 	list := f.Git(t, "worktree", "list", "--porcelain")
 	if !strings.Contains(list, head) {
 		t.Error("nothing holds the commit now")
@@ -63,12 +68,13 @@ func TestGCLeavesNoLockOnAnEntryThatItKeeps(t *testing.T) {
 	}
 	f.Git(t, "worktree", "lock", "--reason", heldDuringPrune, holder)
 	apply(t, e)
+	clearDead(t, e, gone)
 	list := f.Git(t, "worktree", "list", "--porcelain")
 	if !strings.Contains(list, holder+"\n") || strings.Contains(list, gone+"\n") || strings.Contains(list, "locked") {
 		t.Fatalf("want only the entry of holder, without a lock:\n%s", list)
 	}
 	f.Git(t, "branch", "saved", head)
-	apply(t, e)
+	clearDead(t, e, holder)
 	if strings.Contains(f.Git(t, "worktree", "list", "--porcelain"), holder+"\n") {
 		t.Fatal("the entry stays after a branch saved its commit")
 	}
@@ -106,6 +112,7 @@ func TestGCClearsTheEntryOfAFolderWithoutItsGitFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	apply(t, e)
+	clearDead(t, e, dir)
 	assertStays(t, filepath.Join(dir, "notes.md"))
 	if strings.Contains(f.Git(t, "worktree", "list", "--porcelain"), dir+"\n") {
 		t.Fatal("the entry stays")

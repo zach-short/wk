@@ -2,6 +2,7 @@ package wk
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,7 +104,8 @@ func TestAStateDirectoryInsideTheWorktreeIsRefused(t *testing.T) {
 	}
 	for _, state := range states {
 		e.State = state
-		if _, err := e.setAsideAll(dir, []string{"build"}); err == nil {
+		w, _ := worktreeAt(e.Repo.Primary, dir)
+		if _, err := e.setAsideWorktree(w, func(string) error { return nil }); err == nil {
 			t.Fatalf("set aside into %s", state)
 		}
 		assertStays(t, filepath.Join(dir, "build/plan.md"))
@@ -113,24 +115,13 @@ func TestAStateDirectoryInsideTheWorktreeIsRefused(t *testing.T) {
 func finishedEntry(t *testing.T, e *Env, original string) setAsideFolder {
 	t.Helper()
 	writeIn(t, original, "o", "o\n")
-	f, err := e.setAside(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	marked, err := markRemovalFinished([]setAsideFolder{f})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return marked[0]
+	return oldEntry(t, e, original, true)
 }
 
 func TestOnlyAFinishedRemovalExpiresAndEveryEntryIsListed(t *testing.T) {
 	_, e, dir := ignoring(t)
 	writeIn(t, dir, "killed/build/k", "k\n")
-	killed, err := e.setAside(filepath.Join(dir, "killed/build"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	killed := oldEntry(t, e, filepath.Join(dir, "killed/build"), false)
 	done := finishedEntry(t, e, filepath.Join(dir, "done/build"))
 	bare := filepath.Join(e.State, "set-aside", "bare")
 	writeIn(t, bare, "file", "x\n")
@@ -138,22 +129,23 @@ func TestOnlyAFinishedRemovalExpiresAndEveryEntryIsListed(t *testing.T) {
 	if err := e.GC(&dry); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{killed.moved(), done.entry, done.deletionDate(), bare} {
+	for _, want := range []string{killed.moved(), done.entry, done.keptUntil(), bare} {
 		if !strings.Contains(dry.String(), want) {
 			t.Fatalf("dry run lacks %s:\n%s", want, dry.String())
 		}
 	}
 	e.clock = func() time.Time { return time.Now().Add(30 * 24 * time.Hour) }
-	output := apply(t, e)
+	var out bytes.Buffer
+	if err := e.DiscardExpired(&out); err != nil {
+		t.Fatal(err)
+	}
 	assertStays(t, filepath.Join(killed.moved(), "k"))
 	assertStays(t, filepath.Join(bare, "file"))
 	if _, err := os.Lstat(done.entry); !os.IsNotExist(err) {
 		t.Fatalf("the finished entry stays: %v", err)
 	}
-	for _, want := range []string{"deleted expired set-aside " + done.entry, killed.moved(), bare} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("output lacks %s:\n%s", want, output)
-		}
+	if err := e.DiscardSetAside(io.Discard, killed.id()); err == nil {
+		t.Fatal("an unfinished entry was deleted by name")
 	}
 }
 
