@@ -465,6 +465,10 @@ func (e *Env) removeOne(out io.Writer, w gitx.Worktree) (bool, error) {
 	}
 	defer func() { _ = lock.Release() }()
 	j, err := e.rejudge(w)
+	if isRefusal(err) {
+		e.printLine(out, "kept", w, err.Error())
+		return false, nil
+	}
 	if err != nil {
 		e.printLine(out, "kept", w, "the re-check failed: "+err.Error())
 		return false, err
@@ -536,7 +540,7 @@ func (e *Env) judgeAt(path string) (Judgment, error) {
 			return e.judge(s, w), nil
 		}
 	}
-	return Judgment{}, fmt.Errorf("%s is no longer a worktree", path)
+	return Judgment{}, refuse("%s is no longer a worktree", path)
 }
 
 func (e *Env) RemoveDead(out io.Writer, path string) error {
@@ -598,7 +602,7 @@ func (e *Env) rejudge(w gitx.Worktree) (Judgment, error) {
 			return e.judge(s, now), nil
 		}
 	}
-	return Judgment{}, fmt.Errorf("%s is no longer a worktree", w.Path)
+	return Judgment{}, refuse("%s is no longer a worktree", w.Path)
 }
 
 func (e *Env) unreadFailure(j Judgment) error {

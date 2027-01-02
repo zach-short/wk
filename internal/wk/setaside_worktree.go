@@ -42,7 +42,7 @@ func (e *Env) setAsideWorktree(w gitx.Worktree, recheck func(moved string) error
 	if inside {
 		return setAsideFolder{}, fmt.Errorf("the state directory %s is inside the worktree, so it cannot be set aside", e.State)
 	}
-	if err := e.refuseInnerWorktree(w.Path); err != nil {
+	if err := e.refuseUnmovable(w); err != nil {
 		return setAsideFolder{}, err
 	}
 	f, err := e.newEntry(setAsideRecord{Worktree: filepath.Clean(w.Path), Head: w.Head, Branch: w.Branch})
@@ -54,7 +54,7 @@ func (e *Env) setAsideWorktree(w gitx.Worktree, recheck func(moved string) error
 	}
 	err = e.moveWorktree(w.Path, f.moved())
 	if err == nil {
-		err = e.refuseInnerWorktree(w.Path)
+		err = e.refuseInnerWorktrees(w.Path, f.moved())
 	}
 	if err == nil {
 		err = recheck(f.moved())
@@ -98,12 +98,38 @@ func (e *Env) moveWorktree(from, to string) error {
 		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 			return err
 		}
-		_, err := gitx.Run(e.Repo.Primary, "worktree", "move", "--force", "--force", from, to)
-		return err
+		if _, err := gitx.Run(e.Repo.Primary, "worktree", "move", "--force", "--force", from, to); err != nil {
+			return err
+		}
+		return e.undoNestedMove(from, to)
 	})
 }
 
+// undoNestedMove moves the worktree back when a folder appeared at the target after the check,
+// because git then moves the worktree into that folder.
+func (e *Env) undoNestedMove(from, to string) error {
+	nested := filepath.Join(to, filepath.Base(from))
+	list, err := e.reads().Worktrees(e.Repo.Primary)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(list, func(w gitx.Worktree) bool { return physical(w.Path) == physical(nested) }) {
+		return nil
+	}
+	if _, err := gitx.Run(e.Repo.Primary, "worktree", "move", "--force", "--force", nested, from); err != nil {
+		return fmt.Errorf("a folder appeared at %s, and the worktree is in it now: %w", printable(to), err)
+	}
+	return errExists
+}
+
 func (e *Env) settle(f *setAsideFolder) error {
+	w, found, err := e.lockedFor(*f)
+	if err != nil {
+		return err
+	}
+	if !found || w.Head != f.record.Head || w.Branch != f.record.Branch {
+		return refuse("its HEAD moved during the removal")
+	}
 	named, err := e.unlimitedReads().NamedCommits(f.moved())
 	if err != nil {
 		return fmt.Errorf("its history could not be read: %w", err)
@@ -116,8 +142,12 @@ func (e *Env) settle(f *setAsideFolder) error {
 			return refuse("its HEAD moved during the removal")
 		}
 	}
+	digest, err := e.privateDigest(f.moved())
+	if err != nil {
+		return fmt.Errorf("its private git data could not be read: %w", err)
+	}
 	// The time of this file is from the same clock as the times of the files in the worktree.
-	if err := os.WriteFile(filepath.Join(f.entry, setAsideSettledName), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.entry, setAsideSettledName), []byte(digest+"\n"), 0o644); err != nil {
 		return err
 	}
 	finished := *f
@@ -201,6 +231,12 @@ func (e *Env) putWorktreeBack(f setAsideFolder) error {
 		if isMoved {
 			return errors.New("git does not list it after the move")
 		}
+		if err := e.restoreBranch(f); err != nil && !isRefusal(err) {
+			return err
+		}
+		if err := e.dropPinsNamedBy(f, ""); err != nil {
+			return err
+		}
 		return dropEntry(f.entry)
 	}
 	if err := e.reattachBranch(f, w); err != nil {
@@ -216,13 +252,17 @@ func (e *Env) putWorktreeBack(f setAsideFolder) error {
 }
 
 // reconnect repairs the path git has for a moved worktree when the process stopped between the
-// rename and git's own record of it.
+// rename and git's own record of it. Git lists no worktree whose record it had only begun to write.
 func (e *Env) reconnect(f setAsideFolder) error {
 	w, found, err := e.lockedFor(f)
-	if err != nil || !found {
+	if err != nil {
 		return err
 	}
-	if ok, err := present(w.Path); err != nil || ok {
+	if found {
+		if ok, err := present(w.Path); err != nil || ok {
+			return err
+		}
+	} else if known, err := e.hasPrivateDir(f); err != nil || !known {
 		return err
 	}
 	for _, p := range []string{f.moved(), f.record.Worktree} {
@@ -234,6 +274,19 @@ func (e *Env) reconnect(f setAsideFolder) error {
 		}
 	}
 	return errors.New("git lists it, but its folder is not at either path")
+}
+
+func (e *Env) hasPrivateDir(f setAsideFolder) (bool, error) {
+	dirs, err := e.gitDirs()
+	if err != nil {
+		return false, err
+	}
+	for _, dir := range dirs[1:] {
+		if locked, err := hasLine(filepath.Join(dir, "locked"), f.lockReason()); err != nil || locked {
+			return locked, err
+		}
+	}
+	return false, nil
 }
 
 func (e *Env) lockedFor(f setAsideFolder) (gitx.Worktree, bool, error) {
@@ -251,7 +304,7 @@ func (e *Env) lockedFor(f setAsideFolder) (gitx.Worktree, bool, error) {
 // reattachBranch leaves HEAD detached when the branch is not as it was, because the worktree would
 // otherwise show the difference as its own changes.
 func (e *Env) reattachBranch(f setAsideFolder, w gitx.Worktree) error {
-	if f.record.Branch == "" || w.Branch == f.record.Branch {
+	if f.record.Branch == "" || w.Branch != "" {
 		return nil
 	}
 	if w.Head != f.record.Head {
@@ -262,7 +315,11 @@ func (e *Env) reattachBranch(f setAsideFolder, w gitx.Worktree) error {
 		return err
 	}
 	ref := "refs/heads/" + f.record.Branch
-	holder, err := e.branchHolder(f.record.Branch)
+	own, err := e.reads().GitDir(w.Path)
+	if err != nil {
+		return err
+	}
+	holder, err := e.branchHolder(f.record.Branch, own)
 	if err != nil {
 		return err
 	}

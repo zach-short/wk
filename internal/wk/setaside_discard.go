@@ -90,7 +90,9 @@ func (e *Env) discard(out io.Writer, f setAsideFolder, holds []string) error {
 func (e *Env) withdrawEntry(f setAsideFolder) (setAsideFolder, error) {
 	withdrawn := f
 	withdrawn.entry = filepath.Join(e.setAsideDir(), deletingPrefix+f.id())
-	if err := renameExclusive(f.entry, withdrawn.entry); err != nil {
+	if f.entry == withdrawn.entry {
+		f.entry = filepath.Join(e.setAsideDir(), f.id())
+	} else if err := renameExclusive(f.entry, withdrawn.entry); err != nil {
 		return f, err
 	}
 	err := refuseOpenFiles(withdrawn.entry)
@@ -120,6 +122,9 @@ func (e *Env) refuseLateChange(f setAsideFolder) error {
 		return nil
 	}
 	if err := e.refuseLateCommit(f); err != nil {
+		return err
+	}
+	if err := e.refuseLatePrivateChange(f); err != nil {
 		return err
 	}
 	settled, err := os.Lstat(filepath.Join(f.entry, setAsideSettledName))
@@ -177,13 +182,13 @@ func (e *Env) commitsBaseLacks(f setAsideFolder) ([]string, error) {
 
 // onlyCopies says what a deletion of the entry would lose for good.
 func (e *Env) onlyCopies(f setAsideFolder) ([]string, error) {
-	pins, err := e.pinned(f)
+	commits, err := e.keptCommits(f)
 	if err != nil {
 		return nil, err
 	}
 	var holds []string
-	if len(pins) > 0 {
-		holds = append(holds, count(len(pins), "commit", "commits")+" that "+e.Cfg.Workspace.Base+" does not hold, such as "+shortHash(pins[0]))
+	if len(commits) > 0 {
+		holds = append(holds, count(len(commits), "commit", "commits")+" that "+e.Cfg.Workspace.Base+" does not hold, such as "+shortHash(commits[0]))
 	}
 	if !f.holdsWorktree() && !f.holdsFolder() {
 		return holds, nil
@@ -212,8 +217,68 @@ func (e *Env) onlyCopies(f setAsideFolder) ([]string, error) {
 	if len(ignored.holds) > 0 {
 		holds = append(holds, "ignored files such as "+printable(ignored.holds[0]))
 	}
+	if len(ignored.unsureFolders) > 0 {
+		holds = append(holds, "a folder that may be more than a cache, "+printable(ignored.unsureFolders[0]))
+	}
+	copies, err := e.copiesMainLacks(f.moved())
+	if err != nil {
+		return nil, err
+	}
+	if len(copies) > 0 {
+		holds = append(holds, "a copied file that the main checkout no longer has, "+printable(copies[0]))
+	}
 	private, err := privateState(e.git, f.moved())
-	return append(holds, private...), err
+	if err != nil {
+		return nil, err
+	}
+	files, err := privateFiles(e.git, f.moved())
+	if err != nil {
+		return nil, err
+	}
+	// Each commit leaves its message there, so that file alone says nothing.
+	files = slices.DeleteFunc(files, func(name string) bool { return name == commitMessageName })
+	if len(files) > 0 {
+		private = append(private, "its git directory has "+printable(files[0])+", which git does not know")
+	}
+	return append(holds, private...), nil
+}
+
+// keptCommits lists the commits of the entry that the base does not hold now. The base can lose a
+// commit that it held at the removal, when someone undoes a merge.
+func (e *Env) keptCommits(f setAsideFolder) ([]string, error) {
+	pins, err := e.pinned(f)
+	if err != nil {
+		return nil, err
+	}
+	var held []string
+	for _, commit := range []string{f.record.Head, f.record.BranchTip} {
+		if commit != "" {
+			held = append(held, commit)
+		}
+	}
+	dropped, err := e.unlimitedReads().NotIn(e.Repo.Primary, held, "refs/heads/"+e.Cfg.Workspace.Base)
+	commits := append(pins, dropped...)
+	slices.Sort(commits)
+	return slices.Compact(commits), err
+}
+
+func (e *Env) copiesMainLacks(wt string) ([]string, error) {
+	var lacking []string
+	for rel := range readCopiedVia(e.git, wt) {
+		if there, err := present(filepath.Join(wt, filepath.FromSlash(rel))); err != nil {
+			return nil, err
+		} else if !there {
+			continue
+		}
+		switch there, err := present(e.inPrimary(rel)); {
+		case err != nil:
+			return nil, err
+		case !there:
+			lacking = append(lacking, rel)
+		}
+	}
+	slices.Sort(lacking)
+	return lacking, nil
 }
 
 // repositoriesIn lists the folders below dir that hold a git repository, also in folders that git

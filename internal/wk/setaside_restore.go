@@ -90,11 +90,19 @@ func (e *Env) restoreWorktree(f setAsideFolder) error {
 			return errors.Join(err, errors.New("something is at its original path"))
 		}
 	}
+	before := f
 	f.record.RemovalFinished = false
 	if err := writeSetAsideRecord(f); err != nil {
 		return err
 	}
-	return e.putWorktreeBack(f)
+	err := e.putWorktreeBack(f)
+	if err == nil {
+		return nil
+	}
+	if unmoved, unread := present(f.moved()); unread != nil || !unmoved {
+		return errors.Join(err, unread)
+	}
+	return errors.Join(err, writeSetAsideRecord(before))
 }
 
 // entryNamed compares name with the directory's own list, so no spelling of a path can match.
@@ -126,13 +134,30 @@ func (e *Env) restorable(entry string) (setAsideFolder, error) {
 		}
 		return f, e.refuseRestoreTarget(f.record.Original)
 	case f.holdsWorktree():
-		return f, e.refuseRestoreTarget(f.record.Worktree)
+		if err := e.refuseRestoreTarget(f.record.Worktree); err != nil {
+			return f, err
+		}
+		return f, e.refuseRestoreBeforeOuter(f)
 	}
 	retired, err := e.isRetired(f)
 	if err == nil && !retired {
 		err = fmt.Errorf("its branch %s has no kept commit", f.record.Branch)
 	}
 	return f, err
+}
+
+// refuseRestoreBeforeOuter waits for the worktree that f was in, because the folders that the
+// restore of f makes would take its path.
+func (e *Env) refuseRestoreBeforeOuter(f setAsideFolder) error {
+	return e.eachSetAside(func(_ string, other setAsideFolder, unreadable error) error {
+		if unreadable == nil && other.holdsWorktree() && other.record.Worktree != f.record.Worktree && isBelow(f.record.Worktree, other.record.Worktree) {
+			if back, err := present(other.record.Worktree); err != nil || back {
+				return err
+			}
+			return fmt.Errorf("it was in %s, which is set aside too; wk gc restore %s comes first", printable(other.record.Worktree), other.id())
+		}
+		return nil
+	})
 }
 
 // refuseRestoreTarget does not require the path to be in a worktree: the worktree is usually

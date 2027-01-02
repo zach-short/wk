@@ -112,7 +112,7 @@ func (r *Reader) rootRefs(dir, gitDir string) (map[string]string, error) {
 			refs[entry.Name()] = object
 		}
 	}
-	if found, err := present(filepath.Join(gitDir, "reftable")); err != nil || !found {
+	if reftable, err := usesReftable(gitDir); err != nil || !reftable {
 		return refs, err
 	}
 	out, err := r.Run(dir, "for-each-ref", "--include-root-refs", "--format=%(refname) %(objectname)")
@@ -168,6 +168,32 @@ func (r *Reader) UnfinishedOperation(dir string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// Git and its own graphical tools write these names at the top of a worktree's git directory.
+var gitFilePatterns = []string{
+	"HEAD", "*_HEAD", "AUTO_MERGE", "MERGE_*", "SQUASH_MSG", "GITGUI_*", "BISECT_*", "commondir", "config.worktree", "gitdir", "gitk.cache", "index", "locked",
+	"sharedindex.*", "fsmonitor--daemon*", "info", "logs", "modules", "refs", "reftable", "rebase-apply", "rebase-merge", "sequencer",
+}
+
+// PrivateFiles lists what a program or a person left in the git directory of the worktree dir. A
+// draft of a commit message is one, because git keeps the draft of a commit that was not made.
+func (r *Reader) PrivateFiles(dir string) ([]string, error) {
+	gitDir, err := r.GitDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(gitDir)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if !slices.ContainsFunc(gitFilePatterns, func(pattern string) bool { ok, _ := path.Match(pattern, entry.Name()); return ok }) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
 }
 
 // NestedRepositories lists the folders of tracked files in dir that hold a git repository of

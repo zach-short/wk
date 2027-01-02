@@ -2,6 +2,10 @@ package wk
 
 import (
 	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/zach-short/wk/internal/flock"
 )
@@ -21,6 +25,10 @@ func (e *Env) lockRemovals() (*flock.Lock, error) {
 // entry that it cannot repair stays, and nothing deletes it.
 func (e *Env) recoverStopped() {
 	err := e.eachSetAside(func(entry string, f setAsideFolder, unreadable error) error {
+		if errors.Is(unreadable, fs.ErrNotExist) {
+			dropBareEntry(entry)
+			return nil
+		}
 		if unreadable != nil || f.record.RemovalFinished && !f.record.Deleting {
 			return nil
 		}
@@ -32,6 +40,16 @@ func (e *Env) recoverStopped() {
 	if err := errors.Join(err, e.healBranches()); err != nil {
 		e.say("the set-aside entries could not all be checked: %v", err)
 	}
+}
+
+// dropBareEntry clears the folder of a removal that was killed before it wrote its record. Anything
+// else in the folder keeps it. An older wk takes no lock for a new entry, so a recent one stays.
+func dropBareEntry(entry string) {
+	if info, err := os.Lstat(entry); err != nil || time.Since(info.ModTime()) < gitLockLife {
+		return
+	}
+	_ = os.Remove(filepath.Join(entry, setAsideRecordName+".tmp"))
+	_ = os.Remove(entry)
 }
 
 func (e *Env) recoverEntry(f setAsideFolder) error {

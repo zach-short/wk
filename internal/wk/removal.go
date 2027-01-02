@@ -257,10 +257,24 @@ func (e *Env) removeOwnWorktree(wt string, refuseHead func(head string) error) e
 		return err
 	}
 	if err := e.refuseOwnDeletion(f, check); err != nil {
-		e.say("%s: %v", f.notice(), err)
+		e.keepOwnEntry(f, err)
 		return nil
 	}
-	return e.discard(io.Discard, f, nil)
+	err = e.discard(io.Discard, f, nil)
+	if isRefusal(err) {
+		e.keepOwnEntry(f, err)
+		return nil
+	}
+	return err
+}
+
+// keepOwnEntry pins the commits again, because the reason can be one that came after the first pins.
+func (e *Env) keepOwnEntry(f setAsideFolder, reason error) {
+	named, err := e.unlimitedReads().NamedCommits(f.moved())
+	if err == nil {
+		err = e.pin(f, named)
+	}
+	e.say("%s: %v", f.notice(), errors.Join(reason, err))
 }
 
 // refuseOwnDeletion runs check again after the entry is settled. An earlier write is found here, and
@@ -279,6 +293,20 @@ func (e *Env) refuseOwnDeletion(f setAsideFolder, check func(at string) error) e
 	}
 	if len(unnamed) > 0 {
 		return refuse("only its log names commit %s", shortHash(unnamed[0]))
+	}
+	copies, err := e.copiesMainLacks(f.moved())
+	if err != nil {
+		return err
+	}
+	if len(copies) > 0 {
+		return refuse("the main checkout no longer has %s", printable(copies[0]))
+	}
+	files, err := privateFiles(e.git, f.moved())
+	if err != nil {
+		return err
+	}
+	if len(files) > 0 {
+		return refuse("its git directory has %s, which git does not need", printable(files[0]))
 	}
 	more, err := e.mayHoldMoreThanCaches(f.moved())
 	if err == nil && more {

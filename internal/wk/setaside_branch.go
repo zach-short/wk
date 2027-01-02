@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zach-short/wk/internal/gitx"
 )
@@ -22,6 +23,9 @@ const gitLockLife = time.Hour
 // the worktrees are read while git holds it and again after it, and a branch that a checkout took in
 // between comes back. The commits that only its log names stay pinned.
 func (e *Env) retireBranch(f setAsideFolder, branch string) (setAsideFolder, error) {
+	if err := e.refuseAlias(branch); err != nil {
+		return f, err
+	}
 	ref := "refs/heads/" + branch
 	tip, err := e.reads().Commit(e.Repo.Primary, ref)
 	if err != nil {
@@ -71,6 +75,11 @@ func (e *Env) recordBranch(f *setAsideFolder) error {
 	if f.record.Settings, err = e.branchSettings(branch); err != nil {
 		return err
 	}
+	for _, s := range f.record.Settings {
+		if !utf8.ValidString(s.Name + s.Value) {
+			return refuse("its setting %s is not UTF-8, which the record of an entry cannot hold", printable(s.Name))
+		}
+	}
 	return writeSetAsideRecord(*f)
 }
 
@@ -87,7 +96,10 @@ func (e *Env) branchSettings(branch string) ([]gitSetting, error) {
 	}
 	var settings []gitSetting
 	for _, item := range strings.Split(out, "\x00") {
-		name, value, _ := strings.Cut(item, "\n")
+		name, value, hasValue := strings.Cut(item, "\n")
+		if !hasValue {
+			value = "true" // git reads a name without a value as this
+		}
 		if key, ok := strings.CutPrefix(name, "branch."+branch+"."); ok && !strings.Contains(key, ".") {
 			settings = append(settings, gitSetting{Name: name, Value: value})
 		}
@@ -123,6 +135,9 @@ func (e *Env) restoreBranch(f setAsideFolder) error {
 		if now != tip {
 			return refuse("branch %s has commit %s now, and it had %s; git branch <name> %s makes it under another name", branch, shortHash(now), shortHash(tip), shortHash(tip))
 		}
+		if err := e.putBranchSettingsBack(f); err != nil {
+			return err
+		}
 		return gitx.UpdateRefs(e.Repo.Primary, []string{"delete " + f.tipRef() + " " + tip}, nil)
 	}
 	// The transaction is last: until it is done, a restore that stopped starts again from here.
@@ -157,6 +172,7 @@ func (e *Env) putBranchLogBack(f setAsideFolder) error {
 	return os.Rename(whole, path)
 }
 
+// putBranchSettingsBack leaves a setting that the branch has now with a value of its own.
 func (e *Env) putBranchSettingsBack(f setAsideFolder) error {
 	now, err := e.branchSettings(f.record.Branch)
 	if err != nil {
@@ -164,6 +180,11 @@ func (e *Env) putBranchSettingsBack(f setAsideFolder) error {
 	}
 	for _, s := range f.record.Settings {
 		if slices.Contains(now, s) {
+			continue
+		}
+		isNew := func(other gitSetting) bool { return other.Name == s.Name && !slices.Contains(f.record.Settings, other) }
+		if slices.ContainsFunc(now, isNew) {
+			e.say("%s has a new value; it had %s", s.Name, printable(s.Value))
 			continue
 		}
 		err := e.underAdminLock(func() error {
@@ -178,7 +199,7 @@ func (e *Env) putBranchSettingsBack(f setAsideFolder) error {
 }
 
 func (e *Env) refuseBranchUse(branch string) error {
-	holder, err := e.branchHolder(branch)
+	holder, err := e.branchHolder(branch, "")
 	if err == nil && holder == "" {
 		holder, err = e.runningCheckout()
 	}
@@ -193,8 +214,8 @@ func (e *Env) refuseBranchUse(branch string) error {
 
 // branchHolder says which worktree has the branch checked out, or has it in a rebase or a bisect,
 // where HEAD is detached. It reads the files of each worktree as well as git's list, because git
-// fails to list a worktree that is half made.
-func (e *Env) branchHolder(branch string) (string, error) {
+// fails to list a worktree that is half made. It leaves out the worktree with the git directory except.
+func (e *Env) branchHolder(branch, except string) (string, error) {
 	list, err := e.reads().Worktrees(e.Repo.Primary)
 	if err != nil {
 		return "", err
@@ -210,6 +231,9 @@ func (e *Env) branchHolder(branch string) (string, error) {
 	}
 	ref := "refs/heads/" + branch
 	for _, dir := range dirs {
+		if physical(dir) == physical(except) {
+			continue
+		}
 		for file, text := range map[string]string{
 			"HEAD": "ref: " + ref, "rebase-merge/head-name": ref, "rebase-apply/head-name": ref, "rebase-merge/update-refs": ref, "BISECT_START": branch,
 		} {

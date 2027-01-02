@@ -110,6 +110,14 @@ func (e *Env) entryHolds(s survey, w gitx.Worktree) ([]string, error) {
 	if operation != "" {
 		holds = append(holds, "an unfinished "+operation)
 	}
+	files, err := privateFiles(e.git, dir)
+	if err != nil {
+		return nil, err
+	}
+	files = slices.DeleteFunc(files, func(name string) bool { return name == commitMessageName })
+	if len(files) > 0 {
+		holds = append(holds, "a file that git does not know, "+printable(files[0]))
+	}
 	named, err := e.git.NamedCommits(dir)
 	if err != nil {
 		return nil, err

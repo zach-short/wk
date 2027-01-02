@@ -109,6 +109,10 @@ func (e *Env) judgeBranchFromReads(s branchSurvey, b string) BranchJudgment {
 		j.Reason = "no worktree has it; " + e.unheld(ref, s.base)
 		return j
 	}
+	if err := e.refuseAlias(b); err != nil {
+		j.Reason = err.Error()
+		return j
+	}
 	moved, err := refMoved(e.git, e.Repo.Primary, ref)
 	switch {
 	case err != nil:

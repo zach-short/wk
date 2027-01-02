@@ -688,7 +688,7 @@ Some work does not show in `git status`. gc keeps a worktree, and `wk pool fill`
 - a setting in its own `config.worktree`, other than those of a sparse checkout
 - a git repository inside a folder of tracked files
 
-The `WorktreeRemove` hook makes the same checks, except the one for an unfinished operation, because `git status` shows it. Other data does not keep the worktree, but moves with it: a repository inside a cache folder, a file that a program left in the worktree's private git directory, and a draft commit message. wk gives a reference under `refs/wk/retired/<entry>/` to each commit that only a log, `ORIG_HEAD` or `FETCH_HEAD` names and the base does not hold, so git does not drop it.
+The `WorktreeRemove` hook makes the same checks, except the one for an unfinished operation, because `git status` shows it. Other data does not keep the worktree, but moves with it: a repository inside a cache folder, a file that a program left in the worktree's private git directory, and a draft commit message. wk gives a reference under `refs/wk/retired/<entry>/` to each commit that only a log, `ORIG_HEAD` or `FETCH_HEAD` names and the base does not hold, so git does not drop it. A log entry names two commits, the old value and the new one, and both count. In a repository with the reftable format git does not say which log names an old value, so there the commits of all logs count, and wk keeps more than it must.
 
 A check before a removal cannot see a write that comes after it, so a removal deletes nothing. `wk gc --apply`, the removal button of `wk viz` and the `WorktreeRemove` hook do these steps:
 
@@ -698,9 +698,16 @@ A check before a removal cannot see a write that comes after it, so a removal de
 4. They detach its `HEAD`, so its branch is free. The worktree stays registered and locked, so its index, log, references and settings stay as they are.
 5. They delete the branch only when the base holds it, in one transaction that keeps its tip under `refs/wk/retired/<entry>/`. The entry also keeps the branch's log and its settings. wk keeps a branch when a worktree uses it or a git command that may check it out is running, and makes it again when a checkout took it during the transaction.
 
-If wk is killed at any step, the next wk command that removes, restores or claims puts the worktree back. If the rename fails, for example because `~/.wk` is on a different volume from the worktree, the worktree stays. It also stays when the state directory or another worktree of the repository is inside it, and when its repository has submodules, because git does not move such a worktree.
+If wk is killed at any step, the next wk command that removes, restores or claims puts the worktree back. If the rename fails, for example because `~/.wk` is on a different volume from the worktree, the worktree stays. It also stays when its repository has submodules, because git does not move such a worktree, and when:
 
-`wk pool fill` and the landing worker (for an interrupted gate trial) move their own worktree in the same way, check it there, and then delete it. They keep the entry when it has a folder that may be more than a cache, or a repository of its own. An interrupted gate trial that fails the tests of a pool slot's removal is kept, and the worker says why; its HEAD may be any commit the base holds.
+- the state directory, another worktree of the repository, or a worktree of another repository is inside it;
+- its path is a symbolic link, because git would move only the link;
+- its `.git` file has a relative path and the repository does not have `extensions.relativeWorktrees`;
+- its path or branch is not UTF-8, which the record of an entry cannot hold.
+
+A branch stays when it is a symbolic reference to another branch or the target of one, and when one of its settings is not UTF-8.
+
+`wk pool fill` and the landing worker (for an interrupted gate trial) move their own worktree in the same way, check it there, and then delete it. They keep the entry when it has a folder that may be more than a cache, a repository of its own, a file in its private git directory that neither git nor wk wrote, a commit that no branch or tag holds, or a copied file, such as `.env`, that the main checkout no longer has. An interrupted gate trial that fails the tests of a pool slot's removal is kept, and the worker says why; its HEAD may be any commit the base holds.
 
 `wk gc set-aside` lists the repository's entries, one line each: the entry name, the state, the last day of its 14 days, and the original path or the branch. The states are `finished`, `expired` (older than 14 days), `unfinished` (the removal stopped), `missing` (the folder is no longer in the entry) and `unreadable` (the record cannot be used; the line gives the reason in place of the path). No pass deletes an entry, also not an expired one.
 
@@ -708,13 +715,13 @@ If wk is killed at any step, the next wk command that removes, restores or claim
 wk gc restore <entry>
 ```
 
-This moves one entry back to its original path, and makes the parent directories when they are gone. `<entry>` is a name from the list, not a path. A worktree comes back on its branch, at the same commit, with its index, ignored files and private git data; a deleted branch comes back with its tip, log and settings. git adds lines to the logs for these steps. It takes the removal lock, so no removal runs at the same time. It restores an unfinished entry too. It never overwrites: when anything is at the original path, a symbolic link or an empty directory included, it refuses. When the branch name has another commit now, or another worktree uses it, the worktree comes back detached at its old commit. It also refuses an original path inside a git directory, also when a symbolic link or another letter case such as `.GIT` leads there, or inside `~/.wk/<repo>`. When a restore fails, the entry stays.
+This moves one entry back to its original path, and makes the parent directories when they are gone. `<entry>` is a name from the list, not a path. A worktree comes back on its branch, at the same commit, with its index, ignored files and private git data; a deleted branch comes back with its tip, log and settings. git adds lines to the logs for these steps. It takes the removal lock, so no removal runs at the same time. It restores an unfinished entry too. It never overwrites: when anything is at the original path, a symbolic link or an empty directory included, it refuses. When the branch name has another commit now, or another worktree uses it, the worktree comes back detached at its old commit. It also refuses an original path inside a git directory, also when a symbolic link or another letter case such as `.GIT` leads there, or inside `~/.wk/<repo>`. A setting that the branch has now with a new value stays as it is, and wk says the old value. A worktree that was inside another one comes back after it. When a restore fails, the entry stays.
 
 ```bash
 wk gc discard <entry>
 ```
 
-This deletes one entry for good, with its branch and commits. `wk gc discard --expired` deletes each entry older than 14 days, except one that holds the only copy of something: a commit the base does not hold, a changed path, an ignored file, private git data or a nested repository. It names those, and each needs its own command. Both refuse an entry that a process uses, that changed after it was set aside, or whose removal did not finish. Entries of wk 0.8.0 and older hold one cache folder each. They follow the same rules, and no longer expire by themselves.
+This deletes one entry for good, with its branch and commits. `wk gc discard --expired` deletes each entry older than 14 days, except one that holds the only copy of something: a commit the base does not hold now, a changed path, an ignored file, a folder that may be more than a cache, such as `build`, a copied file that the main checkout no longer has, private git data or a nested repository. It names those, and each needs its own command. Both refuse an entry that a process uses, that changed after it was set aside, or whose removal did not finish. Entries of wk 0.8.0 and older hold one cache folder each. They follow the same rules, and no longer expire by themselves.
 
 Subagent worktrees, named `agent-a` and 16 hex digits as Claude Code names them, follow two other windows. One that carries the stop marker is removable when it is clean and has been quiet for `gc.stopped_quiet_minutes` (15), whether or not the base holds its commits, because its branch stays. A later pass sets that branch aside once the base holds it. One without the marker waits `gc.unmarked_agent_quiet_hours` (24), because a running subagent leaves no process in its worktree between tool calls.
 
