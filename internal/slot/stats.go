@@ -29,6 +29,7 @@ type ClassStats struct {
 	Failed    int            `json:"failed"`
 	Wait      Distribution   `json:"wait"`
 	Run       Distribution   `json:"run"`
+	CPU       CPUStats       `json:"cpu"`
 	Overlap   Overlap        `json:"overlap"`
 	LongWaits LongWaits      `json:"long_waits"`
 	Commands  []CommandStats `json:"commands"`

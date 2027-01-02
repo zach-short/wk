@@ -61,8 +61,9 @@ const usage = `usage:
   wk hook worktree-create|worktree-remove|subagent-stop|pre-tool-use < <Claude Code hook input>
   wk hook pre-tool-use codex|gemini < <that agent's hook input>
   wk hook lease --repo <absolute main checkout> < <Claude Code hook input>
-  wk run [--slot <class>] [--disk <MB>] [--scratch] [--keep] [--trim <path>]... [--receipt <file>] -- <command> [args...]
+  wk run [--slot <class>] [--disk <MB>] [--scratch] [--reap] [--keep] [--trim <path>]... [--receipt <file>] -- <command> [args...]
   wk slots [--json]
+  wk stop [--any-checkout] <pid>
   wk disk [--json]
   wk disk plan [--json] [<dir>...]
   wk disk apply <plan> [--only <n>[,<n>]...]
@@ -173,15 +174,23 @@ only while leases.enabled is true.
 wk run runs the command after -- with its input, output, signals and exit status unchanged.
 With --slot it first takes a place of that class from $WK_HOME/machine.toml, waiting in
 arrival order while every place is held; without that file, or on any failure of its own, it
-runs the command unslotted with one line on stderr. Each --trim path, relative to the git top
+runs the command unslotted with one line on stderr. A cancelled run ends what its command started
+and did not stop, except a process that opened a session of its own. --reap ends them after any
+run, those with their own session too. Without --reap, wk run names what still runs. A program of
+macOS itself that lost its parent at once can be missed. Each --trim path, relative to the git top
 level, is removed after the command ends, except with --keep and in the main checkout, the
 template or a pool slot. A gate whose slots-file entry sets cache = true is skipped with exit 0
 when it already passed on the same tree; WK_RUN_NO_CACHE=1 runs it anyway.
 With $WK_HOME/disk.toml, wk run also claims disk space before the command starts, and waits while
 the volume cannot hold every claim above floor_mb. --disk names the size in MB instead of the
-class's reserve_mb. --scratch gives the command the [scratch] volume as WK_SCRATCH, and exits 75
-without starting it when that volume is not mounted. --receipt writes one JSON object to <file>
-when the run ends, with class, held, started, cached, wait_seconds, run_seconds, exit and signal.
+class's reserve_mb. With $WK_HOME/cpu.conf, it also waits while one more run would take the busy cores of
+the machine past max_busy_cores or the kernel reports memory pressure, and starts the command at
+the niceness that file names.
+--scratch gives the command the [scratch] volume as WK_SCRATCH, and exits 75
+without starting it when that volume is not mounted, or is mounted but a test write on it fails
+or does not end. --receipt writes one JSON object to <file> when the run ends, with class, held,
+started, cached, wait_seconds, run_seconds, exit, signal, cpu_seconds, max_rss_mb,
+processes_ended and processes_left.
 A regular file already there is removed when the run begins.
 
 wk disk prints the free space, the claims on it and whether a new job would start. wk disk plan
@@ -194,11 +203,17 @@ not. wk disk hold claims space for a process that wk did not start, until that p
 wk disk drop is called. wk disk size prints a folder's logical, allocated and private bytes, and
 wk disk volume prints the value for scratch.volume_uuid.
 
+wk stop ends one run that holds a place or waits for one, named by the pid wk slots shows. It
+refuses a run of another checkout without --any-checkout. When the wk run itself is gone and its
+command still runs, wk stop ends the command and what it started.
+
 wk slots lists each class's places, waiters and last runs, and the last day of missed.log and
-errors.log; --json prints the same as one JSON document.
+errors.log; --json prints the same as one JSON document, and says for each class whether a new
+run would start now and which rule holds it back (new_run).
 wk stats reports from wk's own logs how the places and the warm creates performed between two
 local dates, both included (every date by default): per class and per command, the runs, nonzero
-exits, wait and run times; how the waits overlapped; the waits over 10 minutes and the commands
+exits, wait and run times, and CPU hours and mean cores where the log has them;
+how the waits overlapped; the waits over 10 minutes and the commands
 that held the places during them; commands issued again in the same directory within 10 minutes
 of the last one ending; missed.log by reason and the hook's deadline misses in errors.log; and
 each repository's warm creates in hook.log, from a pool slot or the template as the warm line
@@ -290,6 +305,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runHooks(home, repoDir, rest[1], stdout, stderr)
 	case rest[0] == "slots":
 		return runSlots(home, rest[1:], stdout, stderr)
+	case rest[0] == "stop":
+		return runStop(home, rest[1:], stdout, stderr)
 	case rest[0] == "stats":
 		return runStats(home, rest[1:], stdout, stderr)
 	case len(rest) == 2 && rest[0] == "status" && rest[1] == "--json":
@@ -539,6 +556,7 @@ type runArgs struct {
 	diskMB  int
 	receipt string
 	scratch bool
+	reap    bool
 	keep    bool
 	trim    []string
 	argv    []string
@@ -557,7 +575,7 @@ func runSlot(home string, args []string, stderr io.Writer) int {
 		return fail(stderr, err, exitError)
 	}
 	opts := slot.RunOptions{
-		Class: ra.class, DiskMB: ra.diskMB, Scratch: ra.scratch, Trim: ra.trim, Keep: ra.keep, Receipt: ra.receipt, Dir: dir, Home: home,
+		Class: ra.class, DiskMB: ra.diskMB, Scratch: ra.scratch, Reap: ra.reap, Trim: ra.trim, Keep: ra.keep, Receipt: ra.receipt, Dir: dir, Home: home,
 		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Env: os.Environ(),
 	}
 	opts.TrimAllowed = len(ra.trim) > 0 && !ra.keep && wk.TrimAllowed(home, dir)
@@ -575,6 +593,8 @@ func parseRun(args []string) (runArgs, error) {
 			ra.keep = true
 		case a == "--scratch":
 			ra.scratch = true
+		case a == "--reap":
+			ra.reap = true
 		case (a == "--slot" || a == "--trim" || a == "--disk" || a == "--receipt") && i+1 < len(args):
 			i++
 			if err := ra.set(a, args[i]); err != nil {
@@ -616,6 +636,41 @@ func (ra runArgs) checkCommand() error {
 		return errors.New("wk run needs a command after --")
 	}
 	return nil
+}
+
+func runStop(home string, args []string, stdout, stderr io.Writer) int {
+	o, err := parseStop(args)
+	if err != nil {
+		return fail(stderr, err, exitUsage)
+	}
+	o.Home = home
+	if o.Dir, err = os.Getwd(); err != nil {
+		return fail(stderr, err, exitError)
+	}
+	said, err := slot.Stop(o)
+	if err != nil {
+		return fail(stderr, err, exitError)
+	}
+	_, _ = fmt.Fprintln(stdout, said)
+	return exitOK
+}
+
+func parseStop(args []string) (o slot.StopOptions, err error) {
+	for _, a := range args {
+		pid, numberErr := strconv.Atoi(a)
+		switch {
+		case a == "--any-checkout":
+			o.AnyCheckout = true
+		case numberErr == nil && pid > 1 && o.PID == 0:
+			o.PID = pid
+		default:
+			return o, fmt.Errorf("unexpected argument to wk stop: %q", a)
+		}
+	}
+	if o.PID == 0 {
+		return o, errors.New("wk stop needs the pid of a run, as wk slots shows it")
+	}
+	return o, nil
 }
 
 func runSlots(home string, args []string, stdout, stderr io.Writer) int {

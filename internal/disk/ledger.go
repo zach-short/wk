@@ -72,9 +72,8 @@ func NewLedger(c Config, free func() (int, error)) *Ledger {
 // Free is the volume's free space in MB, as the gate reads it.
 func (l *Ledger) Free() (int, error) { return l.free() }
 
-func (l *Ledger) resDir() string   { return filepath.Join(l.cfg.Dir, "res") }
-func (l *Ledger) tmpDir() string   { return filepath.Join(l.cfg.Dir, "tmp") }
-func (l *Ledger) heldPath() string { return filepath.Join(l.cfg.Dir, "held") }
+func (l *Ledger) resDir() string { return filepath.Join(l.cfg.Dir, "res") }
+func (l *Ledger) tmpDir() string { return filepath.Join(l.cfg.Dir, "tmp") }
 
 // withLock runs fn under the one lock every claim on the machine goes through. Reading the free
 // space, counting the claims and writing the new one happen inside it, so two jobs that start
@@ -183,49 +182,34 @@ func (l *Ledger) admit(rec Record, live []Record, st *State) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	held := l.held()
-	ok, next, got := decide(l.cfg, rec.Class, rec.MB, freeMB, live, held)
+	ok, got := decide(l.cfg, rec.Class, rec.MB, freeMB, live)
 	*st = got
 	l.keepSpare(freeMB)
 	_ = l.note(freeMB, time.Now()) // only the report reads it
-	if next != held {
-		err = l.setHeld(next)
-	}
-	if !ok {
-		return false, nil // a refusal stands, also when the disk is too full to write it down
-	}
-	return true, err
+	return ok, nil
 }
 
-// Status reads the gate for a request without claiming anything or changing the gate.
+// Status reads the gate for a request without claiming or creating anything. A ledger that was
+// never written has no claims, so it is read without the lock that would create it.
 func (l *Ledger) Status(class string, need int) (ok bool, st State, live []Record, err error) {
+	if _, err := os.Stat(l.resDir()); errors.Is(err, fs.ErrNotExist) {
+		freeMB, err := l.free()
+		if err == nil {
+			ok, st = decide(l.cfg, class, need, freeMB, nil)
+		}
+		return ok, st, nil, err
+	}
 	err = l.withLock(func() error {
 		if live, err = l.sweep(); err != nil {
 			return err
 		}
 		freeMB, err := l.free()
 		if err == nil {
-			ok, _, st = decide(l.cfg, class, need, freeMB, live, l.held())
+			ok, st = decide(l.cfg, class, need, freeMB, live)
 		}
 		return err
 	})
 	return ok, st, live, err
-}
-
-func (l *Ledger) held() bool {
-	_, err := os.Stat(l.heldPath())
-	return err == nil
-}
-
-func (l *Ledger) setHeld(on bool) error {
-	if on {
-		return os.WriteFile(l.heldPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o644)
-	}
-	err := os.Remove(l.heldPath())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	return err
 }
 
 // write makes the record in tmp/ and locks it before the rename into res/, so a run's record in

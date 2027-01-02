@@ -16,6 +16,9 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/zach-short/wk/internal/disk"
+	"github.com/zach-short/wk/internal/proctree"
 )
 
 // RunOptions is one `wk run`. The three descriptors are *os.File so os/exec hands them to the
@@ -35,6 +38,12 @@ type RunOptions struct {
 	DiskFree              func() (mb int, err error) // nil means ask the volume
 	Scratch               bool                       // give the command the scratch volume, or do not start it
 	Receipt               string                     // file that gets one JSON object when the run ends; relative to Dir
+	Busy                  func() (float64, error)    // the cores busy on the whole Mac; nil means ask iostat
+	Pressure              func() (int, error)        // the memory pressure level; nil means ask the kernel
+	Now                   func() time.Time           // dates CPU readings; nil means time.Now
+	ScratchProbe          disk.ProbeCommand          // nil means this program does the test write on the scratch volume
+	Reap                  bool                       // end what the command leaves running
+	Processes             proctree.Host              // nil means the Mac's own process table
 }
 
 const (
@@ -62,7 +71,11 @@ type runner struct {
 	held      *place
 	waited    time.Duration
 	memWarned bool
+	cpuWarned bool
+	cpuSaid   string
+	niceness  int
 	diskWarn  bool
+	paused    bool
 	saidHeld  bool
 
 	limitsSaid string
@@ -77,7 +90,9 @@ type runner struct {
 	signaled     bool
 	cachedHit    bool
 	ran          time.Duration
+	usage        *usage
 	waitedAtEnd  time.Duration
+	own          ownership
 }
 
 func Run(opts RunOptions, argv []string) int {
@@ -108,13 +123,17 @@ func (r *runner) run() int {
 	if code, ended := r.admit(sigs); ended {
 		return code
 	}
-	if code, ended := r.needScratch(); ended {
+	// A drive can go away during a wait, so only a run that waited tests the write again.
+	if code, ended := r.needScratch(r.paused); ended {
 		r.release()
 		return code
 	}
-	if s, found := stopSignal(sigs); found {
+	if err := lowerPriority(r.niceness); err != nil {
+		r.warn("niceness not applied: " + err.Error())
+	}
+	if sig := pendingSignal(sigs); sig != 0 {
 		r.release()
-		o := signalOutcome(s)
+		o := signalOutcome(sig)
 		r.logRun(o, 0)
 		return r.endBy(o)
 	}
@@ -125,7 +144,7 @@ func (r *runner) run() int {
 }
 
 func newRunner(opts RunOptions, argv []string) *runner {
-	r := &runner{opts: opts, argv: argv, env: opts.Env, dir: opts.Dir, stderr: io.Discard}
+	r := &runner{opts: opts, argv: argv, env: opts.Env, dir: opts.Dir, stderr: io.Discard, own: newOwnership()}
 	if opts.Stderr != nil {
 		r.stderr = opts.Stderr
 	}
@@ -234,22 +253,8 @@ func catchSignals() chan os.Signal {
 	return c
 }
 
-// stopSignal reads the signals that came already, and does not wait.
-func stopSignal(sigs <-chan os.Signal) (syscall.Signal, bool) {
-	for {
-		select {
-		case s := <-sigs:
-			if s != syscall.SIGPIPE {
-				return s.(syscall.Signal), true
-			}
-		default:
-			return 0, false
-		}
-	}
-}
-
 func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
-	if code, ended := r.needScratch(); ended {
+	if code, ended := r.needScratch(true); ended {
 		return code, true
 	}
 	if r.nested() {
@@ -270,7 +275,7 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 		r.say("running unslotted: no machine file at %s", machinePath(r.opts.Home))
 		return r.spaceOnly(0, sigs)
 	}
-	r.noteLimits(m.Dir, m.LimitsErr)
+	r.noteFault(m.Dir, "checkout limits", m.LimitsErr, &r.limitsSaid)
 	maxWait := time.Duration(m.MaxWaitSeconds) * time.Second
 	if _, ok := m.Classes[r.opts.Class]; !ok {
 		r.unslotted(m.Dir, fmt.Sprintf("no class %q in %s", r.opts.Class, machinePath(r.opts.Home)))
@@ -278,6 +283,7 @@ func (r *runner) admit(sigs <-chan os.Signal) (code int, ended bool) {
 	}
 	q := newQueue(m, r.opts.Class, r.memFree())
 	q.reload = r.reloadMachine(m)
+	q.cpu = &cpuGate{home: r.opts.Home, machine: m, busy: r.busy(), pressure: r.pressure(), now: r.now(), record: true}
 	return r.queueUp(q, m.Dir, maxWait, sigs)
 }
 
@@ -291,17 +297,17 @@ func (r *runner) reloadMachine(lastGood Machine) func() Machine {
 	}
 }
 
-// noteLimits reports each new fault of the limits file once, however many passes read it.
-func (r *runner) noteLimits(dir string, err error) {
+// noteFault reports each new fault of an optional file once, however many passes read it.
+func (r *runner) noteFault(dir, what string, err error, last *string) {
 	said := ""
 	if err != nil {
-		said = "checkout limits not applied: " + err.Error()
+		said = what + " not applied: " + err.Error()
 	}
-	if said != "" && said != r.limitsSaid {
+	if said != "" && said != *last {
 		r.say("%s", said)
 		r.logError(dir, said)
 	}
-	r.limitsSaid = said
+	*last = said
 }
 
 func (r *runner) nested() bool {
@@ -338,6 +344,27 @@ func (r *runner) memFree() func() (int, error) {
 	return vmStatFreeMB
 }
 
+func (r *runner) busy() func() (float64, error) {
+	if r.opts.Busy != nil {
+		return r.opts.Busy
+	}
+	return iostatBusy
+}
+
+func (r *runner) pressure() func() (int, error) {
+	if r.opts.Pressure != nil {
+		return r.opts.Pressure
+	}
+	return memoryPressure
+}
+
+func (r *runner) now() func() time.Time {
+	if r.opts.Now != nil {
+		return r.opts.Now
+	}
+	return time.Now
+}
+
 func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*place, *outcome, error) {
 	if err := q.prepare(); err != nil {
 		return nil, nil, err
@@ -355,9 +382,13 @@ func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*p
 		if err != nil {
 			return nil, nil, err
 		}
-		r.noteLimits(r.slotsDir, st.limitsErr)
+		r.noteFault(r.slotsDir, "checkout limits", st.limitsErr, &r.limitsSaid)
+		if st.cpuChecked {
+			r.noteFault(r.slotsDir, "cpu rule", st.cpuRuleErr, &r.cpuSaid)
+		}
 		r.notePass(q, st, pass, p != nil)
 		if p != nil {
+			r.niceness = st.niceness
 			return p, nil, nil
 		}
 		if end := r.pause(q, st, start, maxWait, sigs); end != nil {
@@ -377,6 +408,10 @@ func (r *runner) notePass(q queue, st waitState, pass int, admitted bool) {
 	if st.memErr != nil && !r.memWarned {
 		r.warn("slots.min_free_mb not applied: " + st.memErr.Error())
 		r.memWarned = true
+	}
+	if st.cpuErr != nil && !r.cpuWarned {
+		r.warn("cpu rule not applied: " + st.cpuErr.Error())
+		r.cpuWarned = true
 	}
 	if st.diskErr != nil && !r.diskWarn {
 		r.warn("disk space not reserved: " + st.diskErr.Error())
@@ -413,6 +448,20 @@ func (r *runner) sayWaiting(q queue, st waitState) {
 		r.say("waiting for a %s place: %d MB free, under slots.min_free_mb %d", q.class, st.memMB, q.minFreeMB)
 		return
 	}
+	if st.pressureHigh {
+		r.say("waiting for a %s place: the kernel reports memory pressure and other wk runs hold places (%s)", q.class, cpuFile)
+		return
+	}
+	if st.maxBusy > 0 {
+		r.say("waiting for a %s place: %.1f cores busy now, %g held by wk runs, %g more for this run would pass max_busy_cores %g (%s)",
+			q.class, st.busyNow, st.coresHeld, st.coresOwn, st.maxBusy, cpuFile)
+		return
+	}
+	if st.ahead > 0 && st.free > 0 {
+		r.say("waiting for a %s place: places are free; %s ahead of this run",
+			q.class, plural(st.ahead, "earlier run"))
+		return
+	}
 	by := ""
 	if len(st.holders) > 0 {
 		parts := make([]string, len(st.holders))
@@ -432,6 +481,7 @@ func (rec record) describe(now time.Time) string {
 }
 
 func (r *runner) pause(q queue, st waitState, start time.Time, maxWait time.Duration, sigs <-chan os.Signal) *outcome {
+	r.paused = true
 	d := st.interval(q.capacity)
 	if maxWait > 0 {
 		left := maxWait - time.Since(start)
@@ -489,13 +539,19 @@ func (r *runner) runChild(path string, sigs <-chan os.Signal) (*os.ProcessState,
 		return nil, 0, err
 	}
 	r.startedChild = true
+	r.follow(cmd.Process)
 	r.started(cmd.Process)
-	done, signaled := make(chan struct{}), make(chan bool)
-	go func() { signaled <- forward(cmd.Process, sigs, done, r.opts.Stdin) }()
+	done, supervised := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(supervised)
+		r.supervise(cmd.Process, sigs, done)
+	}()
 	_ = cmd.Wait()
+	ran := time.Since(start)
 	close(done)
-	r.signaled = <-signaled
-	return cmd.ProcessState, time.Since(start), nil
+	<-supervised
+	r.settle(outcomeOf(cmd.ProcessState), sigs)
+	return cmd.ProcessState, ran, nil
 }
 
 func (r *runner) command(path string) *exec.Cmd {
@@ -503,6 +559,7 @@ func (r *runner) command(path string) *exec.Cmd {
 	if r.held != nil {
 		cmd.Env = append(slices.Clip(r.env), heldEnv+"="+r.opts.Class)
 	}
+	cmd.Env = proctree.AddMark(cmd.Env, r.own.mark)
 	// A nil *os.File stored in the io interface would not be nil to os/exec.
 	if r.opts.Stdin != nil {
 		cmd.Stdin = r.opts.Stdin
@@ -514,22 +571,6 @@ func (r *runner) command(path string) *exec.Cmd {
 		cmd.Stderr = r.opts.Stderr
 	}
 	return cmd
-}
-
-// forward reports whether a signal other than SIGPIPE came while the command ran.
-func forward(p *os.Process, sigs <-chan os.Signal, done <-chan struct{}, stdin *os.File) (signaled bool) {
-	for {
-		select {
-		case <-done:
-			_, late := stopSignal(sigs)
-			return signaled || late
-		case s := <-sigs:
-			signaled = signaled || s != syscall.SIGPIPE
-			if relays(s, stdin) {
-				_ = p.Signal(s)
-			}
-		}
-	}
 }
 
 // relays leaves out SIGPIPE, and SIGINT and SIGQUIT from a terminal: the terminal already sent
@@ -559,7 +600,7 @@ func (r *runner) finish(ps *os.ProcessState, ran time.Duration, err error) int {
 		return exitNotExecutable
 	}
 	o := outcomeOf(ps)
-	r.ran = ran
+	r.ran, r.usage = ran, usageOf(ps)
 	r.trim()
 	r.boundGoCache()
 	r.release()
@@ -582,6 +623,10 @@ func (r *runner) release() {
 		r.warn("disk claim not given back: " + err.Error())
 	}
 	if r.held != nil {
+		// Another class counts a record whose writer lives, and wk run lives on for a while.
+		_ = os.Truncate(r.held.path, 0)
+		// The shared CPU reading still counts this run.
+		_ = os.Remove(filepath.Join(r.slotsDir, busyFile))
 		_ = r.held.release()
 		r.held = nil
 	}
@@ -591,8 +636,9 @@ func (r *runner) logRun(o outcome, ran time.Duration) {
 	if r.slotsDir == "" {
 		return
 	}
-	line := fmt.Sprintf("class=%s\tpid=%d\texit=%s\twait=%.1fs\trun=%.1fs%s\tdir=%s\tcmd=%s",
-		r.opts.Class, os.Getpid(), o, r.waited.Seconds(), ran.Seconds(), r.spaceFields(), noTabs(r.dir), noTabs(formatCommand(r.argv)))
+	line := fmt.Sprintf("class=%s\tpid=%d\texit=%s\twait=%.1fs\trun=%.1fs%s%s%s\tdir=%s\tcmd=%s",
+		r.opts.Class, os.Getpid(), o, r.waited.Seconds(), ran.Seconds(), r.usage.logFields(), r.spaceFields(), r.own.logFields(),
+		noTabs(r.dir), noTabs(formatCommand(r.argv)))
 	if err := appendLog(r.slotsDir, runsLog, line); err != nil {
 		r.say("cannot write %s: %v", filepath.Join(r.slotsDir, runsLog), err)
 	}

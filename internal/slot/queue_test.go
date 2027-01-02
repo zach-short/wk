@@ -170,20 +170,44 @@ func TestQueueAKilledWaiterLeavesATicketTheNextOneRemoves(t *testing.T) {
 	}
 }
 
-func TestQueueAKilledHolderFreesItsPlace(t *testing.T) {
+func TestQueueAKilledRunAndItsCommandFreeThePlace(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, capacityOne)
 	h, _ := f.holder("heavy", "holder")
 	ran := f.path("waiter-ran")
 	w := start(t, f.spec("heavy"), "touch", ran)
 	eventually(t, "the waiter's ticket", func() bool { return len(f.tickets("heavy")) == 1 })
-	if err := syscall.Kill(h.pid(), syscall.SIGKILL); err != nil {
-		t.Fatal(err)
-	}
+	h.killGroup()
 	w.waitCode(0)
 	if !exists(ran) {
 		t.Fatal("the waiter's command did not run after the holder died")
 	}
+}
+
+func TestQueueAKilledRunKeepsItsPlaceWhileItsCommandRuns(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, capacityOne)
+	h, release := f.holder("heavy", "holder")
+	ran := f.path("waiter-ran")
+	w := start(t, f.spec("heavy"), "touch", ran)
+	eventually(t, "the waiter's ticket", func() bool { return len(f.tickets("heavy")) == 1 })
+	if err := syscall.Kill(h.pid(), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	wantStderr(t, w, "1 of 1 held")
+	time.Sleep(1500 * time.Millisecond)
+	if exists(ran) {
+		t.Fatal("a second command ran while the first still did")
+	}
+	status, err := ReadStatus(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := status.Text(); !strings.Contains(text, "its wk run is gone and its command, pid ") {
+		t.Fatalf("wk slots does not show the command:\n%s", text)
+	}
+	release()
+	w.waitCode(0)
 }
 
 func TestParseVMStat(t *testing.T) {

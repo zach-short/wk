@@ -294,6 +294,9 @@ func GCScheduled(home string, now time.Time, out io.Writer) error {
 			_, _ = fmt.Fprintf(out, "%s: %v\n", r.name, err)
 		}
 	}
+	if err := boundDefaultGoCache(home, now, out); err != nil {
+		_, _ = fmt.Fprintf(out, "default go cache not trimmed: %v\n", err)
+	}
 	if forgot > 0 && forgot == len(repos) {
 		_, _ = fmt.Fprintf(out, "no repository is scheduled now; the agent stays and does nothing until wk init schedules one, or wk gc schedule uninstall in any checkout removes it\n")
 	}

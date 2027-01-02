@@ -25,13 +25,20 @@ type spec struct {
 	Dir         string   `json:"dir"`
 	Home        string   `json:"home"`
 	MemFile     string   `json:"mem_file"`
+	BusyFile    string   `json:"busy_file"`
+	Pressure    int      `json:"pressure"` // 0 means the normal level
 	DiskFile    string   `json:"disk_file"`
 	DiskMB      int      `json:"disk_mb"`
 	Scratch     bool     `json:"scratch"`
 	Receipt     string   `json:"receipt"`
+	ProbeScript string   `json:"probe_script"` // stands in for the test write on the scratch volume
+	Reap        bool     `json:"reap"`
 }
 
 func TestMain(m *testing.M) {
+	if how := os.Getenv(childAsEnv); how != "" {
+		os.Exit(runAsChild(how))
+	}
 	if encoded := os.Getenv(runAsEnv); encoded != "" {
 		os.Exit(runAsWK(encoded, os.Args[1:]))
 	}
@@ -60,10 +67,17 @@ func runAsWK(encoded string, argv []string) int {
 func (s spec) options(stdin, stdout, stderr *os.File) RunOptions {
 	opts := RunOptions{Class: s.Class, Trim: s.Trim, Keep: s.Keep, TrimAllowed: s.TrimAllowed,
 		Dir: s.Dir, Home: s.Home, Stdin: stdin, Stdout: stdout, Stderr: stderr}
-	opts.DiskMB, opts.Scratch, opts.Receipt = s.DiskMB, s.Scratch, s.Receipt
+	opts.DiskMB, opts.Scratch, opts.Receipt, opts.Reap = s.DiskMB, s.Scratch, s.Receipt, s.Reap
+	if script := s.ProbeScript; script != "" {
+		opts.ScratchProbe = func(string) (*exec.Cmd, error) { return exec.Command("/bin/sh", "-c", script), nil }
+	}
 	if s.MemFile != "" {
 		opts.MemFree = readsMB(s.MemFile)
 	}
+	if s.BusyFile != "" {
+		opts.Busy = readsBusy(s.BusyFile)
+	}
+	opts.Pressure = pressureOf(max(s.Pressure, normalPressure))
 	if s.DiskFile != "" {
 		opts.DiskFree = readsMB(s.DiskFile)
 	}
@@ -161,6 +175,11 @@ type proc struct {
 
 func start(t *testing.T, s spec, argv ...string) *proc {
 	t.Helper()
+	return startWith(t, &syscall.SysProcAttr{Setpgid: true}, s, argv...)
+}
+
+func startWith(t *testing.T, attr *syscall.SysProcAttr, s spec, argv ...string) *proc {
+	t.Helper()
 	encoded, err := json.Marshal(s)
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +189,7 @@ func start(t *testing.T, s spec, argv ...string) *proc {
 	p.cmd = exec.Command(os.Args[0], argv...)
 	p.cmd.Env = append(os.Environ(), runAsEnv+"="+string(encoded), "PWD="+s.Dir)
 	p.cmd.Dir = s.Dir
-	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	p.cmd.SysProcAttr = attr
 	p.cmd.Stdout, p.cmd.Stderr = createFile(t, p.stdout), createFile(t, p.stderr)
 	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)

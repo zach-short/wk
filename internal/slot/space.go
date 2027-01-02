@@ -1,8 +1,10 @@
 package slot
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/zach-short/wk/internal/disk"
@@ -29,7 +31,7 @@ const ScratchEnv = "WK_SCRATCH"
 //
 // It is asked twice, before the wait and again right before the command starts, because a drive can
 // be unplugged while the run is in the queue.
-func (r *runner) needScratch() (code int, ended bool) {
+func (r *runner) needScratch(testWrite bool) (code int, ended bool) {
 	if !r.opts.Scratch {
 		return 0, false
 	}
@@ -38,7 +40,15 @@ func (r *runner) needScratch() (code int, ended bool) {
 		err = fmt.Errorf("--scratch needs a [scratch] table in %s/disk.toml", r.opts.Home)
 	}
 	if err == nil {
-		err = cfg.Scratch.Check()
+		err = cfg.Scratch.CheckVolume()
+	}
+	if err == nil && testWrite {
+		var sig syscall.Signal
+		if sig, err = r.probeScratch(cfg.Scratch); sig != 0 {
+			o := signalOutcome(sig)
+			r.logRun(o, 0)
+			return r.endBy(o), true
+		}
 	}
 	if err != nil {
 		r.say("not started: %v", err)
@@ -48,6 +58,42 @@ func (r *runner) needScratch() (code int, ended bool) {
 		r.env = append(r.env, ScratchEnv+"="+cfg.Scratch.Path)
 	}
 	return 0, false
+}
+
+// probeScratch tests a write on the scratch volume, which can block, and stops the test as soon as
+// a signal ends the run. It returns that signal.
+func (r *runner) probeScratch(s disk.Scratch) (syscall.Signal, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Probe(ctx, r.opts.ScratchProbe) }()
+	for {
+		select {
+		case err := <-done:
+			return pendingSignal(r.sigs), err
+		case sig := <-r.sigs:
+			if sig != syscall.SIGPIPE {
+				cancel()
+				<-done
+				return sig.(syscall.Signal), nil
+			}
+		}
+	}
+}
+
+// pendingSignal is a signal that arrived while no command could receive it. supervise would read it
+// later and not send on a terminal's SIGINT, which came before the command was running.
+func pendingSignal(sigs <-chan os.Signal) syscall.Signal {
+	for {
+		select {
+		case sig := <-sigs:
+			if sig != syscall.SIGPIPE {
+				return sig.(syscall.Signal)
+			}
+		default:
+			return 0
+		}
+	}
 }
 
 // openSpace refuses only a request that no cleanup could ever make fit. It would keep its turn in
@@ -93,8 +139,14 @@ func (s *space) release() error {
 	return claim.Release()
 }
 
-// started ties the claim to the command, so that it outlives a wk run that is killed alone.
+// started ties the place and the claim to the command, so that both outlive a wk run that is
+// killed alone.
 func (r *runner) started(p *os.Process) {
+	if r.held != nil {
+		if err := r.held.noteCommand(p.Pid, r.own.mark); err != nil {
+			r.warn("slot place not tied to the command: " + err.Error())
+		}
+	}
 	if r.space == nil || r.space.claim == nil {
 		return
 	}

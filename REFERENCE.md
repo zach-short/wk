@@ -166,7 +166,9 @@ wk run --slot check -- bunx tsc --noEmit
 wk slots
 ```
 
-`wk run` passes the command's input, output, signals and exit status through unchanged, and prints nothing when a place is free at once. When it has to wait, it prints one line as the wait starts, naming each holder, and one as the command starts. A command killed by `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGKILL` makes `wk run` die of the same signal, so a shell script stops as it would have; any other signal gives 128 plus its number. A command that is not found gives 127, one that cannot be run gives 126, and a bad `wk run` argument list exits 2 with the usage text. Each `--trim` path, relative to the git top level, is removed after the command ends with any status, while the place is still held. `--keep` skips the trim, and it never runs in the main checkout, the template or a pool slot. A `wk run` inside another one (`WK_SLOT_HELD` is set) takes no place, so a build that starts a type check cannot deadlock against itself. Every slotted run appends one line to `runs.log` in the slots directory.
+`wk run` passes the command's input, output, signals and exit status through unchanged, and prints nothing when a place is free at once. When it has to wait, it prints one line as the wait starts, naming each holder, and one as the command starts. A command killed by `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGKILL` makes `wk run` die of the same signal, so a shell script stops as it would have; any other signal gives 128 plus its number. A command that is not found gives 127, one that cannot be run gives 126, and a bad `wk run` argument list exits 2 with the usage text. Each `--trim` path, relative to the git top level, is removed after the command ends with any status, while the place is still held. `--keep` skips the trim, and it never runs in the main checkout, the template or a pool slot. A `wk run` inside another one (`WK_SLOT_HELD` is set) takes no place, so a build that starts a type check cannot deadlock against itself. Every slotted run appends one line to `runs.log` in the slots directory. When the run started its command, the line also has `cpu=<seconds>s`, the user and system CPU time, and `rss=<MiB>`, the peak memory of the largest single process. `rss` is not the sum of the processes that ran at one time.
+
+Both figures come from what the kernel reports when the command ends. They cover the command and every descendant that it waited for. A process that its parent did not wait for still counts, when the parent ends after it. They do not cover a process that outlives the command, a child of a parent that ignores `SIGCHLD`, or work done in a daemon or a build server that was already running, in a container or in a virtual machine. A low figure on a long run therefore does not prove that the run was idle.
 
 `wk run --receipt <file>` writes one JSON object to `<file>` when the run ends, so a script can read what happened without parsing `runs.log` or stderr:
 
@@ -180,10 +182,14 @@ wk slots
 | `run_seconds` | Time the command ran, or 0 |
 | `exit` | The exit status of `wk run`; 128 plus the number for a death by signal |
 | `signal` | `"SIGTERM"` and the like when `runs.log` would name a signal, else `null` |
+| `cpu_seconds` | CPU time of the command, or `null` when no command was started |
+| `max_rss_mb` | Peak memory of its largest process in MiB, or `null` when no command was started |
 
 A relative `<file>` is relative to the working directory. A regular file already there is removed when the run begins, so a receipt that exists belongs to this run. A bad argument list writes nothing, and neither does a `wk run` that is killed with `SIGKILL`. If the receipt cannot be written, `wk run` prints one line on stderr and keeps its exit status.
 
 `wk slots` lists each class with its capacity, the holder of each place, the waiters in queue order and the last five runs, then the count and the newest line of `missed.log` and `errors.log` from the last 24 hours. `wk slots --json` prints the same as one JSON document. It reads the places without taking one.
+
+Each class in that document also has `new_run`, which answers for a new run from a checkout that holds no place: `{"starts_now": true}`, or `{"starts_now": false, "blocked_by": "cpu"}`. `blocked_by` is `place` (every place is held), `queue` (earlier waiters come first), `cpu` (see "The CPU rule"), `memory` (`slots.min_free_mb`, or memory pressure under `cpu.conf`) or `disk` (`disk.toml`), and names the first rule in admission order that refuses. It is the same code that admits a run. It claims no place, ticket or disk space, keeps no CPU reading and creates no file; its disk reading drops the claims of dead runs, as `wk disk status` does. A CPU reading takes `wk slots` one second when no fresh one is kept. `wk slots` waits for the lock of each class and of the disk ledger, which a run holds for one pass, so a stopped process that holds one also stops the query. The answer is true for the instant it was read.
 
 ### How the places performed
 
@@ -195,6 +201,7 @@ wk stats --json
 `wk stats` reads wk's own logs and reports how the places and the warm creates performed between two local dates, both days included. Without `--since` or `--until` that side of the range is open. It reads `runs.log`, `missed.log` and `errors.log` in the slots directory, and `hook.log` of every repository under `WK_HOME`. A run's start is its end minus its run time, and it was queued its wait before that. The report has these parts:
 
 - For each class: the runs, the nonzero exits (a signal such as `SIGTERM` counts as one), and the total, median and 90th percentile of the waits and the run times.
+- For each class: the total CPU hours, and the mean cores, which is the CPU time divided by the run time. Both cover only the runs whose line has `cpu=`. A line without it, such as one from an older wk, is unknown and does not count as zero. In `--json` this is `cpu`, with `runs` (how many carry it), `total_hours` and `mean_cores`; the last two are `null` when no run carries it.
 - For each command in each class, grouped by the subdirectory of the worktree (`backend`, `packages/core`, or `.` for the top level) and the command with its whitespace collapsed: the same figures, ranked by total wait.
 - The overlap of the waits: the agent time spent waiting, the wall-clock time in which at least one run waited, and the most runs queued at once.
 - The waits over 10 minutes, their count and total, and the commands that held the class's places while one of them went on, ranked by the time held inside those waits. Overlapping waits are merged first, so a run is counted once for the time it held a place.
@@ -309,6 +316,55 @@ wk run: waiting for a heavy place: 13074 MB free less a 6000 MB reserve for 2 he
 
 A wk older than this key refuses the whole `machine.toml` when it meets `reserve_mb`, and then runs every `wk run --slot` unslotted, with `unknown keys: slots.heavy.reserve_mb` on stderr. The command still runs, but every cap on that machine is gone. Upgrade wk on every machine that reads the file before you add the key.
 
+### The CPU rule
+
+Places limit each class alone. `$WK_HOME/cpu.conf` adds one limit across all classes, on the cores that are busy on the whole Mac, so that it also counts work outside wk. It is TOML, under this extension for the same reason as `checkout-limits.conf`. With no file there is no rule.
+
+```toml
+max_busy_cores = 13   # required, above 0: cores that may be busy, this run included
+niceness = 10         # optional, 0 to 19: the priority the command starts at
+
+[slots.check]
+cores = 2             # optional per class, above 0: cores one run is expected to use; 1 when absent
+```
+
+A waiter takes a place only when `max(cores busy now, cores held by every class) + its own cores` is at or under `max_busy_cores`. Cores held is the sum of `cores` over every place held in any class, so a run that started a moment ago counts before it is busy. Other classes are read from their place files without a lock: a record counts while its `wk run` or its command is alive. The CPU rule never refuses a run of a class with no place held, so work outside wk cannot stop every run. The arrival order still applies: a class with `n` free places looks at its first `n` waiters only, with this rule or without it, so `n` waiters that cannot start for their own reasons hold up the ones behind them. Waiters among those `n` may start out of arrival order, as under `slots.min_free_mb`: each needs room for its own cores only. The rule is read after the place and order checks and before memory and disk.
+
+`cores busy now` is the share of time the processors were not idle, times their number. `iostat` measures it over one second. One reading serves every waiting run, and a new one is taken when it is 2 s old. The load average is not used. It counts threads that are ready to run, and on a Mac with 15 cores it has read above 100 while about 10 cores were busy.
+
+The same file makes wk hold new runs while the kernel reports memory pressure (`kern.memorystatus_vm_pressure_level` above 1). A run still starts when no wk run holds a place in any class.
+
+A reading comes too late for runs that start together, so give each class that uses several cores its `cores`. With the default of 1, eight runs of four threads each that arrived together all started under `max_busy_cores = 13` on a Mac with 15 cores. With `cores = 4`, three ran at a time.
+
+The limit is not exact. Runs of two classes are admitted under different locks, so two can pass at the same instant and go over `max_busy_cores` together. A class with nothing running starts one run whatever the CPU does.
+
+```
+wk run: waiting for a check place: 13.6 cores busy now, 12 held by wk runs, 2 more for this run would pass max_busy_cores 13 (cpu.conf)
+wk run: waiting for a check place: places are free; 2 earlier runs ahead of this run
+```
+
+`niceness` applies to a run that holds a place. The command and everything it starts have it from the first instruction. wk never raises a priority.
+
+A waiting run reads `cpu.conf` again on each pass in which a place is free for it. If the file has an unknown key, names a class that `machine.toml` lacks or has a bad value, no part of it applies: `wk run` says so once and writes a line to `errors.log`, and `wk slots` shows it (`cpu_error` in JSON). If the CPU reading fails, only the CPU limit is off. If the places of another class cannot be read, the run is admitted.
+
+`wk slots` shows the whole Mac at that moment, and `wk slots --json` gives it as `machine`: `cores`, `busy_cores`, `memory_pressure` and `free_mb`. Each is `null` when the reading failed. A CPU reading takes a second, so `busy_cores` is also `null` without `cpu.conf`, unless a run recorded a reading in the last 2 s. A program that places work, such as an assignment harness, can read this and each class's `new_run` instead of the load average.
+
+### What a run owns
+
+`wk run` follows the processes its command starts. One belongs to the run when it was seen as a child of one that already did, or when it lost its parent and carries the run's mark in `WK_RUN_TREE`. The mark alone claims nothing that still has a parent, so a worker that a server started for the run stays the server's. It counts as the run's only when the server also gave it up to macOS as an orphan with the run's environment. The first way looks 0.1 s after the start and then each second. An orphan that no look saw and that shows no mark is missed, with what runs under it: it keeps running, `--reap` does not end it and nothing names it. macOS hides the environment of its own programs, such as `sh` and `sleep`, and a program can overwrite its own. A process that a debugger has attached to is not taken as a child, because macOS shows the debugger as its parent.
+
+| The run | What wk does with processes still there |
+|---|---|
+| Cancelled: `wk run` got `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGQUIT`, and the command did not exit 0 | Sends each `SIGTERM`, then `SIGKILL` after 3 s or on a second signal. A process in a session of its own is left and named: a daemon opens one, and others can use it |
+| Run with `--reap` | The same after any end, sessions of their own included |
+| Any other | Nothing. It names them on stderr |
+
+wk signals only processes that belong to the run by these rules. Each signal follows a reading that shows the same process number with the same start time. `runs.log` gets `ended=<n>` and `left=<n>`, and the receipt `processes_ended` and `processes_left`.
+
+A slot place stays taken while its command runs, also when its `wk run` was killed and could not end it. `wk slots` says so for that place.
+
+`wk stop <pid>` ends one run, named by the pid that `wk slots` shows. It works for a run that holds a place or waits for one. It refuses a run of another checkout unless `--any-checkout` is given. When the `wk run` is gone and only its command runs, `wk stop` ends the command and what it started, and names what it leaves in a session of its own. A run with no slot class has no record, so `wk stop` does not know it.
+
 ### Skip a gate that already passed
 
 `wk run` can skip a gate that already passed on the same tree. This is off by default. A `[[slots.match]]` entry turns it on with `cache = true`:
@@ -371,7 +427,7 @@ A slot limits how many builds run at once. It does not limit how much they leave
 ```toml
 path = "/System/Volumes/Data"      # any path on the volume to watch; default: WK_HOME
 floor_mb = 12288                   # no claim may take free space under this
-resume_mb = 20480                  # after a refusal, start again only with this much left
+resume_mb = 20480                  # no effect in this wk; wk 0.8.0 and older need it
 outside_mb = 10240                 # what programs outside wk may write meanwhile
 default_mb = 1024                  # the claim of a class with no entry below
 quiet_minutes = 60                 # cleanup leaves anything newer alone
@@ -386,19 +442,24 @@ set_aside = true                   # kept free for this class while none of its 
 
 [go_cache]
 max_mb = 2048                      # trim each private GOCACHE to this after the job
+default_max_mb = 30000             # optional: trim the cache no job names to this, on the gc schedule
 
 [scratch]                          # optional: an external drive for output that can be made again
 path = "/Volumes/scratch"
 volume_uuid = "..."                # from: wk disk volume /Volumes/scratch
 ```
 
-The space left for a new job is the free space, less every live claim, `outside_mb`, and what the `set_aside` classes have not claimed yet. A job starts when its own claim fits in that space above `floor_mb`. When a job of ordinary size does not fit, the gate shuts for all ordinary jobs and opens again at `resume_mb`, so a volume that moves around the limit does not start and stop jobs on every reading. wk refuses a file in which `resume_mb` is under `floor_mb` plus the largest ordinary claim. A `set_aside` class ignores the shut gate and `outside_mb`, and still stops at `floor_mb`. In the example a heavy job needs 31 GiB free, and the phone build needs 18.
+The space left for a new job is the free space, less every live claim, `outside_mb`, and what the `set_aside` classes have not claimed yet. A job starts when its own claim fits in that space above `floor_mb`. The answer is for that job only: one job that does not fit does not stop a smaller one. A `set_aside` class ignores `outside_mb` and its own set-aside, and still stops at `floor_mb`. In the example a heavy job needs 31 GiB free while no other job runs, and the phone build needs 18.
+
+`resume_mb` has no effect. wk 0.8.0 and older used it: after they refused a job of ordinary size they shut the gate for every ordinary job until that much was left. wk still refuses a file in which `resume_mb` is under `floor_mb` plus the largest ordinary claim, because those versions refuse it and then run without any claim. They may run beside this one on the same folder. The `held` file they write there has no effect on this version, and in `wk disk --json` the field `held` is always `false`.
 
 A claim counts in full until its job ends, because wk cannot tell how much of it the job has written. It ends when the job ends. If `wk run` is killed and its command lives on, the claim stays until the command ends too. Both are matched by process id and start time, so a new process with an old id keeps nothing alive. A process that outlives both is not counted. wk never pauses or stops a running job: a job that writes more than it claimed is held only by `outside_mb` and the floor. On a disk with no space left to write a claim, jobs wait.
 
 A `wk run` inside another one draws on the outer claim first and asks the gate for the rest. The only inner job of an outer one starts even when the gate refuses, because the outer job waits for it.
 
-Three things can make a job wait long. Free space that rests between the start level and `resume_mb` keeps the gate shut until something is freed. A large job can be passed by many small ones of other classes. A job with a `--disk` size far above its class keeps its turn, so later jobs of the class wait behind it; one larger than the volume is refused with exit 75.
+`go_cache.max_mb` acts on a cache that a job names. `go_cache.default_max_mb` acts on the cache Go uses when nothing names one: `$GOCACHE` of the gc job, else `~/Library/Caches/go-build`. A place set with `go env -w` is not read. `wk gc scheduled` trims it, so it needs `wk gc schedule install` or `wk init` once. Entries used in the last 4 hours stay, so the cache can be larger than the limit after a busy day. wk 0.8.0 and older refuse a file with this key and then run without any claim, so add it after every wk on the machine is new.
+
+Two things can make a job wait long. A large job can be passed by smaller ones: a waiting job holds no disk space, so as long as running jobs keep the space under its claim, it waits, with no time limit unless `slots.max_wait_seconds` is set. wk does not stop the small jobs to make room for it. In the default `fifo` order, a waiting job also keeps one place of its class, so later jobs of the class wait behind it unless another place is free. A job with a `--disk` size larger than the volume is refused with exit 75.
 
 ```bash
 wk disk                                    # free space, claims, and whether a new job starts
@@ -438,11 +499,11 @@ Sizes come from APFS. `private` is what a delete gives back at once. `allocated`
 
 ### An external drive
 
-`wk run --scratch` checks that the volume with that UUID is mounted at `scratch.path`, before the wait and again right before the command starts, and gives the command its path as `WK_SCRATCH`. When the drive is missing, or an ordinary folder has its name, the command does not start and `wk run` exits 75. It never uses the internal disk instead. Any other fault of the ledger prints one line and runs the command without a claim. wk does not watch the drive while the command runs. If it is unplugged then, the command gets the write errors.
+`wk run --scratch` checks that the volume with that UUID is mounted at `scratch.path`, before the wait and again right before the command starts, and gives the command its path as `WK_SCRATCH`. Before the wait, it also creates, reads back and removes a small file in `scratch.path`, from a second `wk` process with a limit of 5 seconds, and it does this again after a wait. A signal during that test ends `wk run` at once, and the command does not start. The volume check alone is not enough: macOS can report the volume and then hold or refuse every open until the app has permission for removable volumes. When the drive is missing, when an ordinary folder has its name, or when the test file fails or takes too long, the command does not start and `wk run` exits 75. It never uses the internal disk instead. The message gives the reason, such as a full or read-only drive. For a permission error or a timeout, allow the app that started `wk` under System Settings > Privacy & Security > Files and Folders (Removable Volumes). macOS may be showing a prompt for it. A test that was killed can leave a `.wk-probe-<digits>` file; the next test that succeeds removes those older than an hour. `wk disk` runs the same test and reports `MISSING` or `UNUSABLE`; `wk disk check` answers only for disk space and does not test the drive. Any other fault of the ledger prints one line and runs the command without a claim. wk does not watch the drive while the command runs. If it is unplugged then, the command gets the write errors.
 
 ### Go back
 
-Delete `~/.wk/disk.toml` and `wk run` admits by slots alone, from the next job on. The ledger, the plans and the journals are in `~/.wk/disk/` and nothing else reads them. Versions before this one ignore the file.
+Delete `~/.wk/disk.toml` and `wk run` admits by slots alone, from the next job on. The ledger, the plans and the journals are in `~/.wk/disk/` and nothing else reads them. wk 0.3.5 and older ignore the file.
 
 ## Path leases
 
