@@ -93,6 +93,7 @@ func classStats(runs []timedRun) []ClassStats {
 	for name, rs := range byClass {
 		cs := ClassStats{Name: name, Runs: len(rs), CPU: cpuStats(rs), Overlap: overlap(rs), LongWaits: longWaits(rs), Commands: commandStats(rs)}
 		cs.Failed, cs.Wait, cs.Run = summarize(rs)
+		cs.Blocked, cs.UnrecordedWait = blockedStats(rs)
 		out = append(out, cs)
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })

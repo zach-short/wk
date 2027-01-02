@@ -69,6 +69,7 @@ type place struct {
 type waitState struct {
 	standing
 	holders   []record
+	blocked   blocker
 	memLow    bool
 	memMB     int
 	memErr    error
@@ -293,7 +294,8 @@ func (q queue) pass(t *ticket, rec record, seen machineSeen, st *waitState) (*pl
 	// The disk comes last, so a run that lacks a place or memory never holds space it cannot use.
 	// admit.lock is held here and the ledger's lock is taken inside it, never the other way round.
 	st.free = min(len(free), q.capacity-len(holders))
-	if q.blockedBy(seen, st.free, st) != "" || !q.space.take(rec, st) {
+	st.blocked = q.blockedBy(seen, st.free, st)
+	if st.blocked != "" || !q.space.take(rec, st) {
 		releaseAll(free)
 		return nil, nil
 	}

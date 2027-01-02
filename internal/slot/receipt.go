@@ -11,16 +11,17 @@ import (
 const receiptMode fs.FileMode = 0o644
 
 type receipt struct {
-	Class       string   `json:"class"`
-	Held        bool     `json:"held"`
-	Started     bool     `json:"started"`
-	Cached      bool     `json:"cached"`
-	WaitSeconds float64  `json:"wait_seconds"`
-	RunSeconds  float64  `json:"run_seconds"`
-	Exit        int      `json:"exit"`
-	Signal      *string  `json:"signal"`
-	CPUSeconds  *float64 `json:"cpu_seconds"`
-	MaxRSSMB    *int     `json:"max_rss_mb"`
+	Class       string              `json:"class"`
+	Held        bool                `json:"held"`
+	Started     bool                `json:"started"`
+	Cached      bool                `json:"cached"`
+	WaitSeconds float64             `json:"wait_seconds"`
+	Blocked     map[blocker]float64 `json:"blocked_seconds"`
+	RunSeconds  float64             `json:"run_seconds"`
+	Exit        int                 `json:"exit"`
+	Signal      *string             `json:"signal"`
+	CPUSeconds  *float64            `json:"cpu_seconds"`
+	MaxRSSMB    *int                `json:"max_rss_mb"`
 	// ProcessesEnded and ProcessesLeft count what the command started and did not stop itself.
 	ProcessesEnded int `json:"processes_ended"`
 	ProcessesLeft  int `json:"processes_left"`
@@ -47,7 +48,7 @@ func (r *runner) removeReceipt() {
 func (r *runner) receipt(o outcome) receipt {
 	rc := receipt{
 		Class: r.opts.Class, Held: r.heldAPlace, Started: r.startedChild, Cached: r.cachedHit,
-		WaitSeconds: max(r.waited, r.waitedAtEnd).Seconds(), RunSeconds: r.ran.Seconds(), Exit: o.code,
+		WaitSeconds: r.totalWait().Seconds(), Blocked: r.clock.seconds(), RunSeconds: r.ran.Seconds(), Exit: o.code,
 		CPUSeconds: r.usage.cpuSeconds(), MaxRSSMB: r.usage.maxRSSMB(),
 		ProcessesEnded: r.own.ended, ProcessesLeft: len(r.own.left),
 	}

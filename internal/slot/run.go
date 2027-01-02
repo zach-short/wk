@@ -70,6 +70,8 @@ type runner struct {
 	slotsDir  string
 	held      *place
 	waited    time.Duration
+	joined    time.Duration
+	clock     waitClock
 	memWarned bool
 	cpuWarned bool
 	cpuSaid   string
@@ -82,6 +84,7 @@ type runner struct {
 	sayStart   bool
 	space      *space
 	cache      *gateCache
+	leading    *sameRun
 
 	sigs         chan os.Signal
 	diedOf       syscall.Signal
@@ -120,6 +123,10 @@ func (r *runner) run() int {
 	}
 	sigs := catchSignals()
 	r.sigs = sigs
+	if code, ended := r.joinSameRun(sigs); ended {
+		return code
+	}
+	defer func() { r.leading.release() }()
 	if code, ended := r.admit(sigs); ended {
 		return code
 	}
@@ -382,6 +389,7 @@ func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*p
 		if err != nil {
 			return nil, nil, err
 		}
+		r.noteBlocked(st, p != nil)
 		r.noteFault(r.slotsDir, "checkout limits", st.limitsErr, &r.limitsSaid)
 		if st.cpuChecked {
 			r.noteFault(r.slotsDir, "cpu rule", st.cpuRuleErr, &r.cpuSaid)
@@ -395,6 +403,14 @@ func (r *runner) wait(q queue, maxWait time.Duration, sigs <-chan os.Signal) (*p
 			return nil, end, nil
 		}
 	}
+}
+
+func (r *runner) noteBlocked(st waitState, admitted bool) {
+	if admitted {
+		r.clock.stop(time.Now())
+		return
+	}
+	r.clock.blocked(time.Now(), st.waitsFor())
 }
 
 func (r *runner) notePass(q queue, st waitState, pass int, admitted bool) {
@@ -487,26 +503,24 @@ func (r *runner) pause(q queue, st waitState, start time.Time, maxWait time.Dura
 		left := maxWait - time.Since(start)
 		if left <= 0 {
 			r.say("gave up after %s waiting for a %s place (slots.max_wait_seconds)", maxWait, q.class)
-			r.waitedAtEnd = time.Since(start)
+			r.endWait(start)
 			return &outcome{code: exitTempFail}
 		}
 		d = min(d, left)
 	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	for {
-		select {
-		case <-timer.C:
-			return nil
-		case s := <-sigs:
-			if s != syscall.SIGPIPE {
-				o := signalOutcome(s.(syscall.Signal))
-				r.waitedAtEnd = time.Since(start)
-				return &o
-			}
-		}
+	end := rest(d, sigs)
+	if end != nil {
+		r.endWait(start)
 	}
+	return end
 }
+
+func (r *runner) endWait(start time.Time) {
+	r.waitedAtEnd = time.Since(start)
+	r.clock.stop(time.Now())
+}
+
+func (r *runner) totalWait() time.Duration { return r.joined + max(r.waited, r.waitedAtEnd) }
 
 func (r *runner) unslotted(dir, reason string) {
 	r.say("running unslotted: %s", reason)
@@ -636,8 +650,8 @@ func (r *runner) logRun(o outcome, ran time.Duration) {
 	if r.slotsDir == "" {
 		return
 	}
-	line := fmt.Sprintf("class=%s\tpid=%d\texit=%s\twait=%.1fs\trun=%.1fs%s%s%s\tdir=%s\tcmd=%s",
-		r.opts.Class, os.Getpid(), o, r.waited.Seconds(), ran.Seconds(), r.usage.logFields(), r.spaceFields(), r.own.logFields(),
+	line := fmt.Sprintf("class=%s\tpid=%d\texit=%s\twait=%.1fs\trun=%.1fs%s%s%s%s\tdir=%s\tcmd=%s",
+		r.opts.Class, os.Getpid(), o, r.totalWait().Seconds(), ran.Seconds(), r.clock.logField(), r.usage.logFields(), r.spaceFields(), r.own.logFields(),
 		noTabs(r.dir), noTabs(formatCommand(r.argv)))
 	if err := appendLog(r.slotsDir, runsLog, line); err != nil {
 		r.say("cannot write %s: %v", filepath.Join(r.slotsDir, runsLog), err)

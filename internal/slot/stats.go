@@ -33,6 +33,9 @@ type ClassStats struct {
 	Overlap   Overlap        `json:"overlap"`
 	LongWaits LongWaits      `json:"long_waits"`
 	Commands  []CommandStats `json:"commands"`
+
+	Blocked        []BlockedStats `json:"blocked"`
+	UnrecordedWait float64        `json:"unrecorded_wait_seconds"`
 }
 
 type CommandStats struct {
@@ -75,6 +78,9 @@ type CacheStats struct {
 	Hits         int           `json:"hits"`
 	SavedSeconds float64       `json:"saved_run_seconds"`
 	Commands     []RepeatGroup `json:"commands"`
+
+	Joined            int     `json:"joined"`
+	JoinedWaitSeconds float64 `json:"joined_wait_seconds"`
 }
 
 type RepeatGroup struct {
@@ -216,6 +222,10 @@ func cacheStats(hits []timedRun) CacheStats {
 	cs := CacheStats{Hits: len(hits)}
 	counts := map[commandKey]int{}
 	for _, tr := range hits {
+		if waited, ok := tr.Blocked[blockedBySameRun]; ok {
+			cs.Joined++
+			cs.JoinedWaitSeconds += waited
+		}
 		cs.SavedSeconds += tr.SavedSeconds
 		counts[commandKey{tr.subdir, tr.command}]++
 	}

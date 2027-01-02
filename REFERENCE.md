@@ -178,7 +178,8 @@ Both figures come from what the kernel reports when the command ends. They cover
 | `held` | `true` when this run held a place; `false` when unslotted, nested, cached or never given a place |
 | `started` | `true` when the command was started |
 | `cached` | `true` when the gate cache answered, so the command did not run |
-| `wait_seconds` | Time spent waiting for a place or for disk space |
+| `wait_seconds` | Time spent waiting for a place, for disk space or for another run of the same command |
+| `blocked_seconds` | That wait divided by reason, or `{}`; the reasons are below |
 | `run_seconds` | Time the command ran, or 0 |
 | `exit` | The exit status of `wk run`; 128 plus the number for a death by signal |
 | `signal` | `"SIGTERM"` and the like when `runs.log` would name a signal, else `null` |
@@ -186,6 +187,18 @@ Both figures come from what the kernel reports when the command ends. They cover
 | `max_rss_mb` | Peak memory of its largest process in MiB, or `null` when no command was started |
 
 A relative `<file>` is relative to the working directory. A regular file already there is removed when the run begins, so a receipt that exists belongs to this run. A bad argument list writes nothing, and neither does a `wk run` that is killed with `SIGKILL`. If the receipt cannot be written, `wk run` prints one line on stderr and keeps its exit status.
+
+Each part of a wait is counted under the first rule that refused the run, and `runs.log` has the same figures as `blocked=disk:12.0s,place:3.4s`:
+
+| Reason | Meaning |
+|---|---|
+| `place` | Every place of the class was in use |
+| `checkout` | This checkout already held a place, or had an earlier run waiting, under `one_per_checkout` |
+| `queue` | A place was free, but an earlier run was still waiting |
+| `cpu` | A place was free, but the CPU rule refused the run |
+| `memory` | A place was free, but memory was under `slots.min_free_mb`, or under pressure with `cpu.conf` |
+| `disk` | A place was free, but the run's disk claim did not fit |
+| `same-run` | An identical cached command was running on the same files |
 
 `wk slots` lists each class with its capacity, the holder of each place, the waiters in queue order and the last five runs, then the count and the newest line of `missed.log` and `errors.log` from the last 24 hours. `wk slots --json` prints the same as one JSON document. It reads the places without taking one.
 
@@ -203,6 +216,7 @@ wk stats --json
 - For each class: the runs, the nonzero exits (a signal such as `SIGTERM` counts as one), and the total, median and 90th percentile of the waits and the run times.
 - For each class: the total CPU hours, and the mean cores, which is the CPU time divided by the run time. Both cover only the runs whose line has `cpu=`. A line without it, such as one from an older wk, is unknown and does not count as zero. In `--json` this is `cpu`, with `runs` (how many carry it), `total_hours` and `mean_cores`; the last two are `null` when no run carries it.
 - For each command in each class, grouped by the subdirectory of the worktree (`backend`, `packages/core`, or `.` for the top level) and the command with its whitespace collapsed: the same figures, ranked by total wait.
+- For each class, what the runs waited for, from `blocked=`. Lines from a wk before this field count as "no reason recorded".
 - The overlap of the waits: the agent time spent waiting, the wall-clock time in which at least one run waited, and the most runs queued at once.
 - The waits over 10 minutes, their count and total, and the commands that held the class's places while one of them went on, ranked by the time held inside those waits. Overlapping waits are merged first, so a run is counted once for the time it held a place.
 - Repeats: a command issued again in the same directory within 10 minutes of the previous run of it ending, with how many followed a nonzero exit.
@@ -397,6 +411,8 @@ The gate's own output is not stored or replayed. To run the gate anyway, set `WK
 A binary older than this feature refuses a slots file with `cache` in it as an unknown key, and with `fail_open = true` its hook then rewrites nothing. Install a release with the cache before you add the key.
 
 To measure it, note the date you turn it on, then compare `wk stats --since <date>` with the same number of days before it. The baseline of 2026-12-06, over 2026-11-11 to 2026-12-06 (4,793 runs): 963 runs passed again after a pass of the same command in the same directory within 10 minutes, for 1.95 h of run time and 0.24 h of wait. That is the most the cache could have saved, because a repeat on a changed tree is a miss. The "gate cache" part of `wk stats` gives the hits and the run time they saved.
+
+When two processes start the same cached run on the same files at once, the second one waits for the first instead of starting. It prints one line, and then takes the first one's pass by the same key and rules as any hit. It reads its files again before it takes the pass. When the first run fails, is stopped or changes the files, each run that waited starts its own command and does not wait a second time. A wait like this ends after 10 minutes. The run then joins the queue as a new arrival, so it can lose time when the first run fails. `WK_RUN_NO_CACHE=1`, `WK_RUN_SAY_START` and a run inside another run never wait like this.
 
 ### Fail open
 

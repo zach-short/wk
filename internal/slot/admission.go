@@ -11,11 +11,14 @@ import (
 type blocker string
 
 const (
-	blockedByPlace  blocker = "place"
-	blockedByQueue  blocker = "queue"
-	blockedByCPU    blocker = "cpu"
-	blockedByMemory blocker = "memory"
-	blockedByDisk   blocker = "disk"
+	blockedByPlace blocker = "place"
+	// blockedByQueue is a wait behind an earlier run while a place was free.
+	blockedByQueue    blocker = "queue"
+	blockedByCPU      blocker = "cpu"
+	blockedByMemory   blocker = "memory"
+	blockedByDisk     blocker = "disk"
+	blockedByCheckout blocker = "checkout"
+	blockedBySameRun  blocker = "same-run"
 )
 
 // Admission says whether a new run of a class would start now.

@@ -127,6 +127,9 @@ func (s *space) take(rec record, st *waitState) bool {
 	}
 	s.claim, s.freeWas = claim, reading.FreeMB
 	st.diskLow, st.disk, st.diskNeed = claim == nil, reading, s.need
+	if st.diskLow {
+		st.blocked = blockedByDisk
+	}
 	return claim != nil
 }
 
@@ -166,6 +169,7 @@ func (r *runner) spaceOnly(maxWait time.Duration, sigs <-chan os.Signal) (int, b
 		var st waitState
 		ok := r.space.take(rec, &st)
 		r.waited = time.Since(start)
+		r.noteBlocked(st, ok)
 		r.notePass(q, st, pass, ok)
 		if ok {
 			return 0, false
