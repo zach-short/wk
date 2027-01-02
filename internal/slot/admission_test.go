@@ -2,6 +2,7 @@ package slot
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -38,6 +39,7 @@ func TestQueryAgreesWithAdmission(t *testing.T) {
 			for i, class := range tc.hold {
 				writeFile(t, f.path("load"), "0")
 				p, release := f.hold(class, class+string(rune('a'+i)))
+				eventually(t, "the place to name its command", func() bool { return f.placeNamesCommand(class, p) })
 				holders, releases = append(holders, p), append(releases, release)
 			}
 			f.setBusy(tc.load)
@@ -56,6 +58,15 @@ func TestQueryAgreesWithAdmission(t *testing.T) {
 			}
 		})
 	}
+}
+
+// placeNamesCommand turns true with the last write that a run makes to its place while it holds it.
+func (f cpuFixture) placeNamesCommand(class string, p *proc) bool {
+	paths, _ := filepath.Glob(filepath.Join(f.slots, class, "place-*"))
+	return slices.ContainsFunc(paths, func(path string) bool {
+		rec := readRecord(path)
+		return rec.PID == p.cmd.Process.Pid && rec.Child != nil
+	})
 }
 
 func assertQueryAgrees(t *testing.T, f cpuFixture, class, diskMB string, want blocker) {
