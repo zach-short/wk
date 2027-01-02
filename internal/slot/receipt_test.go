@@ -19,7 +19,7 @@ func readReceipt(t *testing.T, path string) receipt {
 	if err := json.Unmarshal(data, &keys); err != nil {
 		t.Fatalf("receipt %q: %v", data, err)
 	}
-	want := []string{"cached", "class", "exit", "held", "run_seconds", "signal", "started", "wait_seconds"}
+	want := []string{"blocked_seconds", "cached", "class", "cpu_seconds", "exit", "held", "max_rss_mb", "processes_ended", "processes_left", "run_seconds", "signal", "started", "wait_seconds"}
 	if got := slices.Sorted(maps.Keys(keys)); !slices.Equal(got, want) {
 		t.Fatalf("receipt keys %v, want %v", got, want)
 	}

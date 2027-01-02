@@ -1,6 +1,7 @@
 package disk
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -31,9 +32,17 @@ func (c Config) NeverFits(need int) bool {
 // ErrScratchMissing stops a job. Its text says what to do, because the job's owner sees only it.
 var ErrScratchMissing = errors.New("the scratch volume is not there; connect the drive, or remove [scratch] from disk.toml to use the internal disk")
 
-// Check proves that Path is on the volume the config names. A missing drive leaves an ordinary
-// folder or nothing at its mount point, and a write there would fill the internal disk.
+// Check proves that Path is on the volume the config names and that this process can write there.
 func (s Scratch) Check() error {
+	if err := s.CheckVolume(); err != nil || s.Path == "" {
+		return err
+	}
+	return s.Probe(context.Background(), nil)
+}
+
+// CheckVolume proves only which volume Path is on, and does not open it. A missing drive leaves an
+// ordinary folder or nothing at its mount point, and a write there would fill the internal disk.
+func (s Scratch) CheckVolume() error {
 	if s.Path == "" {
 		return nil
 	}

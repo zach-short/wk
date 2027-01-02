@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -23,9 +25,20 @@ type Status struct {
 	Order       string        `json:"order"`
 	Now         time.Time     `json:"now"`
 	LimitsError string        `json:"limits_error,omitempty"`
+	CPUError    string        `json:"cpu_error,omitempty"`
 	Classes     []ClassStatus `json:"classes"`
 	Missed      LogSummary    `json:"missed"`
 	Errors      LogSummary    `json:"errors"`
+	Machine     MachineNow    `json:"machine"`
+}
+
+// MachineNow is what the whole Mac does at this moment, whoever started it. A reading that
+// failed is null.
+type MachineNow struct {
+	Cores          int      `json:"cores"`
+	BusyCores      *float64 `json:"busy_cores"`
+	MemoryPressure *int     `json:"memory_pressure"` // 1 normal, 2 warning, 4 critical
+	FreeMB         *int     `json:"free_mb"`
 }
 
 type ClassStatus struct {
@@ -35,7 +48,8 @@ type ClassStatus struct {
 	Waiters  []Occupant    `json:"waiters"`
 	LastRuns []RunRecord   `json:"last_runs"`
 
-	OnePerCheckout bool `json:"one_per_checkout"`
+	OnePerCheckout bool      `json:"one_per_checkout"`
+	NewRun         Admission `json:"new_run"`
 }
 
 type PlaceStatus struct {
@@ -49,6 +63,11 @@ type Occupant struct {
 	Command   string    `json:"command"`
 	Since     time.Time `json:"since"`
 	Seconds   float64   `json:"seconds"`
+	// Orphaned means the wk run that took the place is gone and its command, CommandPID, still
+	// runs. PID stays that of the gone wk run, which is what wk stop takes.
+	Orphaned   bool `json:"orphaned,omitempty"`
+	CommandPID int  `json:"command_pid,omitempty"`
+	checkout   string
 }
 
 type RunRecord struct {
@@ -62,6 +81,10 @@ type RunRecord struct {
 	Command      string    `json:"command"`
 	Cached       bool      `json:"cached,omitempty"`
 	SavedSeconds float64   `json:"saved_seconds,omitempty"`
+	CPUSeconds   *float64  `json:"cpu_seconds,omitempty"`
+	MaxRSSMB     *int      `json:"max_rss_mb,omitempty"`
+
+	Blocked map[blocker]float64 `json:"blocked_seconds,omitempty"`
 }
 
 type LogSummary struct {
@@ -72,6 +95,11 @@ type LogSummary struct {
 const lastRunsShown = 5
 
 func ReadStatus(home string) (Status, error) {
+	return readStatus(home, probes{memFree: vmStatFreeMB,
+		cpu: cpuGate{busy: iostatBusy, pressure: memoryPressure, now: time.Now}})
+}
+
+func readStatus(home string, p probes) (Status, error) {
 	m, found, err := LoadMachine(home)
 	if err != nil {
 		return Status{}, err
@@ -80,12 +108,20 @@ func ReadStatus(home string) (Status, error) {
 	if m.LimitsErr != nil {
 		s.LimitsError = m.LimitsErr.Error()
 	}
+	if _, err := loadCPURule(home, m); err != nil {
+		s.CPUError = err.Error()
+	}
+	p.cpu.home, p.cpu.machine = home, m
+	// A status keeps no reading on disk, so the header and every class share this one.
+	p.cpu.busy = sync.OnceValues(p.cpu.busy)
+	s.Machine = p.machineNow()
+	disk := diskRefuses(home, p.diskFree)
 	runs, err := readRuns(filepath.Join(m.Dir, runsLog))
 	if err != nil {
 		return Status{}, err
 	}
 	for _, name := range m.classNames() {
-		cs, err := readClass(m, name, s.Now)
+		cs, err := readClass(m, name, s.Now, p, disk)
 		if err != nil {
 			return Status{}, err
 		}
@@ -99,18 +135,75 @@ func ReadStatus(home string) (Status, error) {
 	return s, err
 }
 
-func readClass(m Machine, name string, now time.Time) (ClassStatus, error) {
-	q := newQueue(m, name, nil)
+func (p probes) machineNow() MachineNow {
+	now := MachineNow{Cores: runtime.NumCPU()}
+	if busy, ok := p.cpu.shownBusy(); ok {
+		now.BusyCores = &busy
+	}
+	if level, err := p.cpu.pressure(); err == nil {
+		now.MemoryPressure = &level
+	}
+	if mb, err := p.memFree(); err == nil {
+		now.FreeMB = &mb
+	}
+	return now
+}
+
+func (n MachineNow) text() string {
+	busy, free, pressure := "not read", "not read", "not read"
+	if n.BusyCores != nil {
+		busy = fmt.Sprintf("%.1f of %d", *n.BusyCores, n.Cores)
+	}
+	if n.FreeMB != nil {
+		free = fmt.Sprintf("%d MB", *n.FreeMB)
+	}
+	if n.MemoryPressure != nil {
+		pressure = strconv.Itoa(*n.MemoryPressure)
+	}
+	return fmt.Sprintf("cores busy %s, memory free %s, pressure level %s", busy, free, pressure)
+}
+
+func readClass(m Machine, name string, now time.Time, p probes, disk func(string) bool) (ClassStatus, error) {
+	q := newQueue(m, name, p.memFree)
+	q.cpu = &p.cpu
 	cs := ClassStatus{Name: name, Capacity: q.capacity, Places: make([]PlaceStatus, q.capacity), Waiters: []Occupant{},
 		OnePerCheckout: q.onePerCheckout}
 	for i := range cs.Places {
 		cs.Places[i].Index = i
 	}
+	load := p.cpu.observe()
 	if _, err := os.Stat(q.dir); errors.Is(err, fs.ErrNotExist) {
+		cs.NewRun = q.admission(load, q.capacity, waitState{}, disk)
 		return cs, nil
 	}
-	err := q.withAdmit(func() error { return q.fill(&cs, now) })
+	read := func() error {
+		if err := q.fill(&cs, now); err != nil {
+			return err
+		}
+		holders, waiters := q.records(cs)
+		cs.NewRun = q.admission(load, q.capacity-len(holders), waitState{holders: holders, standing: q.standing("", holders, waiters)}, disk)
+		return nil
+	}
+	// No run has asked for a place where there is no admit.lock, and taking it would create it.
+	locked := q.withAdmit
+	if _, err := os.Stat(q.admitPath()); errors.Is(err, fs.ErrNotExist) {
+		locked = func(fn func() error) error { return fn() }
+	}
+	err := locked(read)
 	return cs, err
+}
+
+// records reads again what fill found held, with the checkout each one belongs to.
+func (q queue) records(cs ClassStatus) (holders, waiters []record) {
+	for _, p := range cs.Places {
+		if p.Holder != nil {
+			holders = append(holders, readHolder(q.placePath(p.Index)))
+		}
+	}
+	for _, w := range cs.Waiters {
+		waiters = append(waiters, record{PID: w.PID, Checkout: w.checkout, Start: w.Since})
+	}
+	return holders, waiters
 }
 
 func (q queue) fill(cs *ClassStatus, now time.Time) error {
@@ -141,10 +234,15 @@ func (q queue) fillPlaces(cs *ClassStatus, now time.Time) error {
 		if err != nil {
 			return err
 		}
-		if !held {
+		rec := readRecord(q.placePath(i))
+		orphaned := !held && rec.commandAlive()
+		if !held && !orphaned {
 			continue
 		}
-		o := readRecord(q.placePath(i)).occupant(now)
+		o := rec.occupant(now)
+		if orphaned {
+			o.Orphaned, o.CommandPID = true, rec.Child.PID
+		}
 		if i < q.capacity {
 			cs.Places[i].Holder = &o
 		} else {
@@ -172,7 +270,7 @@ func heldElsewhere(path string) (bool, error) {
 
 func (rec record) occupant(now time.Time) Occupant {
 	seconds := now.Sub(rec.Start).Round(100 * time.Millisecond).Seconds()
-	return Occupant{PID: rec.PID, Workspace: rec.Workspace, Command: rec.Command, Since: rec.Start, Seconds: seconds}
+	return Occupant{PID: rec.PID, Workspace: rec.Workspace, Command: rec.Command, Since: rec.Start, Seconds: seconds, checkout: rec.Checkout}
 }
 
 func readLines(path string) ([]string, error) {
@@ -234,10 +332,21 @@ func (rr *RunRecord) set(key, value string) {
 		rr.Workspace = value
 	case "cmd":
 		rr.Command = value
+	case "blocked":
+		rr.Blocked = parseBlocked(value)
 	case "cached":
 		rr.Cached = value == "1"
 	case "saved":
 		rr.SavedSeconds = durationSeconds(value)
+	case "cpu":
+		if d, err := time.ParseDuration(value); err == nil {
+			s := d.Seconds()
+			rr.CPUSeconds = &s
+		}
+	case "rss":
+		if mb, err := strconv.Atoi(value); err == nil {
+			rr.MaxRSSMB = &mb
+		}
 	}
 }
 
@@ -280,6 +389,10 @@ func (s Status) Text() string {
 	if s.LimitsError != "" {
 		fmt.Fprintf(&b, "checkout limits not applied: %s\n", s.LimitsError)
 	}
+	if s.CPUError != "" {
+		fmt.Fprintf(&b, "cpu rule not applied: %s\n", s.CPUError)
+	}
+	fmt.Fprintf(&b, "%s\n", s.Machine.text())
 	for _, cs := range s.Classes {
 		cs.text(&b)
 	}
@@ -318,7 +431,11 @@ func (o Occupant) text(how string) string {
 		return "an unknown run"
 	}
 	age := time.Duration(o.Seconds * float64(time.Second)).Round(time.Second)
-	return fmt.Sprintf("pid %d in %s, %s, %s %s", o.PID, o.Workspace, o.Command, how, age)
+	gone := ""
+	if o.Orphaned {
+		gone = fmt.Sprintf("; its wk run is gone and its command, pid %d, still runs", o.CommandPID)
+	}
+	return fmt.Sprintf("pid %d in %s, %s, %s %s%s", o.PID, o.Workspace, o.Command, how, age, gone)
 }
 
 func (l LogSummary) text() string {

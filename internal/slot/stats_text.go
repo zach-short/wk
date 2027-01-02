@@ -42,6 +42,8 @@ func (s Stats) span() string {
 func (cs ClassStats) text(b *strings.Builder) {
 	fmt.Fprintf(b, "\n%s: %s, %s\n", cs.Name, plural(cs.Runs, "run"), plural(cs.Failed, "nonzero exit"))
 	fmt.Fprintf(b, "  wait %s; run %s\n", cs.Wait.Text(), cs.Run.Text())
+	cs.blockedText(b)
+	fmt.Fprintf(b, "  %s\n", cs.CPU.text(cs.Runs))
 	o := cs.Overlap
 	fmt.Fprintf(b, "  overlap: %s of waiting inside %s of wall clock, peak %d queued", dur(o.AgentSeconds), dur(o.WallSeconds), o.PeakQueued)
 	if !o.PeakAt.IsZero() {
@@ -88,6 +90,9 @@ func (rep Repeats) text(b *strings.Builder) {
 
 func (cs CacheStats) text(b *strings.Builder) {
 	fmt.Fprintf(b, "\ngate cache: %s, %s of run time saved (left out of the classes and repeats above)\n", plural(cs.Hits, "hit"), dur(cs.SavedSeconds))
+	if cs.Joined > 0 {
+		fmt.Fprintf(b, "  %s took the pass of a run that was under way, after waiting %s for it\n", plural(cs.Joined, "hit"), dur(cs.JoinedWaitSeconds))
+	}
 	tw := tabwriter.NewWriter(b, 0, 0, 2, ' ', 0)
 	for _, r := range cs.Commands[:min(len(cs.Commands), repeatsShown)] {
 		_, _ = fmt.Fprintf(tw, "  %d\t%s\t%s\n", r.Count, r.Subdir, clip(r.Command))

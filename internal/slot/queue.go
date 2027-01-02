@@ -1,6 +1,7 @@
 package slot
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/zach-short/wk/internal/disk"
 	"github.com/zach-short/wk/internal/flock"
+	"github.com/zach-short/wk/internal/proctree"
 )
 
 type record struct {
@@ -24,6 +26,12 @@ type record struct {
 	Command   string    `json:"command"`
 	Start     time.Time `json:"start"`
 	Checkout  string    `json:"checkout,omitempty"`
+	// Child is the command's own process. A place stays taken while it lives, also when the
+	// wk run that held the lock is gone.
+	Child *disk.Owner `json:"child,omitempty"`
+	Mark  string      `json:"mark,omitempty"`
+	// Session is the session of that wk run, which wk stop cannot ask for once it is gone.
+	Session int `json:"session,omitempty"`
 }
 
 type queue struct {
@@ -38,6 +46,7 @@ type queue struct {
 
 	onePerCheckout bool
 	reload         func() Machine
+	cpu            *cpuGate
 }
 
 // reserveYoung is how long a holder counts against the floor with its class's reserve_mb. A web
@@ -60,6 +69,7 @@ type place struct {
 type waitState struct {
 	standing
 	holders   []record
+	blocked   blocker
 	memLow    bool
 	memMB     int
 	memErr    error
@@ -70,6 +80,12 @@ type waitState struct {
 	diskNeed  int
 	diskErr   error
 	limitsErr error
+	cpuState
+	cpuChecked bool
+	cpuRuleErr error
+	cpuErr     error
+	niceness   int
+	free       int
 }
 
 type queuedTicket struct {
@@ -96,14 +112,51 @@ func newQueue(m Machine, class string, memFree func() (int, error)) queue {
 	}
 }
 
-func (q queue) queueDir() string            { return filepath.Join(q.dir, "queue") }
-func (q queue) tmpDir() string              { return filepath.Join(q.dir, "tmp") }
-func (q queue) placePath(i int) string      { return filepath.Join(q.dir, fmt.Sprintf(placeName, i)) }
-func (q queue) admitPath() string           { return filepath.Join(q.dir, "admit.lock") }
-func (q queue) seqPath() string             { return filepath.Join(q.dir, "seq") }
-func ticketName(seq int64) string           { return fmt.Sprintf("%016d%s", seq, ticketSuffix) }
-func (p *place) release() error             { return p.lock.Release() }
-func (st waitState) withinReach(c int) bool { return !st.memLow && !st.diskLow && st.ahead < c }
+func (q queue) queueDir() string       { return filepath.Join(q.dir, "queue") }
+func (q queue) tmpDir() string         { return filepath.Join(q.dir, "tmp") }
+func (q queue) placePath(i int) string { return filepath.Join(q.dir, fmt.Sprintf(placeName, i)) }
+func (q queue) admitPath() string      { return filepath.Join(q.dir, "admit.lock") }
+func (q queue) seqPath() string        { return filepath.Join(q.dir, "seq") }
+func ticketName(seq int64) string      { return fmt.Sprintf("%016d%s", seq, ticketSuffix) }
+func (p *place) release() error        { return p.lock.Release() }
+
+// noteCommand writes into the held place in the same file, which the lock belongs to.
+func (p *place) noteCommand(pid int, mark string) error {
+	child, ok := disk.OwnerOf(pid)
+	if !ok {
+		return nil
+	}
+	rec := readRecord(p.path)
+	rec.Child, rec.Mark = &child, mark
+	// Without it wk stop takes its own session, and so spares more.
+	if session, err := (proctree.System{}).Session(0); err == nil {
+		rec.Session = session
+	}
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return overwrite(p.path, data)
+}
+
+// overwrite replaces content that data extends, in the same file and without cutting it first, so
+// that a reader without the lock finds the old record or the new one.
+func overwrite(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteAt(data, 0)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}
+
+func (rec record) commandAlive() bool { return rec.Child != nil && rec.Child.Alive() }
+func (st waitState) withinReach(c int) bool {
+	return !st.memLow && !st.diskLow && !st.cpuLow && !st.pressureHigh && st.ahead < c
+}
 
 func (q queue) prepare() error {
 	for _, dir := range []string{q.queueDir(), q.tmpDir()} {
@@ -203,9 +256,10 @@ func (t *ticket) cancel() {
 func (q *queue) tryAdmit(t *ticket, rec record) (*place, waitState, error) {
 	var p *place
 	var st waitState
+	seen := q.cpu.observe()
 	err := q.withAdmit(func() (err error) {
 		q.applyReload(&st)
-		p, err = q.pass(t, rec, &st)
+		p, err = q.pass(t, rec, seen, &st)
 		return err
 	})
 	if err != nil {
@@ -221,9 +275,12 @@ func (q *queue) applyReload(st *waitState) {
 	m := q.reload()
 	q.capacity, q.onePerCheckout = m.Classes[q.class].Capacity, m.Classes[q.class].OnePerCheckout
 	st.limitsErr = m.LimitsErr
+	if q.cpu != nil {
+		q.cpu.machine = m
+	}
 }
 
-func (q queue) pass(t *ticket, rec record, st *waitState) (*place, error) {
+func (q queue) pass(t *ticket, rec record, seen machineSeen, st *waitState) (*place, error) {
 	earlier, err := q.liveEarlier(t)
 	if err != nil {
 		return nil, err
@@ -236,7 +293,9 @@ func (q queue) pass(t *ticket, rec record, st *waitState) (*place, error) {
 	st.standing = q.standing(rec.Checkout, holders, earlier)
 	// The disk comes last, so a run that lacks a place or memory never holds space it cannot use.
 	// admit.lock is held here and the ledger's lock is taken inside it, never the other way round.
-	if !q.admits(min(len(free), q.capacity-len(holders)), st) || !q.space.take(rec, st) {
+	st.free = min(len(free), q.capacity-len(holders))
+	st.blocked = q.blockedBy(seen, st.free, st)
+	if st.blocked != "" || !q.space.take(rec, st) {
 		releaseAll(free)
 		return nil, nil
 	}
@@ -247,10 +306,24 @@ func (q queue) pass(t *ticket, rec record, st *waitState) (*place, error) {
 	return free[0], nil
 }
 
-func (q queue) admits(free int, st *waitState) bool {
-	if st.checkoutBlocked() || st.ahead >= free {
-		return false
+// blockedBy is every admission rule but the disk's, for a run and for the query alike.
+func (q queue) blockedBy(seen machineSeen, free int, st *waitState) blocker {
+	switch {
+	case st.ownHolder != nil || free <= 0:
+		return blockedByPlace
+	case st.ownWaiting || st.ahead >= free:
+		return blockedByQueue
 	}
+	if b := q.cpuBlocker(seen, st); b != "" {
+		return b
+	}
+	if !q.memoryAdmits(st) {
+		return blockedByMemory
+	}
+	return ""
+}
+
+func (q queue) memoryAdmits(st *waitState) bool {
 	if q.minFreeMB <= 0 {
 		return true
 	}
@@ -375,19 +448,25 @@ func (q queue) probePlaces() (free []*place, holders []record, err error) {
 	for _, i := range indices {
 		path := q.placePath(i)
 		lock, ok, err := flock.TryTake(path, true)
-		switch {
-		case err != nil:
+		if err != nil {
 			releaseAll(free)
 			return nil, nil, err
-		case !ok:
+		}
+		if !ok {
 			holders = append(holders, readHolder(path))
+			continue
+		}
+		orphan := readHolder(path)
+		switch {
+		case orphan.commandAlive():
+			holders = append(holders, orphan)
 		case i < q.capacity:
 			free = append(free, &place{lock: lock, path: path})
-		default:
-			if err := lock.Release(); err != nil {
-				releaseAll(free)
-				return nil, nil, err
-			}
+			continue
+		}
+		if err := lock.Release(); err != nil {
+			releaseAll(free)
+			return nil, nil, err
 		}
 	}
 	return free, holders, nil
@@ -431,9 +510,15 @@ func releaseAll(places []*place) {
 func readRecord(path string) record {
 	var rec record
 	if data, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(data, &rec)
+		_ = decodeRecord(data, &rec)
 	}
 	return rec
+}
+
+// decodeRecord takes the first value of the file. A reader without the lock can see a record as it
+// was and then the end of the longer one that noteCommand writes over it.
+func decodeRecord(data []byte, rec *record) error {
+	return json.NewDecoder(bytes.NewReader(data)).Decode(rec)
 }
 
 func (st waitState) interval(capacity int) time.Duration {
