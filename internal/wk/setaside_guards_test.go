@@ -240,3 +240,44 @@ func TestASlotFileThatComesBeforeItsEntryIsSettledIsKept(t *testing.T) {
 		t.Fatalf("late.md = %q\n%s", got, log)
 	}
 }
+
+func TestAMoveOntoATakenPathLeavesTheWorktreeAndThePath(t *testing.T) {
+	t.Parallel()
+	for name, take := range map[string]func(target string) error{
+		"folder": func(target string) error { return os.Mkdir(target, 0o755) },
+		"folder with a file": func(target string) error {
+			return errors.Join(os.Mkdir(target, 0o755), os.WriteFile(filepath.Join(target, "mine"), nil, 0o644))
+		},
+		"file":             func(target string) error { return os.WriteFile(target, nil, 0o644) },
+		"link to a folder": func(target string) error { return os.Symlink(filepath.Dir(target), target) },
+		"link to nothing":  func(target string) error { return os.Symlink(target+"-absent", target) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f, e, dir := ignoring(t)
+			writeIn(t, dir, "late.txt", "only copy\n")
+			target := filepath.Join(t.TempDir(), "target")
+			if err := take(target); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.Lstat(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err := e.moveWorktree(dir, target); !errors.Is(err, errExists) {
+				t.Fatalf("the move gave %v; want %v", err, errExists)
+			}
+
+			if got := read(t, filepath.Join(dir, "late.txt")); got != "only copy\n" {
+				t.Fatalf("late.txt = %q", got)
+			}
+			if _, found := worktreeAt(f.Repo, dir); !found {
+				t.Fatalf("git does not list %s", dir)
+			}
+			if after, err := os.Lstat(target); err != nil || !os.SameFile(before, after) {
+				t.Fatalf("the thing at the target changed: %v", err)
+			}
+		})
+	}
+}

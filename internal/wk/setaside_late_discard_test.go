@@ -105,3 +105,17 @@ func TestADiscardKeepsAnEntryWithALateCommit(t *testing.T) {
 		})
 	}
 }
+
+func TestARefusedDiscardGivesAStoppedDeletionItsNameBack(t *testing.T) {
+	t.Parallel()
+	_, e, _ := ignoring(t)
+	apply(t, e)
+	entry := onlyEntry(t, e)
+	stopped := entry
+	stopped.entry = filepath.Join(e.setAsideDir(), deletingPrefix+entry.id())
+	if err := os.Rename(entry.entry, stopped.entry); err != nil {
+		t.Fatal(err)
+	}
+	testrepo.Git(t, stopped.moved(), "commit", "--quiet", "--allow-empty", "-m", "late")
+	assertDiscardRefuses(t, e, entry, "its HEAD moved after")
+}
