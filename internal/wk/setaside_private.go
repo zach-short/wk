@@ -16,9 +16,9 @@ import (
 
 const commitMessageName = "COMMIT_EDITMSG"
 
-var ownPrivateNames = []string{
-	admittedMarkerName, StoppedMarkerName, copiedRecordName, copySourcesName, GateTrialMarkerName, TrialMarkerName, PoolMarkerName, MarkerName, trialDepsName, slot.CacheIndexName,
-}
+var ownPrivateNames = append([]string{
+	admittedMarkerName, StoppedMarkerName, copiedRecordName, copySourcesName, GateTrialMarkerName, TrialMarkerName, PoolMarkerName, MarkerName, trialDepsName,
+}, slot.PrivateNames...)
 
 // privateFiles lists what neither git nor wk wrote in the private git directory of wt.
 func privateFiles(git *gitx.Reader, wt string) ([]string, error) {

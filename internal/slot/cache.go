@@ -21,13 +21,16 @@ import (
 const (
 	NoCacheEnv = "WK_RUN_NO_CACHE"
 	cacheDir   = "gate-cache"
-	// CacheIndexName is the private index the tree hash is written through, in the workspace's own
-	// git directory, so the hash never touches the real index. git takes CacheIndexName + ".lock"
+	// cacheIndex is the private index the tree hash is written through, in the workspace's own
+	// git directory, so the hash never touches the real index. git takes cacheIndex + ".lock"
 	// itself while it writes, so wk's own lock has another name.
-	CacheIndexName = "wk-cache-index"
-	cacheLock      = "wk-cache.flock"
-	cacheVersion   = "wk gate cache v1"
+	cacheIndex   = "wk-cache-index"
+	cacheLock    = "wk-cache.flock"
+	cacheVersion = "wk gate cache v1"
 )
+
+// PrivateNames are the files that the cache leaves in the git directory of a worktree.
+var PrivateNames = []string{cacheIndex, cacheLock}
 
 type cacheEntry struct {
 	Time       time.Time `json:"time"`
@@ -115,7 +118,7 @@ func treeHash(dir string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = lock.Release() }()
-	index := filepath.Join(gitDir, CacheIndexName)
+	index := filepath.Join(gitDir, cacheIndex)
 	if err := copyIndex(filepath.Join(gitDir, "index"), index); err != nil {
 		return "", err
 	}
